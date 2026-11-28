@@ -163,6 +163,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayref"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -716,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -748,6 +754,7 @@ dependencies = [
  "futures-lite",
  "oo7",
  "png",
+ "winit",
  "zbus",
  "zeroize",
  "zspell",
@@ -756,21 +763,21 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -778,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-ice",
@@ -795,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -838,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -880,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -889,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -897,29 +904,29 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-g722"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -929,15 +936,15 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-ice"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -945,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -954,14 +961,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-lis"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-media"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -973,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -986,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "hmac 0.12.1",
  "md-5 0.10.6",
@@ -997,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1005,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1013,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-park"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-presence",
  "commscraft-xml",
@@ -1021,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1029,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1038,18 +1045,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-qoe"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1062,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1074,18 +1081,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rgs"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rtp"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1094,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1102,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1122,18 +1129,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "sha1 0.10.7",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-sipae"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1143,11 +1150,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-srtp"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "aes 0.8.4",
  "hmac 0.12.1",
@@ -1157,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-ice",
  "hmac 0.12.1",
@@ -1169,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1186,11 +1193,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-turn"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1198,11 +1205,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1211,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1219,11 +1226,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-h264uc",
  "ffmpeg-next",
@@ -1231,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1241,14 +1248,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "0.90.28-alpha"
+version = "0.90.29-alpha"
 
 [[package]]
 name = "concurrent-queue"
@@ -1328,6 +1335,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-text"
+version = "20.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9d2790b5c08465d49f8dc05c8bcae9fea467855947db39b0f8145c091aaced5"
+dependencies = [
+ "core-foundation 0.9.4",
+ "core-graphics",
+ "foreign-types",
+ "libc",
+]
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1365,6 +1384,29 @@ name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
+name = "crossfont"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a650099c323679b4d6fb6858c2c512660ff5118f6b0ffb1bfc6cadcd54002b14"
+dependencies = [
+ "core-foundation 0.9.4",
+ "core-foundation-sys",
+ "core-graphics",
+ "core-text",
+ "dwrote",
+ "foreign-types",
+ "freetype-rs",
+ "libc",
+ "log",
+ "objc2 0.5.3",
+ "objc2-foundation 0.2.2",
+ "once_cell",
+ "pkg-config",
+ "winapi",
+ "yeslogic-fontconfig-sys",
+]
 
 [[package]]
 name = "crunchy"
@@ -1416,6 +1458,16 @@ checksum = "3633a51a39c69ebbaa4feaa694bd83d241e4093901c84a0963b19d9bb3f0cf8f"
 dependencies = [
  "crypto-bigint",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "cstr"
+version = "0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68523903c8ae5aacfa32a0d9ae60cadeb764e1da14ee0d26b1f3089f13a54636"
+dependencies = [
+ "proc-macro2",
+ "quote",
 ]
 
 [[package]]
@@ -1594,6 +1646,20 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "dwrote"
+version = "0.11.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1b35532432acc8b19ceed096e35dfa088d3ea037fe4f3c085f1f97f33b4d02"
+dependencies = [
+ "lazy_static",
+ "libc",
+ "serde",
+ "serde_derive",
+ "winapi",
+ "wio",
+]
 
 [[package]]
 name = "ecolor"
@@ -1982,6 +2048,28 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+
+[[package]]
+name = "freetype-rs"
+version = "0.36.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5442dee36ca09604133580dc0553780e867936bb3cbef3275859e889026d2b17"
+dependencies = [
+ "bitflags 2.13.2",
+ "freetype-sys",
+ "libc",
+]
+
+[[package]]
+name = "freetype-sys"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e7edc5b9669349acfda99533e9e0bcf26a51862ab43b08ee7745c55d28eb134"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+]
 
 [[package]]
 name = "funty"
@@ -4158,6 +4246,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "sctk-adwaita"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6277f0217056f77f1d8f49f2950ac6c278c0d607c45f5ee99328d792ede24ec"
+dependencies = [
+ "crossfont",
+ "log",
+ "smithay-client-toolkit 0.19.2",
+ "tiny-skia",
+]
+
+[[package]]
 name = "seccompiler"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4515,6 +4615,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "strict-num"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
+
+[[package]]
 name = "stringmetrics"
 version = "2.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4688,6 +4794,31 @@ checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
 dependencies = [
  "num-conv",
  "time-core",
+]
+
+[[package]]
+name = "tiny-skia"
+version = "0.11.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83d13394d44dae3207b52a326c0c85a8bf87f1541f23b0d143811088497b09ab"
+dependencies = [
+ "arrayref",
+ "arrayvec",
+ "bytemuck",
+ "cfg-if",
+ "log",
+ "tiny-skia-path",
+]
+
+[[package]]
+name = "tiny-skia-path"
+version = "0.11.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c9e7fc0c2e86a30b117d0462aa261b72b7a99b7ebd7deb3a14ceda95c5bdc93"
+dependencies = [
+ "arrayref",
+ "bytemuck",
+ "strict-num",
 ]
 
 [[package]]
@@ -5321,6 +5452,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "winapi"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+dependencies = [
+ "winapi-i686-pc-windows-gnu",
+ "winapi-x86_64-pc-windows-gnu",
+]
+
+[[package]]
+name = "winapi-i686-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5328,6 +5475,12 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "winapi-x86_64-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows-link"
@@ -5516,6 +5669,7 @@ dependencies = [
  "raw-window-handle",
  "redox_syscall 0.4.1",
  "rustix 0.38.44",
+ "sctk-adwaita",
  "smithay-client-toolkit 0.19.2",
  "smol_str",
  "tracing",
@@ -5541,6 +5695,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "wio"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d129932f4644ac2396cb456385cbf9e63b5b30c6e8dc4820bdca4eb082037a5"
+dependencies = [
+ "winapi",
 ]
 
 [[package]]
@@ -5683,6 +5846,18 @@ checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
 dependencies = [
  "bit-vec",
  "time",
+]
+
+[[package]]
+name = "yeslogic-fontconfig-sys"
+version = "5.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffb6b23999a8b1a997bf47c7bb4d19ad4029c3327bb3386ebe0a5ff584b33c7a"
+dependencies = [
+ "cstr",
+ "dlib",
+ "once_cell",
+ "pkg-config",
 ]
 
 [[package]]
