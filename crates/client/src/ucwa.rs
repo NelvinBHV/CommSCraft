@@ -479,11 +479,18 @@ impl Session {
             return Ok(None);
         };
         // UW-07: our size first; after an HTTP 500 (a server whose Exchange cannot give that
-        // size) once more with the documented default size HR48X48.
+        // size) once more with the documented default size HR48X48, then once without `size`
+        // (the parameter is optional, UW-07; what the server picks then is up to it).
         let mut r = None;
-        for side in [PHOTO_SIDE, DEFAULT_PHOTO_SIDE] {
-            let href = u::photo_query(&link, side);
-            log(&format!("  UCWA: GET photo of {key} (HR{side}X{side})"));
+        for side in [Some(PHOTO_SIDE), Some(DEFAULT_PHOTO_SIDE), None] {
+            let href = match side {
+                Some(n) => u::photo_query(&link, n),
+                None => link.clone(),
+            };
+            match side {
+                Some(n) => log(&format!("  UCWA: GET photo of {key} (HR{n}X{n})")),
+                None => log(&format!("  UCWA: GET photo of {key} (no size)")),
+            }
             let got = self.get(
                 tls,
                 &href,
@@ -502,7 +509,7 @@ impl Session {
                 )
                 .replace(char::is_control, " "));
             }
-            let retry = got.status == 500 && side != DEFAULT_PHOTO_SIDE;
+            let retry = got.status == 500 && side.is_some();
             r = Some(got);
             if !retry {
                 break;

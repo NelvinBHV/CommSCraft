@@ -71,6 +71,35 @@ pub fn autodiscover_urls(domain: &str) -> Option<[String; 2]> {
     })
 }
 
+/// The DNS SRV name that publishes Autodiscover servers of a domain ([MS-OXDISCO] §2.2.2, p. 12;
+/// §3.1.5.3, p. 15: `_autodiscover._tcp.<domain>`).
+pub fn autodiscover_srv_name(domain: &str) -> Option<String> {
+    autodiscover_urls(domain)?;
+    Some(format!(
+        "_autodiscover._tcp.{}",
+        domain.trim().trim_end_matches('.').to_ascii_lowercase()
+    ))
+}
+
+/// The SOAP endpoint on a host named by an SRV record: the host of the SRV answer
+/// ([MS-OXDISCO] §3.1.5.3, p. 15) composed as `https://{host}/autodiscover/autodiscover.svc` the
+/// way [MS-OXWSADISC] §1.5 step 3 (p. 12) composes it from a found host.
+pub fn srv_autodiscover_url(target: &str) -> Option<String> {
+    let host = target.trim().trim_end_matches('.').to_ascii_lowercase();
+    autodiscover_urls(&host)?; // same host name rules as a domain
+    Some(format!("https://{host}/autodiscover/autodiscover.svc"))
+}
+
+/// Where an HTTP 302 answer to the Autodiscover POST leads: the `Location` value when it is an
+/// absolute HTTPS URL ([MS-OXDSCLI] §3.1.5.2, p. 32; [MS-OXWSADISC] §1.5: "Follow HTTP 302
+/// redirects only to HTTPS URLs"). Anything else is not followed.
+pub fn redirect_location(status: u16, location: Option<&str>) -> Option<String> {
+    let l = location?.trim();
+    let https = l.len() > 8 && l[..8].eq_ignore_ascii_case("https://");
+    (status == 302 && https && l.len() <= 2048 && !l.chars().any(|c| c.is_control()))
+        .then(|| l.to_string())
+}
+
 /// A mailbox address as the request carries it: `local@domain`, printable, bounded.
 fn mailbox(m: &str) -> Result<&str, Error> {
     let m = m.trim();

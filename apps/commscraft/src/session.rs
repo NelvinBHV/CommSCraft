@@ -635,6 +635,8 @@ struct Session {
     calendar_at: Option<Instant>,
     /// The contact list's addresses (their photos are asked for once provisioning is known).
     contact_uris: Vec<String>,
+    /// EWS endpoints from contactCards already passed to the photo thread (bounded).
+    ews_hints: Vec<String>,
     /// The last contact list (group IDs for changes from the interface).
     contact_list: Option<pres::ContactList>,
     /// The Exchange identifiers behind a contact list kept in Exchange.
@@ -1204,6 +1206,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         photo_done: thumb_tx,
         calendar_at: None,
         contact_uris: Vec::new(),
+        ews_hints: Vec::new(),
         contact_list: None,
         ucs_ids: Default::default(),
         exchange_lists: 0,
@@ -3211,6 +3214,14 @@ impl Session {
                 ),
             },
             E::Presence(p) => {
+                // An Exchange photo source published in a contactCard (PR-36, KB4484501): the
+                // photo thread may use its EWS endpoint when Autodiscover finds none.
+                if let (Some(ph), Some(photos)) = (&p.exchange_photo, &self.photos) {
+                    if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
+                        self.ews_hints.push(ph.ews_url.clone());
+                        photos.ews_hint(&ph.ews_url);
+                    }
+                }
                 out.event(AppEvent::Location {
                     uri: p.uri.clone(),
                     location: p.location.clone().unwrap_or_default(),

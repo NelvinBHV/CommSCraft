@@ -163,7 +163,16 @@ pub fn ews_settings(
         .into();
     let mut last = String::from("no Exchange Autodiscover endpoint answered");
     let mut redirects = 0;
-    while let Some(u) = (!urls.is_empty()).then(|| urls.remove(0)) {
+    let mut srv_asked = false;
+    loop {
+        if urls.is_empty() && !srv_asked {
+            // Last source of endpoints: DNS SRV ([MS-OXDISCO] §3.1.5.3, p. 15).
+            srv_asked = true;
+            urls.extend(srv_autodiscover_urls(&user_domain, log));
+        }
+        let Some(u) = (!urls.is_empty()).then(|| urls.remove(0)) else {
+            break;
+        };
         let Some(url) = commscraft_url::parse_https(&u) else {
             continue;
         };
@@ -197,6 +206,30 @@ pub fn ews_settings(
         if r.status == 401 {
             return Err("not authorized at Exchange (401)".into());
         }
+        if r.status == 302 {
+            // Repost to the Location, HTTPS only ([MS-OXDSCLI] §3.1.5.2, p. 32;
+            // [MS-OXWSADISC] §1.5, p. 12); the domain/trust check above applies to it as well.
+            let location = r.header("Location").ok().flatten();
+            match commscraft_ews::redirect_location(r.status, location) {
+                Some(next) if redirects < EWS_MAX_REDIRECTS => {
+                    log(&format!("    redirected to {next}"));
+                    redirects += 1;
+                    urls.insert(0, next);
+                }
+                Some(_) => last = "too many Autodiscover redirects".into(),
+                None => {
+                    last = "HTTP 302 without an HTTPS location".into();
+                    let shown: String = location
+                        .unwrap_or("none")
+                        .chars()
+                        .take(200)
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect();
+                    log(&format!("    {last} (Location: {shown})"));
+                }
+            }
+            continue;
+        }
         let text = String::from_utf8_lossy(&r.body);
         match commscraft_ews::parse_user_settings(&text) {
             Ok(s @ U::Settings(_)) => return Ok(s),
@@ -218,6 +251,49 @@ pub fn ews_settings(
         }
     }
     Err(last)
+}
+
+/// Autodiscover endpoints from the domain's `_autodiscover._tcp` SRV records, by priority
+/// ([MS-OXDISCO] §2.2.2, p. 12; §3.1.5.3, p. 15). Empty when DNS has none.
+fn srv_autodiscover_urls(domain: &str, log: &mut dyn FnMut(&str)) -> Vec<String> {
+    use commscraft_register::Random as _;
+    let Some(name) = commscraft_ews::autodiscover_srv_name(domain) else {
+        return Vec::new();
+    };
+    let servers = std::fs::read_to_string("/etc/resolv.conf")
+        .map(|c| commscraft_net::dns::nameservers(&c))
+        .unwrap_or_default();
+    let mut id = [0u8; 2];
+    match commscraft_net::OsRandom::new() {
+        Ok(mut rng) => rng.fill(&mut id),
+        Err(e) => {
+            log(&format!("  dns: {name}: {e}"));
+            return Vec::new();
+        }
+    }
+    let mut records = match commscraft_net::dns::lookup_srv(
+        &servers,
+        &name,
+        u16::from_be_bytes(id),
+        Duration::from_secs(5),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            log(&format!("  dns: {name}: {e}"));
+            return Vec::new();
+        }
+    };
+    log(&format!("  dns: {name}: {} record(s)", records.len()));
+    records.sort_by_key(|r| r.priority);
+    let mut out: Vec<String> = Vec::new();
+    for r in records {
+        if let Some(u) = commscraft_ews::srv_autodiscover_url(&r.target) {
+            if !out.contains(&u) {
+                out.push(u);
+            }
+        }
+    }
+    out
 }
 
 /// A contact's photo from Exchange: GetUserPhoto at the photos URL, else the EWS URL, with NTLM.

@@ -1038,6 +1038,69 @@ pub struct ContactPresence {
     /// The location the contact set (aggregateState `endpointLocation`, taken from the
     /// aggregateMachineState below availability 12000, [MS-PRES] 20180427 §3.8.5.1.2.6, p. 124).
     pub location: Option<String>,
+    /// Where Exchange keeps the contact's photo, from the contactCard `photo` of type
+    /// `exchange` (PR-36), when its `uri` carries the EWS data as embedded XML.
+    pub exchange_photo: Option<ExchangePhoto>,
+}
+
+/// The Exchange photo source published in a contactCard: [MS-PRES] 20250520 §2.2.2.7.5,
+/// pp. 63–66 (`photo` type `exchange`, `uri`, `hash` = the e-mail server ChangeKey). The `uri`
+/// may hold the EWS data as escaped XML instead of a URL (Microsoft Support, KB4484501,
+/// 2020-09-01: "the EWS photo string set in the presence document as escaped XML"); the element
+/// names `ewsUrl` and `primarySMTP` are confirmed by SIPE feature request #91 (secondary source,
+/// commit 93e6033).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExchangePhoto {
+    /// The EWS endpoint (`…/Exchange.asmx`), HTTPS only.
+    pub ews_url: String,
+    pub mailbox: Option<String>,
+    pub hash: Option<String>,
+}
+
+/// Longest EWS URL and mailbox taken from a contactCard (design).
+const MAX_EWS_URL: usize = 2048;
+
+/// The embedded EWS data of a contactCard photo `uri` (see [`ExchangePhoto`]). The text may
+/// still be entity-escaped once more; the URL is cut after `Exchange.asmx` so the photo path can
+/// be added (inference: SIPE's example ends in `/Exchange.asmx/WSSecurity`, the SOAP endpoint).
+pub fn embedded_exchange_photo(uri: &str, hash: Option<&str>) -> Option<ExchangePhoto> {
+    if uri.len() > 8 * MAX_EWS_URL {
+        return None;
+    }
+    let text = if uri.contains("&lt;") {
+        uri.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+    } else {
+        uri.to_string()
+    };
+    let lower = text.to_ascii_lowercase();
+    let inner = |tag: &str| -> Option<String> {
+        let open = format!("<{tag}>");
+        let start = lower.find(&open)? + open.len();
+        let end = start + lower.get(start..)?.find(&format!("</{tag}>"))?;
+        let v = text.get(start..end)?.trim();
+        (!v.is_empty() && v.len() <= MAX_EWS_URL && !v.chars().any(char::is_control))
+            .then(|| v.to_string())
+    };
+    let mut ews = inner("ewsurl")?;
+    if !ews.get(..8)?.eq_ignore_ascii_case("https://") || ews.contains(['?', '#', ' ']) {
+        return None;
+    }
+    if let Some(i) = ews.to_ascii_lowercase().find("/exchange.asmx") {
+        ews.truncate(i + "/exchange.asmx".len());
+    }
+    let mailbox = inner("primarysmtp").filter(|m| {
+        m.split_once('@')
+            .is_some_and(|(l, d)| !l.is_empty() && d.contains('.') && !m.contains(' '))
+    });
+    Some(ExchangePhoto {
+        ews_url: ews,
+        mailbox,
+        hash: hash.map(printable).filter(|h| !h.is_empty()),
+    })
 }
 
 impl ContactPresence {
@@ -1102,6 +1165,22 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
                 }
             }
             Some("contactCard") => {
+                if let Some(card) = cat.child("contactCard") {
+                    let shown = card
+                        .child("displayADPhoto")
+                        .is_none_or(|d| !d.text().trim().eq_ignore_ascii_case("false"));
+                    let found = card
+                        .children_named("photo")
+                        .filter(|ph| ph.attr("type") == Some("exchange"))
+                        .find_map(|ph| {
+                            let uri = ph.child("uri")?.text();
+                            let hash = ph.child("hash").map(|h| h.text());
+                            embedded_exchange_photo(&uri, hash.as_deref())
+                        });
+                    if shown && found.is_some() {
+                        p.exchange_photo = found;
+                    }
+                }
                 if let Some(name) = cat
                     .child("contactCard")
                     .and_then(|c| c.child("identity"))

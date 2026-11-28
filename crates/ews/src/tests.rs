@@ -69,6 +69,33 @@ fn autodiscover_endpoints() {
     }
 }
 
+/// SRV name and endpoint ([MS-OXDISCO] §3.1.5.3) and 302 targets only over HTTPS
+/// ([MS-OXDSCLI] §3.1.5.2, [MS-OXWSADISC] §1.5).
+#[test]
+fn srv_and_redirect_endpoints() {
+    assert_eq!(
+        autodiscover_srv_name("Contoso.com.").unwrap(),
+        "_autodiscover._tcp.contoso.com"
+    );
+    assert!(autodiscover_srv_name("evil.com/x").is_none());
+    assert_eq!(
+        srv_autodiscover_url("Mail.Contoso.com.").unwrap(),
+        "https://mail.contoso.com/autodiscover/autodiscover.svc"
+    );
+    assert!(srv_autodiscover_url("a b.com").is_none());
+    let to = "https://mail.contoso.com/autodiscover/autodiscover.svc";
+    assert_eq!(redirect_location(302, Some(to)).as_deref(), Some(to));
+    assert_eq!(
+        redirect_location(302, Some("HTTPS://x.contoso.com/a")).as_deref(),
+        Some("HTTPS://x.contoso.com/a")
+    );
+    assert!(redirect_location(302, Some("http://contoso.com/a")).is_none());
+    assert!(redirect_location(302, Some("/autodiscover/autodiscover.svc")).is_none());
+    assert!(redirect_location(302, Some("https://a.com/\r\nX: y")).is_none());
+    assert!(redirect_location(302, None).is_none());
+    assert!(redirect_location(301, Some(to)).is_none());
+}
+
 /// The request carries the mailbox, the settings and the endpoint, escaped (example §4.3).
 #[test]
 fn user_settings_request_form() {

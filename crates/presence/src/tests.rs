@@ -1054,3 +1054,53 @@ fn contact_location() {
     let long = parse_categories(&doc(&"r".repeat(5000))).unwrap();
     assert_eq!(long.location.unwrap().chars().count(), MAX_LOCATION);
 }
+
+/// A contactCard photo of type `exchange` whose `uri` carries the EWS data as escaped XML
+/// ([MS-PRES] §2.2.2.7.5; KB4484501; element names per SIPE #91): URL cut after
+/// `Exchange.asmx`, mailbox and ChangeKey kept; `displayADPhoto` false hides it; no HTTPS, no URL.
+#[test]
+fn exchange_photo_from_contact_card() {
+    let card = |ad: &str, uri: &str| {
+        format!(
+            "<categories xmlns=\"http://schemas.microsoft.com/2006/09/sip/categories\" uri=\"sip:john@contoso.com\">\
+<category name=\"contactCard\" instance=\"0\"><contactCard xmlns=\"http://schemas.microsoft.com/2006/09/sip/contactcard\">{ad}\
+<photo type=\"exchange\" updated=\"2015-09-23T15:43:05Z\"><uri>{uri}</uri><hash>CK1</hash></photo></contactCard></category></categories>"
+        )
+    };
+    let escaped = "&lt;ewsUrl&gt;https://mail.contoso.com/EWS/Exchange.asmx/WSSecurity&lt;/ewsUrl&gt;&lt;primarySMTP&gt;john@contoso.com&lt;/primarySMTP&gt;";
+    let p = parse_categories(&card("<displayADPhoto>true</displayADPhoto>", escaped)).unwrap();
+    assert_eq!(
+        p.exchange_photo,
+        Some(ExchangePhoto {
+            ews_url: "https://mail.contoso.com/EWS/Exchange.asmx".into(),
+            mailbox: Some("john@contoso.com".into()),
+            hash: Some("CK1".into()),
+        })
+    );
+    // Escaped twice (the text is still escaped after XML parsing).
+    let twice = escaped.replace('&', "&amp;");
+    assert!(parse_categories(&card("", &twice))
+        .unwrap()
+        .exchange_photo
+        .is_some());
+    assert!(
+        parse_categories(&card("<displayADPhoto>false</displayADPhoto>", escaped))
+            .unwrap()
+            .exchange_photo
+            .is_none()
+    );
+    for bad in [
+        "https://mail.contoso.com/photo.jpg",
+        "&lt;ewsUrl&gt;http://mail.contoso.com/EWS/Exchange.asmx&lt;/ewsUrl&gt;",
+        "&lt;ewsUrl&gt;https://a.com/x?y=1&lt;/ewsUrl&gt;",
+        "&lt;ewsUrl&gt;&lt;/ewsUrl&gt;",
+    ] {
+        assert!(
+            parse_categories(&card("", bad))
+                .unwrap()
+                .exchange_photo
+                .is_none(),
+            "{bad}"
+        );
+    }
+}
