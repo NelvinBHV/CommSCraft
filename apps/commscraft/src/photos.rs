@@ -246,6 +246,9 @@ impl Photos {
     }
 }
 
+/// How long an unreachable contactCard Exchange endpoint is left out (design).
+const HINT_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
+
 fn run(
     tls: &TlsClient,
     trust_in: &Trust,
@@ -270,6 +273,8 @@ fn run(
     let mut ucwa_retry_at: Option<std::time::Instant> = None;
     // An EWS endpoint from a contactCard photo (PR-36), in the SIP domain or a trusted one.
     let mut hint: Option<String> = None;
+    // After the contactCard endpoint could not be reached: not used again before this time.
+    let mut hint_retry_at: Option<std::time::Instant> = None;
     // Contacts the servers had no photo of, with their services: asked again once Exchange
     // becomes reachable through the contactCard endpoint.
     let mut no_photo: std::collections::BTreeMap<String, Services> =
@@ -347,7 +352,8 @@ fn run(
         }
         // Autodiscover found no Exchange: use the endpoint from the contactCard instead
         // ([MS-OXWSPHOTO] needs only the EWS URL; KB4484501).
-        if matches!(settings, Some(None)) {
+        let hint_due = hint_retry_at.is_none_or(|t| std::time::Instant::now() >= t);
+        if matches!(settings, Some(None)) && hint_due {
             if let Some(h) = &hint {
                 log(&format!("  Exchange via the contactCard endpoint {h}"));
                 settings = Some(Some(commscraft_ews::UserSettings::Settings(vec![(
@@ -584,7 +590,8 @@ fn run(
         let got = if ucwa_first {
             Err("directory and Exchange skipped (COMMSCRAFT_PHOTOS_UCWA_FIRST)".to_string())
         } else {
-            commscraft_client::photos::fetch(
+            let had_exchange = matches!(settings, Some(Some(_)));
+            let got = commscraft_client::photos::fetch(
                 tls,
                 trust,
                 aor,
@@ -594,7 +601,12 @@ fn run(
                 &mut settings,
                 &mut ntlm,
                 &mut log,
-            )
+            );
+            if had_exchange && matches!(settings, Some(None)) && hint.is_some() {
+                // The contactCard endpoint did not answer: try it again in ten minutes.
+                hint_retry_at = Some(std::time::Instant::now() + HINT_RETRY);
+            }
+            got
         };
         let outcome = match got {
             Ok(path) => match std::fs::read(&path) {

@@ -437,9 +437,17 @@ pub fn fetch(
             match exchange_photo(tls, trust, aor, s, &email, limit, user_agent, ntlm, log) {
                 Ok(Some(path)) => return Ok(path),
                 Ok(None) => log(&format!("  Exchange has no photo of {email}")),
-                Err(e) => log(&format!(
-                    "  no photo from Exchange ({e}) – trying the directory"
-                )),
+                Err(e) => {
+                    log(&format!(
+                        "  no photo from Exchange ({e}) – trying the directory"
+                    ));
+                    // An endpoint that cannot be reached (outside the company network, for
+                    // example) is not asked again for every photo (design).
+                    if e.starts_with("connect") || e.starts_with("name resolution") {
+                        log("  Exchange not reachable – left out for now");
+                        *settings = Some(None);
+                    }
+                }
             }
         }
     }
