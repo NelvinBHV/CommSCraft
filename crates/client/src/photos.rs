@@ -187,10 +187,13 @@ pub fn ews_settings(
         ) {
             Ok(r) => r,
             Err(e) => {
+                // Diagnosis: why this endpoint gave nothing (name, connection, TLS, NTLM).
+                log(&format!("    not reached: {e}"));
                 last = e;
                 continue;
             }
         };
+        log(&format!("    HTTP {}, {} bytes", r.status, r.body.len()));
         if r.status == 401 {
             return Err("not authorized at Exchange (401)".into());
         }
@@ -207,7 +210,10 @@ pub fn ews_settings(
                 urls.insert(0, next);
             }
             Ok(_) => return Err("too many Autodiscover redirects".into()),
-            Err(e) if r.status == 200 => last = format!("{e:?}"),
+            Err(e) if r.status == 200 => {
+                last = format!("{e:?}");
+                log(&format!("    unusable answer: {last}"));
+            }
             Err(_) => last = format!("HTTP {}", r.status),
         }
     }
