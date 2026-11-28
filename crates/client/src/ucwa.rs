@@ -296,12 +296,29 @@ impl Session {
         // skipped.
         let mut last = String::from("no UCWA service");
         let mut created_on = None;
+        // Diagnosis: `COMMSCRAFT_UCWA_MIN_VERSION=N` asks for at least resource version N
+        // (header `X-MS-RequiresMinResourceVersion`, Microsoft Learn "UCWA versioning").
+        let min_version = std::env::var("COMMSCRAFT_UCWA_MIN_VERSION")
+            .ok()
+            .filter(|v| v.len() <= 4 && !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+        let mut headers = vec![("Content-Type", u::XML), ("Accept", u::XML)];
+        if let Some(v) = min_version.as_deref() {
+            headers.push(("X-MS-RequiresMinResourceVersion", v));
+        }
         for service in services {
-            log(&format!("  UCWA: POST {}{}", service.host, service.path));
+            log(&format!(
+                "  UCWA: POST {}{}{}",
+                service.host,
+                service.path,
+                min_version
+                    .as_deref()
+                    .map(|v| format!(" (min. resource version {v})"))
+                    .unwrap_or_default()
+            ));
             match commscraft_net::http::post_with_auth(
                 tls,
                 &service,
-                &[("Content-Type", u::XML), ("Accept", u::XML)],
+                &headers,
                 body.as_bytes(),
                 user_agent,
                 TIMEOUT,
