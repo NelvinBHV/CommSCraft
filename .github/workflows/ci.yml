@@ -29,6 +29,8 @@ jobs:
         run: sudo apt-get install -y -q --no-install-recommends libkrb5-dev
       - name: PipeWire headers for the screen capture adapter
         run: sudo apt-get install -y -q --no-install-recommends libpipewire-0.3-dev
+      - name: FreeType and Fontconfig headers for the Wayland title bar
+        run: sudo apt-get install -y -q --no-install-recommends libfreetype-dev libfontconfig-dev
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy

@@ -44,8 +44,10 @@ zeroize.workspace = true
 eframe = { version = "=0.37.0", default-features = false, features = ["clipboard", "glow", "wayland", "x11"] }
 # The title bar on Wayland desktops without server-side decorations (GNOME): winit's Adwaita-style
 # client-side decorations instead of its plain fallback frame (eframe without default features
-# leaves the winit feature out).
-winit = { version = "=0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
+# leaves the winit feature out). The title is drawn with the system's fonts (FreeType and
+# Fontconfig through crossfont), not with ab_glyph: its ttf-parser is unmaintained
+# (RUSTSEC-2026-0192).
+winit = { version = "=0.30.13", default-features = false, features = ["wayland-csd-adwaita-crossfont"] }
 # Decoding the unchanged brand icon (PNG) for the window and the top bar.
 png = "0.18"
 # JPEG contact photos (pure Rust; already in the lock through IronRDP).
