@@ -905,6 +905,14 @@ impl Texts {
         }
     }
 
+    /// The trust question for an Exchange address that contacts published in their presence.
+    pub fn trust_body_presence(&self, host: &str, user_domain: &str, domain: &str) -> String {
+        match self.lang {
+            Lang::De => format!("Ihre Kontakte nennen in ihrer Präsenz den Exchange-Server {host} für Fotos. Er gehört nicht zu Ihrer SIP-Domäne {user_domain}. Wenn Sie Servern in {domain} vertrauen, geht Ihre Windows-Anmeldung dorthin, um Fotos, Kalender und Verlauf zu holen; die Entscheidung wird gespeichert."),
+            Lang::En => format!("Your contacts name the Exchange server {host} for photos in their presence. It is not in your SIP domain {user_domain}. If you trust servers in {domain}, your Windows sign-in goes there to get photos, calendar and history; the decision is remembered."),
+        }
+    }
+
     pub fn trust_yes(&self, domain: &str) -> String {
         match self.lang {
             Lang::De => format!("{domain} vertrauen"),

@@ -137,6 +137,7 @@ fn a_foreign_server_needs_an_explicit_yes() {
         domain: "hoster.invalid".into(),
         user_domain: "beispiel.invalid".into(),
         named_by: "lyncdiscover.beispiel.invalid".into(),
+        from_presence: false,
     }));
     let mut h = harness(ui, (1280.0, 800.0));
     h.run();
@@ -146,6 +147,29 @@ fn a_foreign_server_needs_an_explicit_yes() {
     button(&h, "Nicht vertrauen").click();
     h.run();
     assert!(h.state().intents.contains(&UiIntent::AnswerTrust(false)));
+    assert!(h.state().ui.state.trust_question.is_none());
+}
+
+/// The Exchange address from contacts' presence is asked about with its own text; yes trusts.
+#[test]
+fn an_exchange_address_from_presence_needs_an_explicit_yes() {
+    use commscraft_ui::model::TrustQuestion;
+    let mut ui = CommsUi::new(Lang::De, 0);
+    ui.state.apply(AppEvent::TrustQuestion(TrustQuestion {
+        host: "ews.hoster.invalid".into(),
+        domain: "hoster.invalid".into(),
+        user_domain: "beispiel.invalid".into(),
+        named_by: String::new(),
+        from_presence: true,
+    }));
+    let mut h = harness(ui, (1280.0, 800.0));
+    h.run();
+    assert!(h
+        .query_by_label_contains("nennen in ihrer Präsenz den Exchange-Server ews.hoster.invalid")
+        .is_some());
+    button(&h, "hoster.invalid vertrauen").click();
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::AnswerTrust(true)));
     assert!(h.state().ui.state.trust_question.is_none());
 }
 

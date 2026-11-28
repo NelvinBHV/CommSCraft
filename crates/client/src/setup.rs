@@ -107,6 +107,16 @@ impl Trust {
             .to_string()
     }
 
+    /// Trusts a domain for this run only (another holder of the account's trust already
+    /// remembered it).
+    pub fn allow(&mut self, domain: &str) {
+        if let Some(d) = commscraft_url::dns_host(domain) {
+            if !self.domains.contains(&d) {
+                self.domains.push(d);
+            }
+        }
+    }
+
     /// Trusts a domain from now on and remembers it in the file (mode 0600). Returns the file
     /// it was written to.
     pub fn remember(&mut self, domain: &str) -> Option<PathBuf> {

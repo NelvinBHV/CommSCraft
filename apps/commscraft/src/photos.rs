@@ -118,6 +118,8 @@ enum Job {
     AddressBook(Box<ServerConfiguration>),
     /// An EWS endpoint published in a contactCard photo (PR-36, KB4484501).
     EwsHint(String),
+    /// A domain the user has just trusted (already remembered by the session).
+    TrustDomain(String),
 }
 
 /// A change of the contact list in Exchange with the list and identifiers it applies to.
@@ -228,6 +230,11 @@ impl Photos {
         let _ = self.tx.try_send(Job::MeetingLink(link.to_string()));
     }
 
+    /// Passes on a domain the user has just trusted.
+    pub fn trust_domain(&self, domain: &str) {
+        let _ = self.tx.try_send(Job::TrustDomain(domain.to_string()));
+    }
+
     /// Passes on an EWS endpoint seen in a contact's contactCard photo.
     pub fn ews_hint(&self, ews_url: &str) {
         let _ = self.tx.try_send(Job::EwsHint(ews_url.to_string()));
@@ -241,13 +248,15 @@ impl Photos {
 
 fn run(
     tls: &TlsClient,
-    trust: &Trust,
+    trust_in: &Trust,
     aor: &str,
     rx: &Receiver<Job>,
     ntlm_tx: &Sender<NtlmAsk>,
     done: &Sender<Done>,
 ) {
     let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+    // Grows when the user trusts a domain during the session (TrustDomain).
+    let mut trust_own = trust_in.clone();
     let mut settings = None;
     // Photos done with (shown fresh, or none on the servers); the failed ones are asked for
     // again later (`retry`: when, how often already, the services they were asked with).
@@ -318,6 +327,11 @@ fn run(
                 eprintln!("photo: {l}");
             }
         };
+        if let Job::TrustDomain(d) = &job {
+            trust_own.allow(d);
+            continue;
+        }
+        let trust = &trust_own;
         if let Job::EwsHint(u) = &job {
             let own = aor.rsplit('@').next().unwrap_or_default();
             let ok = commscraft_url::parse_https(u)
@@ -352,7 +366,7 @@ fn run(
             }
         }
         let (uri, services) = match job {
-            Job::EwsHint(_) => continue,
+            Job::EwsHint(_) | Job::TrustDomain(_) => continue,
             Job::Photo(uri, services) => (uri, services),
             Job::Expand(email, services) => {
                 // A distribution group's members have their own photo path in UCWA: the

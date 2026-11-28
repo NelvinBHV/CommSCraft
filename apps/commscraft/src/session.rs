@@ -637,6 +637,10 @@ struct Session {
     contact_uris: Vec<String>,
     /// EWS endpoints from contactCards already passed to the photo thread (bounded).
     ews_hints: Vec<String>,
+    /// The Exchange address from a contactCard waiting for the user's trust answer (URL,
+    /// domain); asked once per session.
+    ews_trust_pending: Option<(String, String)>,
+    ews_trust_asked: bool,
     /// The last contact list (group IDs for changes from the interface).
     contact_list: Option<pres::ContactList>,
     /// The Exchange identifiers behind a contact list kept in Exchange.
@@ -1020,6 +1024,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                         domain: domain.clone(),
                         user_domain: user_domain.to_string(),
                         named_by: named_by.to_string(),
+                        from_presence: false,
                     },
                 ));
                 let until = Instant::now() + Duration::from_secs(120);
@@ -1207,6 +1212,8 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         calendar_at: None,
         contact_uris: Vec::new(),
         ews_hints: Vec::new(),
+        ews_trust_pending: None,
+        ews_trust_asked: false,
         contact_list: None,
         ucs_ids: Default::default(),
         exchange_lists: 0,
@@ -2600,8 +2607,20 @@ impl Session {
                 out.event(AppEvent::CallMuted { id, muted });
                 Vec::new()
             }
-            // Only asked during discovery; a late answer has nothing to decide.
-            ToWorker::Trust(_) => Vec::new(),
+            // After discovery only the Exchange address from a contactCard is asked about.
+            ToWorker::Trust(yes) => {
+                if let Some((url, domain)) = self.ews_trust_pending.take() {
+                    if yes {
+                        self.trust.remember(&domain);
+                        if let Some(p) = &self.photos {
+                            p.trust_domain(&domain);
+                            self.ews_hints.push(url.clone());
+                            p.ews_hint(&url);
+                        }
+                    }
+                }
+                Vec::new()
+            }
             ToWorker::LoadHistory => {
                 match &self.photos {
                     Some(p) => p.history_list(),
@@ -3222,9 +3241,36 @@ impl Session {
                 // An Exchange photo source published in a contactCard (PR-36, KB4484501): the
                 // photo thread may use its EWS endpoint when Autodiscover finds none.
                 if let (Some(ph), Some(photos)) = (&p.exchange_photo, &self.photos) {
-                    if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
-                        self.ews_hints.push(ph.ews_url.clone());
-                        photos.ews_hint(&ph.ews_url);
+                    let own = self
+                        .engine
+                        .aor()
+                        .rsplit('@')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                    let host = commscraft_url::parse_https(&ph.ews_url).map(|u| u.host);
+                    let trusted = host.as_deref().is_some_and(|h| {
+                        commscraft_url::in_domain(h, &own) || self.trust.trusts(h)
+                    });
+                    if trusted {
+                        if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
+                            self.ews_hints.push(ph.ews_url.clone());
+                            photos.ews_hint(&ph.ews_url);
+                        }
+                    } else if let (Some(h), false) = (host, self.ews_trust_asked) {
+                        // Outside the SIP domain: only the user's explicit yes trusts it.
+                        self.ews_trust_asked = true;
+                        let domain = setup::Trust::domain_of(&h);
+                        self.ews_trust_pending = Some((ph.ews_url.clone(), domain.clone()));
+                        out.event(AppEvent::TrustQuestion(
+                            commscraft_ui::model::TrustQuestion {
+                                host: h,
+                                domain,
+                                user_domain: own,
+                                named_by: String::new(),
+                                from_presence: true,
+                            },
+                        ));
                     }
                 }
                 out.event(AppEvent::Location {
