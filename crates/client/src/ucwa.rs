@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 const TIMEOUT: Duration = Duration::from_secs(45);
 /// The photo size asked for (UW-07; the interface shows 96-pixel thumbnails).
 pub const PHOTO_SIDE: u32 = 96;
+/// The documented default size of a UCWA photo (UW-07: `HR48X48`), asked for after an HTTP 500.
+pub const DEFAULT_PHOTO_SIDE: u32 = 48;
 /// Most photo links remembered (design).
 const MAX_LINKS: usize = 20_000;
 
@@ -476,22 +478,37 @@ impl Session {
         let Some(link) = link else {
             return Ok(None);
         };
-        let href = u::photo_query(&link, PHOTO_SIDE);
-        log(&format!("  UCWA: GET photo of {key}"));
-        let r = self.get(
-            tls,
-            &href,
-            "image/jpeg,image/pjpeg,image/png,application/octet-stream",
-            limit,
-            user_agent,
-        )?;
-        log(&format!("    HTTP {}, {} bytes", r.status, r.body.len()));
-        if r.status != 200 && std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
-            log(
-                &String::from_utf8_lossy(r.body.get(..r.body.len().min(400)).unwrap_or_default())
-                    .replace(char::is_control, " "),
-            );
+        // UW-07: our size first; after an HTTP 500 (a server whose Exchange cannot give that
+        // size) once more with the documented default size HR48X48.
+        let mut r = None;
+        for side in [PHOTO_SIDE, DEFAULT_PHOTO_SIDE] {
+            let href = u::photo_query(&link, side);
+            log(&format!("  UCWA: GET photo of {key} (HR{side}X{side})"));
+            let got = self.get(
+                tls,
+                &href,
+                "image/jpeg,image/pjpeg,image/png,application/octet-stream",
+                limit,
+                user_agent,
+            )?;
+            log(&format!(
+                "    HTTP {}, {} bytes",
+                got.status,
+                got.body.len()
+            ));
+            if got.status != 200 && std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                log(&String::from_utf8_lossy(
+                    got.body.get(..got.body.len().min(400)).unwrap_or_default(),
+                )
+                .replace(char::is_control, " "));
+            }
+            let retry = got.status == 500 && side != DEFAULT_PHOTO_SIDE;
+            r = Some(got);
+            if !retry {
+                break;
+            }
         }
+        let r = r.ok_or("no photo request")?;
         match r.status {
             200 => {}
             404 => return Ok(None),

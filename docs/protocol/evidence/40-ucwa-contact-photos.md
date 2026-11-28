@@ -51,3 +51,4 @@ distributionGroup, expandDistributionGroup.
   later (2 minutes, doubled, at most an hour, eight times) instead of never in that session.
   Password grant, application and photos `tested-in-lab` (Windows grant skipped with
   `COMMSCRAFT_UCWA_GRANT=password`); the external path needs the owner's confirmation.
+- 2026-11-28 (owner, production outside the company network): token, application and the photo request work, but the server answers the photo with HTTP 500 (`ServiceFailure`, error details naming an Exchange front end) – the Skype for Business server could not get the photo from Exchange in that size. After an HTTP 500 the photo is now asked for once more in the documented default size `HR48X48` (UW-07). Built, not yet reproduced (the lab's server gives HR96X96). The Exchange Autodiscover attempts now log their outcome (not reached and why, HTTP status, unusable answer).
