@@ -651,6 +651,8 @@ pub struct TrustQuestion {
     pub domain: String,
     pub user_domain: String,
     pub named_by: String,
+    /// Named in a contact's presence (an Exchange address), not by an HTTPS answer.
+    pub from_presence: bool,
 }
 
 /// An invitation to a group conversation or meeting; joining is the user's decision.
@@ -2057,6 +2059,7 @@ impl AppState {
                     domain: label(&q.domain),
                     user_domain: label(&q.user_domain),
                     named_by: label(&q.named_by),
+                    from_presence: q.from_presence,
                 })
             }
         }

@@ -191,8 +191,12 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         ui.add_space(6.0);
         ui.add(
             egui::Label::new(
-                RichText::new(t.trust_body(&q.host, &q.user_domain, &q.named_by, &q.domain))
-                    .color(pal.ink),
+                RichText::new(if q.from_presence {
+                    t.trust_body_presence(&q.host, &q.user_domain, &q.domain)
+                } else {
+                    t.trust_body(&q.host, &q.user_domain, &q.named_by, &q.domain)
+                })
+                .color(pal.ink),
             )
             .wrap(),
         );

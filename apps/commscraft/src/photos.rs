@@ -116,6 +116,10 @@ enum Job {
     HistoryBody(commscraft_ews::ucs::ItemId),
     /// The offline address book: the cached file brought up to date (delta or full file).
     AddressBook(Box<ServerConfiguration>),
+    /// An EWS endpoint published in a contactCard photo (PR-36, KB4484501).
+    EwsHint(String),
+    /// A domain the user has just trusted (already remembered by the session).
+    TrustDomain(String),
 }
 
 /// A change of the contact list in Exchange with the list and identifiers it applies to.
@@ -226,21 +230,36 @@ impl Photos {
         let _ = self.tx.try_send(Job::MeetingLink(link.to_string()));
     }
 
+    /// Passes on a domain the user has just trusted.
+    pub fn trust_domain(&self, domain: &str) {
+        let _ = self.tx.try_send(Job::TrustDomain(domain.to_string()));
+    }
+
+    /// Passes on an EWS endpoint seen in a contact's contactCard photo.
+    pub fn ews_hint(&self, ews_url: &str) {
+        let _ = self.tx.try_send(Job::EwsHint(ews_url.to_string()));
+    }
+
     /// Asks for the user's appointments and automatic reply.
     pub fn calendar(&self, policy: &commscraft_provisioning::CalendarPolicy) {
         let _ = self.tx.try_send(Job::Calendar(policy.clone()));
     }
 }
 
+/// How long an unreachable contactCard Exchange endpoint is left out (design).
+const HINT_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
+
 fn run(
     tls: &TlsClient,
-    trust: &Trust,
+    trust_in: &Trust,
     aor: &str,
     rx: &Receiver<Job>,
     ntlm_tx: &Sender<NtlmAsk>,
     done: &Sender<Done>,
 ) {
     let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+    // Grows when the user trusts a domain during the session (TrustDomain).
+    let mut trust_own = trust_in.clone();
     let mut settings = None;
     // Photos done with (shown fresh, or none on the servers); the failed ones are asked for
     // again later (`retry`: when, how often already, the services they were asked with).
@@ -252,6 +271,14 @@ fn run(
     // ends; after a failure not tried again for a while.
     let mut ucwa: Option<commscraft_client::ucwa::Session> = None;
     let mut ucwa_retry_at: Option<std::time::Instant> = None;
+    // An EWS endpoint from a contactCard photo (PR-36), in the SIP domain or a trusted one.
+    let mut hint: Option<String> = None;
+    // After the contactCard endpoint could not be reached: not used again before this time.
+    let mut hint_retry_at: Option<std::time::Instant> = None;
+    // Contacts the servers had no photo of, with their services: asked again once Exchange
+    // becomes reachable through the contactCard endpoint.
+    let mut no_photo: std::collections::BTreeMap<String, Services> =
+        std::collections::BTreeMap::new();
     loop {
         // New requests first; else a failed photo whose time has come; else wait.
         let job = match rx.try_recv() {
@@ -305,7 +332,47 @@ fn run(
                 eprintln!("photo: {l}");
             }
         };
+        if let Job::TrustDomain(d) = &job {
+            trust_own.allow(d);
+            continue;
+        }
+        let trust = &trust_own;
+        if let Job::EwsHint(u) = &job {
+            let own = aor.rsplit('@').next().unwrap_or_default();
+            let ok = commscraft_url::parse_https(u)
+                .is_some_and(|h| commscraft_url::in_domain(&h.host, own) || trust.trusts(&h.host));
+            if hint.is_none() && ok {
+                log(&format!("  EWS endpoint from a contactCard photo: {u}"));
+                hint = Some(u.clone());
+            } else if !ok {
+                log(&format!(
+                    "  EWS endpoint from a contactCard photo ignored (outside your SIP domain and not trusted): {u}"
+                ));
+            }
+        }
+        // Autodiscover found no Exchange: use the endpoint from the contactCard instead
+        // ([MS-OXWSPHOTO] needs only the EWS URL; KB4484501).
+        let hint_due = hint_retry_at.is_none_or(|t| std::time::Instant::now() >= t);
+        if matches!(settings, Some(None)) && hint_due {
+            if let Some(h) = &hint {
+                log(&format!("  Exchange via the contactCard endpoint {h}"));
+                settings = Some(Some(commscraft_ews::UserSettings::Settings(vec![(
+                    "ExternalEwsUrl".to_string(),
+                    h.clone(),
+                )])));
+                // Photos that failed or were missing for want of Exchange: ask again now.
+                let now = std::time::Instant::now();
+                for (at, _, _) in retry.values_mut() {
+                    *at = now;
+                }
+                for (k, svc) in std::mem::take(&mut no_photo) {
+                    seen.remove(&k);
+                    retry.insert(k, (now, 0, svc));
+                }
+            }
+        }
         let (uri, services) = match job {
+            Job::EwsHint(_) | Job::TrustDomain(_) => continue,
             Job::Photo(uri, services) => (uri, services),
             Job::Expand(email, services) => {
                 // A distribution group's members have their own photo path in UCWA: the
@@ -523,7 +590,8 @@ fn run(
         let got = if ucwa_first {
             Err("directory and Exchange skipped (COMMSCRAFT_PHOTOS_UCWA_FIRST)".to_string())
         } else {
-            commscraft_client::photos::fetch(
+            let had_exchange = matches!(settings, Some(Some(_)));
+            let got = commscraft_client::photos::fetch(
                 tls,
                 trust,
                 aor,
@@ -533,7 +601,12 @@ fn run(
                 &mut settings,
                 &mut ntlm,
                 &mut log,
-            )
+            );
+            if had_exchange && matches!(settings, Some(None)) && hint.is_some() {
+                // The contactCard endpoint did not answer: try it again in ten minutes.
+                hint_retry_at = Some(std::time::Instant::now() + HINT_RETRY);
+            }
+            got
         };
         let outcome = match got {
             Ok(path) => match std::fs::read(&path) {
@@ -542,7 +615,12 @@ fn run(
             },
             Err(e) => {
                 log(&format!("  {e}"));
-                if photos_allowed(services.as_deref()) {
+                // Diagnosis: `COMMSCRAFT_PHOTOS_NO_UCWA=1` leaves out the UCWA path.
+                let no_ucwa = std::env::var("COMMSCRAFT_PHOTOS_NO_UCWA").is_ok_and(|v| v == "1");
+                if no_ucwa {
+                    log("  UCWA skipped (COMMSCRAFT_PHOTOS_NO_UCWA)");
+                }
+                if photos_allowed(services.as_deref()) && !no_ucwa {
                     let limit = services.as_deref().and_then(|c| c.max_photo_kb).map_or(
                         commscraft_client::photos::PHOTO_MAX,
                         |kb| {
@@ -602,6 +680,9 @@ fn run(
                 retry.remove(&key);
             }
             Outcome::Photo(_) | Outcome::None => {
+                if matches!(settings, Some(None)) && no_photo.len() < 2000 {
+                    no_photo.insert(key.clone(), services.clone());
+                }
                 seen.insert(key.clone());
                 retry.remove(&key);
             }

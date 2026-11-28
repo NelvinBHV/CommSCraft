@@ -296,12 +296,29 @@ impl Session {
         // skipped.
         let mut last = String::from("no UCWA service");
         let mut created_on = None;
+        // Diagnosis: `COMMSCRAFT_UCWA_MIN_VERSION=N` asks for at least resource version N
+        // (header `X-MS-RequiresMinResourceVersion`, Microsoft Learn "UCWA versioning").
+        let min_version = std::env::var("COMMSCRAFT_UCWA_MIN_VERSION")
+            .ok()
+            .filter(|v| v.len() <= 4 && !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+        let mut headers = vec![("Content-Type", u::XML), ("Accept", u::XML)];
+        if let Some(v) = min_version.as_deref() {
+            headers.push(("X-MS-RequiresMinResourceVersion", v));
+        }
         for service in services {
-            log(&format!("  UCWA: POST {}{}", service.host, service.path));
+            log(&format!(
+                "  UCWA: POST {}{}{}",
+                service.host,
+                service.path,
+                min_version
+                    .as_deref()
+                    .map(|v| format!(" (min. resource version {v})"))
+                    .unwrap_or_default()
+            ));
             match commscraft_net::http::post_with_auth(
                 tls,
                 &service,
-                &[("Content-Type", u::XML), ("Accept", u::XML)],
+                &headers,
                 body.as_bytes(),
                 user_agent,
                 TIMEOUT,
@@ -479,11 +496,18 @@ impl Session {
             return Ok(None);
         };
         // UW-07: our size first; after an HTTP 500 (a server whose Exchange cannot give that
-        // size) once more with the documented default size HR48X48.
+        // size) once more with the documented default size HR48X48, then once without `size`
+        // (the parameter is optional, UW-07; what the server picks then is up to it).
         let mut r = None;
-        for side in [PHOTO_SIDE, DEFAULT_PHOTO_SIDE] {
-            let href = u::photo_query(&link, side);
-            log(&format!("  UCWA: GET photo of {key} (HR{side}X{side})"));
+        for side in [Some(PHOTO_SIDE), Some(DEFAULT_PHOTO_SIDE), None] {
+            let href = match side {
+                Some(n) => u::photo_query(&link, n),
+                None => link.clone(),
+            };
+            match side {
+                Some(n) => log(&format!("  UCWA: GET photo of {key} (HR{n}X{n})")),
+                None => log(&format!("  UCWA: GET photo of {key} (no size)")),
+            }
             let got = self.get(
                 tls,
                 &href,
@@ -502,7 +526,7 @@ impl Session {
                 )
                 .replace(char::is_control, " "));
             }
-            let retry = got.status == 500 && side != DEFAULT_PHOTO_SIDE;
+            let retry = got.status == 500 && side.is_some();
             r = Some(got);
             if !retry {
                 break;
