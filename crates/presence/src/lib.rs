@@ -1041,6 +1041,8 @@ pub struct ContactPresence {
     /// Where Exchange keeps the contact's photo, from the contactCard `photo` of type
     /// `exchange` (PR-36), when its `uri` carries the EWS data as embedded XML.
     pub exchange_photo: Option<ExchangePhoto>,
+    /// Diagnosis: what the contactCard says about photos (type, form of `uri`, host), short.
+    pub photo_note: Option<String>,
 }
 
 /// The Exchange photo source published in a contactCard: [MS-PRES] 20250520 §2.2.2.7.5,
@@ -1101,6 +1103,36 @@ pub fn embedded_exchange_photo(uri: &str, hash: Option<&str>) -> Option<Exchange
         mailbox,
         hash: hash.map(printable).filter(|h| !h.is_empty()),
     })
+}
+
+/// Diagnosis: the form of a contactCard photo `uri` without its content – embedded EWS data,
+/// a URL (scheme and host only), something else, or nothing.
+fn photo_uri_form(uri: &str) -> String {
+    let u = uri.trim();
+    if u.is_empty() {
+        return "no uri".into();
+    }
+    if let Some(e) = embedded_exchange_photo(u, None) {
+        return format!("embedded EWS at {}", url_host(&e.ews_url));
+    }
+    let l = u.to_ascii_lowercase();
+    if l.contains("ewsurl") {
+        return "embedded EWS data, not usable".into();
+    }
+    if l.starts_with("https://") || l.starts_with("http://") {
+        let scheme = if l.starts_with("https") {
+            "https"
+        } else {
+            "http"
+        };
+        return format!("{scheme} URL at {}", url_host(u));
+    }
+    format!("other ({} characters)", u.chars().count())
+}
+
+fn url_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    printable(rest.split(['/', '?', '#']).next().unwrap_or_default())
 }
 
 impl ContactPresence {
@@ -1177,6 +1209,24 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
                             let hash = ph.child("hash").map(|h| h.text());
                             embedded_exchange_photo(&uri, hash.as_deref())
                         });
+                    let mut note: Vec<String> = card
+                        .children_named("photo")
+                        .take(8)
+                        .map(|ph| {
+                            let kind = printable(ph.attr("type").unwrap_or("?"));
+                            let uri = ph.child("uri").map(|u| u.text()).unwrap_or_default();
+                            let form = photo_uri_form(&uri);
+                            format!("{kind}: {form}")
+                        })
+                        .collect();
+                    if let Some(d) = card.child("displayADPhoto") {
+                        note.push(format!("displayADPhoto {}", printable(d.text().trim())));
+                    }
+                    p.photo_note = Some(if note.is_empty() {
+                        "no photo element".to_string()
+                    } else {
+                        note.join(", ")
+                    });
                     if shown && found.is_some() {
                         p.exchange_photo = found;
                     }

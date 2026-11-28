@@ -1104,3 +1104,24 @@ fn exchange_photo_from_contact_card() {
         );
     }
 }
+
+/// The diagnosis names type, form and host of each contactCard photo, never the whole URI.
+#[test]
+fn photo_note_shows_form_only() {
+    let xml = "<categories xmlns=\"http://schemas.microsoft.com/2006/09/sip/categories\" uri=\"sip:john@contoso.com\">\
+<category name=\"contactCard\" instance=\"0\"><contactCard xmlns=\"http://schemas.microsoft.com/2006/09/sip/contactcard\">\
+<displayADPhoto>true</displayADPhoto>\
+<photo type=\"default\"><uri>https://photos.contoso.com/p/john.jpg?x=1</uri><hash>1</hash></photo>\
+<photo type=\"exchange\"><uri>&lt;ewsUrl&gt;https://mail.contoso.com/EWS/Exchange.asmx&lt;/ewsUrl&gt;</uri><hash>2</hash></photo>\
+<photo type=\"other\"><hash>3</hash></photo></contactCard></category></categories>";
+    let p = parse_categories(xml).unwrap();
+    assert_eq!(
+        p.photo_note.as_deref(),
+        Some("default: https URL at photos.contoso.com, exchange: embedded EWS at mail.contoso.com, other: no uri, displayADPhoto true")
+    );
+    let none = xml.replace("<photo", "<x").replace("</photo>", "</x>");
+    assert_eq!(
+        parse_categories(&none).unwrap().photo_note.as_deref(),
+        Some("displayADPhoto true")
+    );
+}

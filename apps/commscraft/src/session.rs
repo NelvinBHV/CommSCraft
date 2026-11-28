@@ -3214,6 +3214,11 @@ impl Session {
                 ),
             },
             E::Presence(p) => {
+                if let Some(n) = &p.photo_note {
+                    if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                        eprintln!("presence: {}: contactCard photo: {n}", p.uri);
+                    }
+                }
                 // An Exchange photo source published in a contactCard (PR-36, KB4484501): the
                 // photo thread may use its EWS endpoint when Autodiscover finds none.
                 if let (Some(ph), Some(photos)) = (&p.exchange_photo, &self.photos) {
