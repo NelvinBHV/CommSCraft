@@ -719,7 +719,8 @@ impl DesktopApp {
                 Some(ToWorker::SignOut)
             }
             UiIntent::SearchDirectory { text } => Some(ToWorker::Search { text }),
-            UiIntent::AnswerTrust(a) => Some(ToWorker::Trust(a)),
+            // No trust question is asked any more (own organisation trusted, others not).
+            UiIntent::AnswerTrust(_) => None,
             UiIntent::PrefsChanged => {
                 if let Err(e) = prefs::save(&self.ui.prefs) {
                     eprintln!("preferences not saved: {e}");

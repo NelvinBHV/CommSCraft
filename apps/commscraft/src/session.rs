@@ -102,8 +102,6 @@ pub enum ToWorker {
         id: u32,
         on: bool,
     },
-    /// The user's answer to a trust question of discovery.
-    Trust(bool),
     /// Blind transfer (REFER) to an address.
     Transfer {
         id: u32,
@@ -331,6 +329,15 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+/// Whether a contact belongs to the user's own SIP domain (its presence comes from the own
+/// pool, so it may name the organisation's Exchange server).
+fn same_organisation(contact: &str, own_domain: &str) -> bool {
+    let contact = contact.trim().trim_start_matches("sip:");
+    contact.rsplit_once('@').is_some_and(|(user, domain)| {
+        !user.is_empty() && commscraft_url::in_domain(domain, own_domain)
+    })
 }
 
 fn verbose() -> bool {
@@ -641,10 +648,6 @@ struct Session {
     contact_uris: Vec<String>,
     /// EWS endpoints from contactCards already passed to the photo thread (bounded).
     ews_hints: Vec<String>,
-    /// The Exchange address from a contactCard waiting for the user's trust answer (URL,
-    /// domain); asked once per session.
-    ews_trust_pending: Option<(String, String)>,
-    ews_trust_asked: bool,
     /// The last contact list (group IDs for changes from the interface).
     contact_list: Option<pres::ContactList>,
     /// The Exchange identifiers behind a contact list kept in Exchange.
@@ -1021,33 +1024,17 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                 );
             }
         };
-        // A server outside the SIP domain: the user decides in a dialog (as the CLI asks on the
-        // terminal); without an answer within two minutes it is not trusted.
+        // A server outside the SIP domain that the user's own Autodiscover named over verified
+        // HTTPS: trusted without asking (as the Windows client with the organisation's trusted
+        // domains) and remembered; servers from anywhere else are never trusted.
         let mut confirm =
-            |host: &str, user_domain: &str, named_by: &str, trust: &mut setup::Trust| {
+            |host: &str, _user_domain: &str, named_by: &str, trust: &mut setup::Trust| {
                 let domain = setup::Trust::domain_of(host);
-                out.event(AppEvent::TrustQuestion(
-                    commscraft_ui::model::TrustQuestion {
-                        host: host.to_string(),
-                        domain: domain.clone(),
-                        user_domain: user_domain.to_string(),
-                        named_by: named_by.to_string(),
-                        from_presence: false,
-                    },
-                ));
-                let until = Instant::now() + Duration::from_secs(120);
-                let yes = loop {
-                    let left = until.saturating_duration_since(Instant::now());
-                    match cmds.recv_timeout(left) {
-                        Ok(ToWorker::Trust(a)) => break a,
-                        Ok(ToWorker::SignOut) | Err(_) => break false,
-                        Ok(_) => {}
-                    }
-                };
-                if yes {
-                    trust.remember(&domain);
+                if verbose() {
+                    eprintln!("trusting {domain}: named by {named_by} over verified HTTPS");
                 }
-                yes
+                trust.remember(&domain);
+                true
             };
         setup::discover(
             &tls,
@@ -1220,8 +1207,6 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         calendar_at: None,
         contact_uris: Vec::new(),
         ews_hints: Vec::new(),
-        ews_trust_pending: None,
-        ews_trust_asked: false,
         contact_list: None,
         ucs_ids: Default::default(),
         exchange_lists: 0,
@@ -2632,20 +2617,6 @@ impl Session {
                 out.event(AppEvent::CallMuted { id, muted });
                 Vec::new()
             }
-            // After discovery only the Exchange address from a contactCard is asked about.
-            ToWorker::Trust(yes) => {
-                if let Some((url, domain)) = self.ews_trust_pending.take() {
-                    if yes {
-                        self.trust.remember(&domain);
-                        if let Some(p) = &self.photos {
-                            p.trust_domain(&domain);
-                            self.ews_hints.push(url.clone());
-                            p.ews_hint(&url);
-                        }
-                    }
-                }
-                Vec::new()
-            }
             ToWorker::LoadHistory => {
                 match &self.photos {
                     Some(p) => p.history_list(),
@@ -3276,28 +3247,32 @@ impl Session {
                         .unwrap_or_default()
                         .to_string();
                     let host = commscraft_url::parse_https(&ph.ews_url).map(|u| u.host);
-                    let trusted = host.as_deref().is_some_and(|h| {
-                        commscraft_url::in_domain(h, &own) || self.trust.trusts(h)
-                    });
-                    if trusted {
-                        if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
-                            self.ews_hints.push(ph.ews_url.clone());
-                            photos.ews_hint(&ph.ews_url);
+                    // Only a contact of the user's own SIP domain may name the Exchange server
+                    // (its presence comes from the own pool); external contacts' addresses are
+                    // never used – the sign-in would go to them.
+                    let colleague = same_organisation(&p.uri, &own);
+                    match host {
+                        Some(h) if colleague => {
+                            if !commscraft_url::in_domain(&h, &own) && !self.trust.trusts(&h) {
+                                let domain = setup::Trust::domain_of(&h);
+                                if verbose() {
+                                    eprintln!("trusting {domain}: Exchange named by a colleague's presence");
+                                }
+                                self.trust.remember(&domain);
+                                photos.trust_domain(&domain);
+                            }
+                            if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
+                                self.ews_hints.push(ph.ews_url.clone());
+                                photos.ews_hint(&ph.ews_url);
+                            }
                         }
-                    } else if let (Some(h), false) = (host, self.ews_trust_asked) {
-                        // Outside the SIP domain: only the user's explicit yes trusts it.
-                        self.ews_trust_asked = true;
-                        let domain = setup::Trust::domain_of(&h);
-                        self.ews_trust_pending = Some((ph.ews_url.clone(), domain.clone()));
-                        out.event(AppEvent::TrustQuestion(
-                            commscraft_ui::model::TrustQuestion {
-                                host: h,
-                                domain,
-                                user_domain: own,
-                                named_by: String::new(),
-                                from_presence: true,
-                            },
-                        ));
+                        Some(h) if verbose() => {
+                            eprintln!(
+                                "ignoring the Exchange server {h} named by the external contact {}",
+                                p.uri
+                            );
+                        }
+                        _ => {}
                     }
                 }
                 out.event(AppEvent::Location {
@@ -3999,6 +3974,29 @@ fn frame_taken(v: &video_call::FromVideo) {
 
 #[cfg(test)]
 mod tests {
+    /// Only contacts of the own SIP domain may name the Exchange server.
+    #[test]
+    fn colleagues_are_the_own_domain() {
+        assert!(super::same_organisation(
+            "sip:anna@dataport.de",
+            "dataport.de"
+        ));
+        assert!(super::same_organisation(
+            "sip:b@sub.dataport.de",
+            "dataport.de"
+        ));
+        assert!(!super::same_organisation(
+            "sip:eve@evil.example",
+            "dataport.de"
+        ));
+        assert!(!super::same_organisation(
+            "sip:eve@notdataport.de",
+            "dataport.de"
+        ));
+        assert!(!super::same_organisation("sip:@dataport.de", "dataport.de"));
+        assert!(!super::same_organisation("dataport.de", "dataport.de"));
+    }
+
     use super::*;
 
     #[test]
