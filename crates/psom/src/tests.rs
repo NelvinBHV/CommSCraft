@@ -691,6 +691,135 @@ mod client_flow {
         assert!(c.add_annotation(1, 3, &[]).is_err(), "no telepointer");
     }
 
+    /// Creating content (§3.2.4.1.4, sample §7): sReserveTitle on ContentManager (the first
+    /// overload), sRequestUpload with packed and unpacked size (the second), the package written
+    /// to the upload stream the server names, sUploadFinished after cWriteComplete, then
+    /// cContentCreated; a refused reservation fails.
+    #[test]
+    fn creating_content() {
+        use crate::ocp::NewContent;
+        let mut c = connected();
+        let mut s = hex("04 00 00 00 02");
+        s.extend(hex("16 00 00 00 26 00 04 00 22 d6 bb 94 81 38 3c 0b 50 3e 36 05 09 e6 fe 82 de a1 b2 df 62 7d 4d 52 20 24 02 16 ea ff 84 8d fd ef da"));
+        s.extend(hex("16 00 00 00 1f 84 00 00 12 ad b0 9e 75 77 4d 40 10 25 02 0a c4 fb c5 dd aa bb 9d 87 49 d5 9c 18 ed 9d 9e 0c"));
+        // ContentManager (our -2), its UploadManager (-3) and an upload stream (-4).
+        s.extend(rpc(&Op::Connect {
+            parent: 0,
+            part: "contentManager".into(),
+            hash: -7_533_840_286_919_557_416,
+        }));
+        let um = INTERFACES
+            .iter()
+            .find(|i| i.kind == Kind::UploadManager)
+            .unwrap()
+            .versions
+            .iter()
+            .max_by_key(|v| v.version)
+            .unwrap()
+            .server_hash;
+        s.extend(rpc(&Op::Connect {
+            parent: 2,
+            part: "uploadManager".into(),
+            hash: um,
+        }));
+        s.extend(rpc(&Op::Connect {
+            parent: 3,
+            part: "uploadStreams".into(),
+            hash: -6_716_385_024_907_738_156,
+        }));
+        c.on_bytes(&s, 0).unwrap();
+        c.take_output();
+        let cookie = c
+            .create_content(&NewContent::Whiteboard {
+                title: "Ideen?".into(),
+            })
+            .unwrap();
+        let sent = ops(&c.take_output());
+        let Op::Call {
+            proxy,
+            method,
+            params,
+        } = &sent[0]
+        else {
+            panic!("{sent:?}")
+        };
+        // sReserveTitle is the 4th server method of ContentManager; the "?" is left out.
+        assert_eq!((*proxy, *method), (-2, 4));
+        let mut want = Vec::new();
+        encode_string("Ideen", &mut want).unwrap();
+        encode_generic_int(cookie, &mut want);
+        assert_eq!(params, &want);
+        // cReserveTitleCompleted(ReservedForCreation) – ContentManager client method 6 (v10,
+        // alphabetical with cAdvertiseContentCreationManifest first).
+        let mut p = Vec::new();
+        for v in [1, cookie, 0, 7] {
+            encode_generic_int(v, &mut p);
+        }
+        c.on_bytes(&call(2, 6, p), 0).unwrap();
+        let sent = ops(&c.take_output());
+        let Op::Call { proxy, method, .. } = &sent[0] else {
+            panic!("{sent:?}")
+        };
+        assert_eq!((*proxy, *method), (-3, 2), "the client's sRequestUpload");
+        // cAcceptUpload(cookie, stream +4) – UploadManager client method 1.
+        let mut p = Vec::new();
+        encode_generic_int(cookie, &mut p);
+        encode_generic_int(4, &mut p);
+        c.on_bytes(&call(3, 1, p), 0).unwrap();
+        let sent = ops(&c.take_output());
+        let Op::Call {
+            proxy,
+            method,
+            params,
+        } = &sent[0]
+        else {
+            panic!("{sent:?}")
+        };
+        assert_eq!((*proxy, *method), (-4, 2), "sWrite on the stream");
+        let zip = String::from_utf8_lossy(params);
+        assert!(zip.contains("OcpManifest.xml") && zip.contains("Content.Whiteboard"));
+        // cWriteComplete (stream client method 2) → sUploadFinished (UploadManager v2 method 5).
+        let mut p = Vec::new();
+        encode_generic_int(100, &mut p);
+        c.on_bytes(&call(4, 2, p), 0).unwrap();
+        let sent = ops(&c.take_output());
+        assert!(
+            matches!(
+                &sent[..],
+                [Op::Call {
+                    proxy: -3,
+                    method: 5,
+                    ..
+                }]
+            ),
+            "{sent:?}"
+        );
+        // cContentCreated – ContentManager client method 3.
+        let mut p = Vec::new();
+        encode_generic_int(9, &mut p);
+        encode_generic_int(cookie, &mut p);
+        let ev = c.on_bytes(&call(2, 3, p), 0).unwrap();
+        assert_eq!(ev, [Event::ContentCreated { content: 9, cookie }]);
+        // A refused reservation (11: FailedInvalidTitle).
+        let cookie = c
+            .create_content(&NewContent::Poll {
+                title: "Mittag".into(),
+                question: "Pizza?".into(),
+                choices: vec!["ja".into(), "nein".into()],
+            })
+            .unwrap();
+        c.take_output();
+        let mut p = Vec::new();
+        for v in [11, cookie, 0, 7] {
+            encode_generic_int(v, &mut p);
+        }
+        let ev = c.on_bytes(&call(2, 6, p), 0).unwrap();
+        assert!(
+            matches!(&ev[..], [Event::CreationFailed { why, .. }] if why.contains("not allowed")),
+            "{ev:?}"
+        );
+    }
+
     /// Hostile or unexpected input ends the connection.
     #[test]
     fn hostile_input_ends_the_connection() {
@@ -870,5 +999,46 @@ mod annotations {
         assert_eq!(apply_text("Neu", &[d(2, 3, "")]), "Ne");
         assert_eq!(apply_text("ab", &[d(-5, 99, "x")]), "x", "clamped");
         assert_eq!(apply_text("a😀b", &[d(1, 3, "")]), "ab", "UTF-16 units");
+    }
+}
+
+/// The OC package (§3.2.4.1.4, sample §7): manifest per type, the ZIP container.
+mod ocp_package {
+    use crate::ocp::*;
+
+    #[test]
+    fn crc32_check_value() {
+        // The CRC-32 check value of "123456789".
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn manifests_and_package() {
+        let wb = manifest(&NewContent::Whiteboard {
+            title: "Plan: <A>".into(),
+        })
+        .unwrap();
+        assert!(wb.starts_with("<ocp xmlns=\"http://schemas.microsoft.com/2008/12/ocp\"><createContent><common><title>Plan A</title><presented>true</presented></common><contentDetail type=\"Content.Whiteboard\">"));
+        assert!(wb.contains("<whiteboardType>empty</whiteboardType>"));
+        let poll = manifest(&NewContent::Poll {
+            title: "Mittag".into(),
+            question: "Pizza oder Pasta?".into(),
+            choices: (0..10).map(|i| format!("c{i}")).collect(),
+        })
+        .unwrap();
+        assert_eq!(poll.matches("<choice>").count(), MAX_CHOICES);
+        assert!(manifest(&NewContent::Whiteboard { title: "?".into() }).is_none());
+        assert!(manifest(&NewContent::Poll {
+            title: "x".into(),
+            question: "q".into(),
+            choices: vec![" ".into()]
+        })
+        .is_none());
+        let (zip, unpacked) = package(&wb).unwrap();
+        assert_eq!(&zip[..4], b"PK\x03\x04");
+        assert_eq!(&zip[zip.len() - 22..zip.len() - 18], b"PK\x05\x06");
+        assert!(unpacked > wb.len() as u64);
+        // Stored entries: the manifest is in the package as it is.
+        assert!(zip.windows(wb.len()).any(|w| w == wb.as_bytes()));
     }
 }

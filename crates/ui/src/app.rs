@@ -260,6 +260,11 @@ pub enum UiIntent {
         content: i64,
         choice: i64,
     },
+    /// New meeting content (a whiteboard or a poll); joins the content first if needed.
+    CreateContent {
+        key: ConvKey,
+        content: crate::content::NewContent,
+    },
     /// Drawing on a whiteboard of the meeting content.
     Draw {
         key: ConvKey,
@@ -596,6 +601,8 @@ pub struct CommsUi {
     pub(crate) board_erased: BTreeSet<i64>,
     /// A text being typed: the whiteboard, where, what.
     pub(crate) board_typing: Option<(i64, (f32, f32), String)>,
+    /// The new poll dialog: the conversation, the question and the choices.
+    pub(crate) poll_dialog: Option<(ConvKey, String, Vec<String>)>,
     /// Calls whose IM pane got its first state (hidden unless there were messages).
     pub(crate) im_call_seen: BTreeSet<u32>,
     /// Conversation windows grown by the IM pane (they shrink again when it closes).
@@ -706,6 +713,7 @@ impl CommsUi {
             board_draft: Vec::new(),
             board_erased: BTreeSet::new(),
             board_typing: None,
+            poll_dialog: None,
             im_call_seen: BTreeSet::new(),
             im_widened: BTreeSet::new(),
             close_tabs_question: false,
@@ -1256,6 +1264,7 @@ impl CommsUi {
             views::conv_window::meeting_options_dialog(self, ctx);
             views::conv_window::entry_info_dialog(self, ctx);
             views::conv_window::end_meeting_dialog(self, ctx);
+            views::conv_window::poll_dialog(self, ctx);
             views::conv_window::meeting_audio_dialog(self, ctx);
             views::conv_window::show_all(self, ctx, &pal);
         }

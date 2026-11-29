@@ -64,7 +64,7 @@ fn ordered(kind: Kind, methods: &'static [&'static str]) -> Vec<&'static str> {
     let mut m = methods.to_vec();
     if kind != Kind::ConnMgr {
         // Ordinal comparison: the bytes of the names.
-        m.sort_unstable();
+        m.sort();
     }
     m
 }
@@ -77,7 +77,19 @@ pub fn client_method(kind: Kind, v: &Version, index: u8) -> Option<&'static str>
 
 /// The index of a server method we call.
 pub fn server_index(kind: Kind, v: &Version, name: &str) -> Option<u8> {
-    let i = ordered(kind, v.server).iter().position(|m| *m == name)?;
+    server_index_nth(kind, v, name, 0)
+}
+
+/// The index of the `nth` overload (0-based, in declaration order) of a server method. The sort
+/// by name keeps overloads in declaration order (a stable sort; inference – K-PO-1 does not say,
+/// the lab decides).
+pub fn server_index_nth(kind: Kind, v: &Version, name: &str, nth: usize) -> Option<u8> {
+    let i = ordered(kind, v.server)
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| **m == name)
+        .nth(nth)?
+        .0;
     u8::try_from(i.checked_add(1)?).ok()
 }
 
@@ -216,6 +228,42 @@ const ANNOTATIONS: &[&str] = &[
     "cSetTelepointer",
 ];
 
+/// ContentManager server methods (§3.1.4.1.4.1, pp. 31–32; the same in versions 2 and 10).
+const CONTENT_MANAGER_SERVER: &[&str] = &[
+    "sDeleteContent",
+    "sPresent",
+    "sReleaseTitle",
+    "sReserveTitle",
+    "sReserveTitle",
+    "sStopPresenting",
+];
+/// UploadManager server methods, version 1 and 2 (§3.1.4.1.8.1, pp. 37–38).
+const UPLOAD_MANAGER_SERVER_V1: &[&str] = &["sRequestUpload", "sRequestUpload", "sUploadFinished"];
+const UPLOAD_MANAGER_SERVER_V2: &[&str] = &[
+    "sRequestUpload",
+    "sRequestUpload",
+    "sUploadFinished",
+    "sRequestWebUploadBlob",
+    "sRequestWebDownloadBlob",
+];
+
+/// A version with server methods as well.
+const fn vs(
+    version: i32,
+    server_hash: i64,
+    client_hash: i64,
+    client: &'static [&'static str],
+    server: &'static [&'static str],
+) -> Version {
+    Version {
+        version,
+        server_hash,
+        client_hash,
+        client,
+        server,
+    }
+}
+
 const fn v(
     version: i32,
     server_hash: i64,
@@ -272,17 +320,19 @@ pub const INTERFACES: &[Interface] = &[
         kind: Kind::ContentManager,
         name: "Microsoft.Rtc.Server.DataMCU.Meeting.ContentManager",
         versions: &[
-            v(
+            vs(
                 2,
                 3_800_622_354_142_801_969,
                 -8_255_121_175_073_997_388,
                 CONTENT_MANAGER_V2,
+                CONTENT_MANAGER_SERVER,
             ),
-            v(
+            vs(
                 10,
                 -7_533_840_286_919_557_416,
                 1_869_398_800_550_212_444,
                 CONTENT_MANAGER_V10,
+                CONTENT_MANAGER_SERVER,
             ),
         ],
     },
@@ -300,28 +350,31 @@ pub const INTERFACES: &[Interface] = &[
         kind: Kind::UploadManager,
         name: "Microsoft.Rtc.Server.DataMCU.Meeting.UploadManager",
         versions: &[
-            v(
+            vs(
                 1,
                 4_004_400_404_121_921_234,
                 -8_511_879_503_649_873_756,
                 UPLOAD_MANAGER_V1,
+                UPLOAD_MANAGER_SERVER_V1,
             ),
-            v(
+            vs(
                 2,
                 2_601_804_729_028_999_169,
                 1_079_790_469_891_676_391,
                 UPLOAD_MANAGER_V2,
+                UPLOAD_MANAGER_SERVER_V2,
             ),
         ],
     },
     Interface {
         kind: Kind::UploadStream,
         name: "Microsoft.Rtc.Server.DataMCU.Meeting.Parts.IRCStream",
-        versions: &[v(
+        versions: &[vs(
             1,
             -6_716_385_024_907_738_156,
             5_963_839_780_483_567_246,
             &["cDisconnect", "cWriteComplete"],
+            &["sDisconnect", "sWrite"],
         )],
     },
     Interface {

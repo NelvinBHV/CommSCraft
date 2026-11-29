@@ -113,6 +113,16 @@ pub enum Event {
         content: i64,
         what: String,
     },
+    /// Content we asked for exists now (cContentCreated, §3.2.4.1.3.1).
+    ContentCreated {
+        content: i64,
+        cookie: i64,
+    },
+    /// Creating content failed: the step and the server's reason.
+    CreationFailed {
+        cookie: i64,
+        why: String,
+    },
     /// Annotations removed; `all` for cClearAnnotations.
     AnnotationsRemoved {
         content: i64,
@@ -272,8 +282,27 @@ pub struct Client {
     client_connects: i64,
     contents: BTreeMap<i64, ContentEntry>,
     annotations: HashMap<i64, BTreeMap<i64, Annotation>>,
+    /// Content being created, by cookie: the OC package and its unpacked size.
+    creations: BTreeMap<i64, Creation>,
+    next_cookie: i64,
     last_ping: u64,
 }
+
+/// Content being created ([MS-PSOM] §3.2.4.1.4: sReserveTitle, sRequestUpload, the upload
+/// stream, sUploadFinished, cContentCreated).
+#[derive(Debug, Clone)]
+struct Creation {
+    package: Vec<u8>,
+    unpacked: u64,
+    /// The upload stream the server gave us, and the data groups not yet confirmed.
+    stream: Option<i64>,
+    pending_writes: usize,
+}
+
+/// Most content creations at once (design).
+pub const MAX_CREATIONS: usize = 4;
+/// Size of one data group written to the upload stream (design; the document sets none).
+pub const DATA_GROUP: usize = 32 * 1024;
 
 fn call(proxy: i64, method: u8, params: Vec<u8>) -> Op {
     Op::Call {
@@ -310,6 +339,8 @@ impl Client {
             client_connects: 0,
             contents: BTreeMap::new(),
             annotations: HashMap::new(),
+            creations: BTreeMap::new(),
+            next_cookie: 1,
             last_ping: now_ms,
         };
         Ok((me, first))
@@ -470,6 +501,65 @@ impl Client {
     /// Asks to remove every annotation (sClearAnnotations).
     pub fn clear_annotations(&mut self, content: i64) -> Result<(), Error> {
         self.annotation_call(content, "sClearAnnotations", Vec::new())
+    }
+
+    /// The first object of a kind (the server connects one ContentManager and UploadManager).
+    fn object_of(&self, kind: Kind) -> Option<i64> {
+        self.objects
+            .iter()
+            .filter(|(_, o)| o.kind == kind)
+            .map(|(id, _)| *id)
+            .min()
+    }
+
+    fn server_call(
+        &mut self,
+        proxy: i64,
+        kind: Kind,
+        name: &str,
+        nth: usize,
+        params: Vec<u8>,
+    ) -> Result<(), Error> {
+        let v = self.version_of(kind).ok_or(Error::UnknownObject)?;
+        let method = iface::server_index_nth(kind, &v, name, nth).ok_or(Error::UnknownMethod)?;
+        self.send_on(2, &call(proxy, method, params))
+    }
+
+    /// Creates content ([MS-PSOM] §3.2.4.1.4, sample §7): reserves its title (sReserveTitle,
+    /// the first overload) and keeps the OC package for the upload that follows the
+    /// reservation. Returns the cookie that [`Event::ContentCreated`] or
+    /// [`Event::CreationFailed`] names.
+    pub fn create_content(&mut self, content: &crate::ocp::NewContent) -> Result<i64, Error> {
+        if self.creations.len() >= MAX_CREATIONS {
+            return Err(Error::BadFrame);
+        }
+        let manifest = crate::ocp::manifest(content).ok_or(Error::BadFrame)?;
+        let (package, unpacked) = crate::ocp::package(&manifest).ok_or(Error::BadFrame)?;
+        let manager = self
+            .object_of(Kind::ContentManager)
+            .ok_or(Error::UnknownObject)?;
+        let cookie = self.next_cookie;
+        self.next_cookie = (self.next_cookie % i64::from(i32::MAX)) + 1;
+        let mut params = Vec::new();
+        encode_string(&content.title(), &mut params)?;
+        encode_generic_int(cookie, &mut params);
+        self.server_call(manager, Kind::ContentManager, "sReserveTitle", 0, params)?;
+        self.creations.insert(
+            cookie,
+            Creation {
+                package,
+                unpacked,
+                stream: None,
+                pending_writes: 0,
+            },
+        );
+        Ok(cookie)
+    }
+
+    fn fail_creation(&mut self, cookie: i64, why: String, events: &mut Vec<Event>) {
+        if self.creations.remove(&cookie).is_some() {
+            events.push(Event::CreationFailed { cookie, why });
+        }
     }
 
     /// Closes the connection: Close records on the root channel, then on channel zero
@@ -817,6 +907,110 @@ impl Client {
                     }
                 }
                 events.push(Event::ContentRemoved(cid));
+            }
+            // Creating content (§3.2.4.1.3.1, §3.2.4.1.4): the reservation, then the upload.
+            (Kind::ContentManager, "cReserveTitleCompleted") => {
+                let status = r.int()?;
+                let cookie = r.int()?;
+                if !self.creations.contains_key(&cookie) {
+                    return Ok(());
+                }
+                // TitleReservationStatus 1: ReservedForCreation (the table of §3.1.4.1.4).
+                if status != 1 {
+                    let why = format!("{} ({status})", crate::ocp::reservation_status(status));
+                    self.fail_creation(cookie, why, events);
+                    return Ok(());
+                }
+                let (packed, unpacked) = match self.creations.get(&cookie) {
+                    Some(c) => (c.package.len(), c.unpacked),
+                    None => return Ok(()),
+                };
+                let manager = self
+                    .object_of(Kind::UploadManager)
+                    .ok_or(Error::UnknownObject)?;
+                let mut params = Vec::new();
+                encode_generic_int(
+                    i64::try_from(packed).map_err(|_| Error::Overflow)?,
+                    &mut params,
+                );
+                encode_generic_int(
+                    i64::try_from(unpacked).map_err(|_| Error::Overflow)?,
+                    &mut params,
+                );
+                encode_generic_int(cookie, &mut params);
+                // The client's overload is the second one (the first is server to server).
+                self.server_call(manager, Kind::UploadManager, "sRequestUpload", 1, params)?;
+            }
+            (Kind::ContentManager, "cContentCreated") => {
+                let content = r.int()?;
+                let cookie = r.int()?;
+                if self.creations.remove(&cookie).is_some() {
+                    events.push(Event::ContentCreated { content, cookie });
+                }
+            }
+            (Kind::UploadManager, "cAcceptUpload") => {
+                let cookie = r.int()?;
+                let stream = r.object()?.map(|p| -p);
+                let Some(stream) = stream.filter(|s| {
+                    self.objects
+                        .get(s)
+                        .is_some_and(|o| o.kind == Kind::UploadStream)
+                }) else {
+                    self.fail_creation(cookie, "no upload stream".into(), events);
+                    return Ok(());
+                };
+                let Some(package) = self.creations.get(&cookie).map(|c| c.package.clone()) else {
+                    return Ok(());
+                };
+                let mut groups = 0usize;
+                for (n, chunk) in package.chunks(DATA_GROUP).enumerate() {
+                    let mut params = Vec::new();
+                    encode_generic_int(
+                        i64::try_from(chunk.len()).map_err(|_| Error::Overflow)?,
+                        &mut params,
+                    );
+                    params.extend_from_slice(chunk);
+                    encode_generic_int(i64::try_from(n).map_err(|_| Error::Overflow)?, &mut params);
+                    self.server_call(stream, Kind::UploadStream, "sWrite", 0, params)?;
+                    groups += 1;
+                }
+                if let Some(c) = self.creations.get_mut(&cookie) {
+                    c.stream = Some(stream);
+                    c.pending_writes = groups;
+                }
+            }
+            (Kind::UploadStream, "cWriteComplete") => {
+                let _bytes = r.int()?;
+                let done = self.creations.iter_mut().find_map(|(cookie, c)| {
+                    if c.stream == Some(id) && c.pending_writes > 0 {
+                        c.pending_writes -= 1;
+                        (c.pending_writes == 0).then_some(*cookie)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(cookie) = done {
+                    let manager = self
+                        .object_of(Kind::UploadManager)
+                        .ok_or(Error::UnknownObject)?;
+                    let mut params = Vec::new();
+                    encode_generic_int(cookie, &mut params);
+                    params.push(0);
+                    self.server_call(manager, Kind::UploadManager, "sUploadFinished", 0, params)?;
+                }
+            }
+            (Kind::UploadManager, "cRejectUpload") => {
+                let cookie = r.int()?;
+                let reason = r.int()?;
+                self.fail_creation(cookie, format!("upload refused ({reason})"), events);
+            }
+            (Kind::UploadManager, "cUploadFinished") => {
+                let cookie = r.int()?;
+                let reason = r.int()?;
+                // UploadFinishReason 0: Ok (§3.2.4.1.4, p. 60).
+                if reason != 0 {
+                    self.fail_creation(cookie, format!("upload failed ({reason})"), events);
+                }
             }
             (Kind::ContentManager, "cSetActiveContent") => {
                 events.push(Event::ActiveContent(r.int()?))

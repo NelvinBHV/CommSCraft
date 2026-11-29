@@ -525,6 +525,11 @@ pub fn handle(state: &mut AppState, intent: &UiIntent, now: u64, lang: Lang) {
                 c.content = None;
             }
         }
+        UiIntent::CreateContent { .. } => notice(
+            state,
+            "Demo: Der Inhalt wird nicht angelegt",
+            "Demo: the content is not created",
+        ),
         UiIntent::Draw { .. } => notice(
             state,
             "Demo: Die Zeichnung wird nicht gesendet",

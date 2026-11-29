@@ -1140,6 +1140,81 @@ pub fn meeting_audio_dialog(app: &mut CommsUi, ctx: &egui::Context) {
     }
 }
 
+/// A new poll: the question and up to seven choices, as the Windows client's poll dialog.
+pub fn poll_dialog(app: &mut CommsUi, ctx: &egui::Context) {
+    let t = app.t;
+    let Some((key, mut question, mut choices)) = app.poll_dialog.take() else {
+        return;
+    };
+    let mut done = None;
+    egui::Modal::new(egui::Id::unique("new-poll")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.label(RichText::new(t.poll_new).size(theme::text::HEADING));
+        ui.add_space(6.0);
+        let q = ui.label(t.poll_question);
+        ui.add(
+            egui::TextEdit::singleline(&mut question)
+                .char_limit(200)
+                .desired_width(340.0),
+        )
+        .labelled_by(q.id);
+        ui.add_space(4.0);
+        ui.label(t.poll_choices);
+        for (i, c) in choices.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let l = ui.label(format!("{} {}", t.poll_choice, i + 1));
+                ui.add(
+                    egui::TextEdit::singleline(c)
+                        .char_limit(100)
+                        .desired_width(260.0),
+                )
+                .labelled_by(l.id);
+            });
+        }
+        if choices.len() < 7 && ui.small_button(t.poll_add_choice).clicked() {
+            choices.push(String::new());
+        }
+        ui.add_space(8.0);
+        let filled = choices.iter().filter(|c| !c.trim().is_empty()).count();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !question.trim().is_empty() && filled >= 2,
+                    egui::Button::new(t.ok),
+                )
+                .clicked()
+            {
+                done = Some(true);
+            }
+            if ui.button(t.cancel).clicked() {
+                done = Some(false);
+            }
+        });
+    });
+    match done {
+        Some(true) => {
+            if let Some(c) = app.state.conversation_mut(key) {
+                if c.content.is_none() {
+                    c.content = Some(crate::content::MeetingContent::default());
+                }
+            }
+            app.emit(UiIntent::CreateContent {
+                key,
+                content: crate::content::NewContent::Poll {
+                    question: question.trim().to_string(),
+                    choices: choices
+                        .into_iter()
+                        .map(|c| c.trim().to_string())
+                        .filter(|c| !c.is_empty())
+                        .collect(),
+                },
+            });
+        }
+        Some(false) => {}
+        None => app.poll_dialog = Some((key, question, choices)),
+    }
+}
+
 /// "This ends the meeting for everyone. Continue?", as the Windows client asks.
 pub fn end_meeting_dialog(app: &mut CommsUi, ctx: &egui::Context) {
     let t = app.t;
@@ -1175,8 +1250,6 @@ pub fn end_meeting_dialog(app: &mut CommsUi, ctx: &egui::Context) {
 /// dialog picks it); slides, whiteboards and polls are not built.
 fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let t = app.t;
-    // Creating meeting content needs an upload package no open specification describes.
-    let not_built = Gate::Unavailable(crate::model::Reason::NotSpecified);
     // 1:1, or in a meeting through its application sharing MCU.
     let shareable = app
         .state
@@ -1192,10 +1265,39 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
-    for label in [t.whiteboard_new, t.poll_new] {
-        widgets::gated(ui, label, &not_built, t, &app.palette(), |ui, l, en| {
-            ui.add_enabled(en, egui::Button::new(l))
+    // New content (MS-PSOM §3.2.4.1.4): a whiteboard at once, a poll after its dialog.
+    let in_meeting = app
+        .state
+        .conversation(key)
+        .is_some_and(|c| c.is_group() && c.session.is_some());
+    let gate = app.state.capabilities.meeting_content.clone();
+    if ui
+        .add_enabled(
+            in_meeting && gate.usable(),
+            egui::Button::new(t.whiteboard_new),
+        )
+        .clicked()
+    {
+        if let Some(c) = app.state.conversation_mut(key) {
+            if c.content.is_none() {
+                c.content = Some(crate::content::MeetingContent::default());
+            }
+        }
+        app.board_closed.remove(&key);
+        app.emit(UiIntent::CreateContent {
+            key,
+            content: crate::content::NewContent::Whiteboard {
+                title: t.content_whiteboard.to_string(),
+            },
         });
+        ui.close();
+    }
+    if ui
+        .add_enabled(in_meeting && gate.usable(), egui::Button::new(t.poll_new))
+        .clicked()
+    {
+        app.poll_dialog = Some((key, String::new(), vec![String::new(); 3]));
+        ui.close();
     }
     ui.separator();
     let is_group = app.state.conversation(key).is_some_and(|c| c.is_group());

@@ -77,6 +77,18 @@ impl Shape {
     }
 }
 
+/// Content a presenter creates in a meeting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewContent {
+    Whiteboard {
+        title: String,
+    },
+    Poll {
+        question: String,
+        choices: Vec<String>,
+    },
+}
+
 /// What the user draws on a whiteboard, in whiteboard units.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Draw {
