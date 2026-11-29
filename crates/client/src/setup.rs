@@ -217,11 +217,6 @@ pub fn autodiscover(
                     "autodiscover: access location {:?}",
                     o.access_location
                 ));
-                // The media relay to try first follows where the client is (calls::relay_from).
-                crate::calls::OUTSIDE.store(
-                    o.access_location == Some(d::AccessLocation::External),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
                 outcome = Some(o);
                 break;
             }
@@ -249,6 +244,16 @@ pub fn discover(
     })
     .map_err(|e| format!("discovery: {e:?}"))?;
     let outcome = autodiscover(tls, aor, io.log, io.verbose);
+    // The media relay to try first follows where the client signed in (calls::relay_from). Only
+    // the sign-in decides: the lookups for photos and UCWA may go the external way inside the
+    // company network too, and must not move calls to the internet relay (whose name resolves
+    // to an internal host without a relay there, `tested-in-lab`).
+    crate::calls::OUTSIDE.store(
+        outcome
+            .as_ref()
+            .is_some_and(|o| o.access_location == Some(d::AccessLocation::External)),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     if let Some(o) = &outcome {
         for t in &o.targets {
             let note = if t.in_user_domain {
