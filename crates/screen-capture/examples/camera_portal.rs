@@ -11,13 +11,14 @@ fn main() {
         "camera present: {}",
         commscraft_screen_capture::camera_present()
     );
-    let capture = match commscraft_screen_capture::start_camera_portal(640, 480, 30, device.as_deref()) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    };
+    let capture =
+        match commscraft_screen_capture::start_camera_portal(640, 480, 30, device.as_deref()) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
     let start = std::time::Instant::now();
     for i in 0..count {
         match capture
