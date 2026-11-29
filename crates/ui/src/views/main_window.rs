@@ -553,6 +553,9 @@ fn footer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                         Connection::Disconnected(why) => {
                             Some((pal.error, format!("{} – {why}", t.status_disconnected)))
                         }
+                        Connection::Reconnecting { why, in_secs, .. } => {
+                            Some((pal.warning, t.reconnecting_status(why, *in_secs)))
+                        }
                         _ => None,
                     }
                 };

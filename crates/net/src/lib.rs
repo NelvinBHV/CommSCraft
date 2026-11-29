@@ -275,6 +275,21 @@ pub struct CompressionStats {
 /// p. 11, CP-03).
 const NEGOTIATE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The local address the system would send from to `peer` now, or `None` when there is no
+/// route to it any more – a cheap look at the routing table (a connected UDP socket, nothing is
+/// sent). A connection whose own address differs from it no longer has a path (network
+/// changed, a VPN went away).
+pub fn route_source(peer: SocketAddr) -> Option<std::net::IpAddr> {
+    let any: SocketAddr = if peer.is_ipv4() {
+        ([0, 0, 0, 0], 0).into()
+    } else {
+        ([0u16; 8], 0).into()
+    };
+    let s = std::net::UdpSocket::bind(any).ok()?;
+    s.connect(peer).ok()?;
+    s.local_addr().ok().map(|a| a.ip())
+}
+
 impl SipConnection {
     /// One read that ends by `deadline` at the latest (issue #210): the socket's read timeout is
     /// lowered to what is left, and past the deadline the read fails with `TimedOut` – a peer
@@ -321,6 +336,11 @@ impl SipConnection {
     /// Local address of the TCP connection (for Via and Contact).
     pub fn local_addr(&self) -> Result<SocketAddr, NetError> {
         self.tls.sock.local_addr().map_err(NetError::Io)
+    }
+
+    /// The server's address of the TCP connection.
+    pub fn peer_addr(&self) -> Result<SocketAddr, NetError> {
+        self.tls.sock.peer_addr().map_err(NetError::Io)
     }
 
     pub fn send(&mut self, msg: &Message) -> Result<(), NetError> {

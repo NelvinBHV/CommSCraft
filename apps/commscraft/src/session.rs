@@ -258,14 +258,51 @@ impl Worker {
                 tx: ev_tx,
                 repaint,
                 notes: notes.map(std::sync::Mutex::new),
+                connected: std::sync::atomic::AtomicBool::new(false),
             };
             out.event(AppEvent::Connection(Connection::Connecting));
-            match run(form, ca.as_deref(), &cmd_rx, &out) {
-                Ok(()) => out.event(AppEvent::Connection(Connection::SignedOut)),
-                Err(Ended::Failed(why)) => out.event(AppEvent::Connection(Connection::Failed(why))),
-                Err(Ended::Lost(why)) => {
-                    out.event(AppEvent::Connection(Connection::Disconnected(why)))
+            // As the Windows client: a connection lost after the sign-in is built anew by
+            // itself, at growing intervals, until it works or the user signs out – but never
+            // after the server rejected the credentials (the account could be locked) or the
+            // client.
+            let mut attempt = 0u32;
+            loop {
+                out.connected
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                let result = run(form.clone(), ca.as_deref(), &cmd_rx, &out);
+                let reached = out.connected.load(std::sync::atomic::Ordering::Relaxed);
+                let (lost, why) = match result {
+                    Ok(()) => {
+                        out.event(AppEvent::Connection(Connection::SignedOut));
+                        break;
+                    }
+                    Err(Ended::Failed(why)) => (false, why),
+                    Err(Ended::Lost(why)) => (true, why),
+                };
+                if reached {
+                    attempt = 0;
                 }
+                if !(reached || attempt > 0) || final_failure(&why) {
+                    out.event(AppEvent::Connection(if lost {
+                        Connection::Disconnected(why)
+                    } else {
+                        Connection::Failed(why)
+                    }));
+                    break;
+                }
+                attempt += 1;
+                let wait = reconnect_delay(attempt);
+                out.event(AppEvent::Capabilities(Capabilities::offline()));
+                out.event(AppEvent::Connection(Connection::Reconnecting {
+                    why,
+                    attempt,
+                    in_secs: wait,
+                }));
+                if signed_out_while_waiting(&cmd_rx, wait) {
+                    out.event(AppEvent::Connection(Connection::SignedOut));
+                    break;
+                }
+                out.event(AppEvent::Connection(Connection::Connecting));
             }
             out.event(AppEvent::Capabilities(Capabilities::offline()));
         });
@@ -294,10 +331,16 @@ struct Out {
     repaint: Box<dyn Fn() + Send>,
     /// Desktop notifications: every event passes them (`notify`).
     notes: Option<std::sync::Mutex<crate::notify::WorkerNotes>>,
+    /// The current sign-in got as far as `Connected` (a later loss is reconnected).
+    connected: std::sync::atomic::AtomicBool,
 }
 
 impl Out {
     fn event(&self, e: AppEvent) {
+        if matches!(e, AppEvent::Connection(Connection::Connected)) {
+            self.connected
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(Ok(mut n)) = self.notes.as_ref().map(|n| n.lock()) {
             n.observe(&e);
         }
@@ -315,6 +358,49 @@ enum Ended {
     Failed(String),
     /// After it: the connection or registration was lost.
     Lost(String),
+}
+
+/// Seconds before reconnect attempt `n` (from 1): 5, 15, 30, then every minute (design).
+fn reconnect_delay(n: u32) -> u64 {
+    match n {
+        0 | 1 => 5,
+        2 => 15,
+        3 => 30,
+        _ => 60,
+    }
+}
+
+/// Endings after which signing in again by itself would not help or could harm: the server
+/// rejected the credentials (repeating could lock the account), blocks this client's version,
+/// or the authentication itself failed (register `Failure`).
+fn final_failure(why: &str) -> bool {
+    [
+        "AuthenticationRejected",
+        "VersionBlocked",
+        "NoSupportedChallenge",
+        "Ntlm(",
+        "Auth(",
+    ]
+    .iter()
+    .any(|p| why.starts_with(p))
+}
+
+/// Waits `secs` before the next attempt; true when the user signs out meanwhile (or the
+/// interface is gone). Other commands are dropped: nothing can be done while offline.
+fn signed_out_while_waiting(cmds: &Receiver<ToWorker>, secs: u64) -> bool {
+    let until = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match cmds.recv_timeout(left) {
+            Ok(ToWorker::SignOut) => return true,
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return true,
+        }
+    }
 }
 
 fn now() -> u64 {
@@ -1217,6 +1303,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
     let started = Instant::now();
     let mut outputs = s.engine.start(now());
     let mut last_tick = Instant::now();
+    let mut last_path_check = Instant::now();
     loop {
         if let Some(done) = s.handle_outputs(std::mem::take(&mut outputs), out)? {
             s.stop_media();
@@ -1381,6 +1468,17 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                     s.exchange_lists += 1;
                     outputs.extend(s.engine.set_exchange_contacts(list, now()));
                 }
+                // Outside the company network Exchange is often not reachable, while the server
+                // hands the list over itself (ucsMode "migrated"): then there is nothing to tell.
+                crate::photos::Done::Contacts(Err(e))
+                    if s.contact_list
+                        .as_ref()
+                        .is_some_and(|l| !l.contacts.is_empty()) =>
+                {
+                    if verbose() {
+                        eprintln!("contact list from the server; Exchange itself: {e}");
+                    }
+                }
                 crate::photos::Done::Contacts(Err(e)) => out.notice(
                     NoticeKind::Warning,
                     format!("the contact list in Exchange: {e}"),
@@ -1447,6 +1545,35 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
             last_tick = Instant::now();
             outputs.extend(s.engine.on_tick(now()));
         }
+        // As the Windows client notices a network change at once: every few seconds, does the
+        // way to the server still leave from the connection's own address? If not (a VPN went
+        // away, another network), the connection is lost now – not only when the next
+        // keep-alive fails minutes later – and the sign-in starts anew (other path).
+        if s.signed_in && last_path_check.elapsed() >= PATH_CHECK {
+            last_path_check = Instant::now();
+            if let Some(why) = path_gone(&s.conn) {
+                s.stop_media();
+                return Err(Ended::Lost(why));
+            }
+        }
+    }
+}
+
+/// How often the way to the server is checked (design).
+const PATH_CHECK: Duration = Duration::from_secs(5);
+
+/// Why the connection has no path to the server any more, if so.
+fn path_gone(conn: &commscraft_net::SipConnection) -> Option<String> {
+    let (Ok(local), Ok(peer)) = (conn.local_addr(), conn.peer_addr()) else {
+        return None;
+    };
+    match commscraft_net::route_source(peer) {
+        None => Some("no route to the server any more (network changed)".into()),
+        Some(ip) if ip != local.ip() => Some(format!(
+            "the network changed: the server is reached from {ip} now, not from {}",
+            local.ip()
+        )),
+        Some(_) => None,
     }
 }
 
@@ -3974,6 +4101,30 @@ fn frame_taken(v: &video_call::FromVideo) {
 
 #[cfg(test)]
 mod tests {
+    /// Reconnects at growing intervals; never after the credentials or the client were refused.
+    #[test]
+    fn reconnect_policy() {
+        let d: Vec<u64> = (1..=6).map(super::reconnect_delay).collect();
+        assert_eq!(d, vec![5, 15, 30, 60, 60, 60]);
+        for stop in [
+            "AuthenticationRejected",
+            "VersionBlocked(311)",
+            "Ntlm(BadMic)",
+            "Auth(Version)",
+        ] {
+            assert!(super::final_failure(stop), "{stop}");
+        }
+        for retry in [
+            "I/O: Connection reset by peer (os error 104)",
+            "Timeout",
+            "RegistrationLost",
+            "Status(503)",
+            "no server reachable (name resolution)",
+        ] {
+            assert!(!super::final_failure(retry), "{retry}");
+        }
+    }
+
     /// Only contacts of the own SIP domain may name the Exchange server.
     #[test]
     fn colleagues_are_the_own_domain() {
