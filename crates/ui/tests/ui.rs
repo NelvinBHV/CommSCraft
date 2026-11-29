@@ -1526,3 +1526,26 @@ fn the_contact_list_keeps_collapsed_groups_and_the_users_order() {
         .any(|i| matches!(i, UiIntent::PrefsChanged)));
     assert_eq!(h.query_all_by_label_contains("Anna").count(), 0);
 }
+
+/// The camera preview runs only while the options' video page is shown, for the chosen camera.
+#[test]
+fn camera_preview_only_on_the_video_page() {
+    use commscraft_ui::app::Win;
+    let mut ui = online();
+    assert_eq!(ui.camera_preview_wanted(), None);
+    ui.prefs.camera = "/dev/video2".into();
+    ui.open_options(9);
+    let mut h = harness(ui, (1280.0, 800.0));
+    h.run();
+    assert_eq!(
+        h.state().ui.camera_preview_wanted().as_deref(),
+        Some("/dev/video2")
+    );
+    h.state_mut().ui.open_options(8);
+    h.run();
+    assert_eq!(h.state().ui.camera_preview_wanted(), None);
+    h.state_mut().ui.open_options(9);
+    h.state_mut().ui.close_window(Win::Options);
+    h.run();
+    assert_eq!(h.state().ui.camera_preview_wanted(), None);
+}

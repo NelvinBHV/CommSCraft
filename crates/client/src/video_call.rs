@@ -839,6 +839,68 @@ fn portal_wanted(device: &str) -> bool {
     sandboxed() || device == "portal"
 }
 
+/// The camera's picture for the options' video page, as the Windows client shows it: the
+/// chosen camera (V4L2, or the Camera portal in the Flatpak) in a thread of its own, about
+/// 15 pictures a second as RGBA at most [`crate::video_window::SELF_VIEW_WIDTH`] wide. Dropping
+/// it closes the camera.
+pub struct Preview {
+    /// (width, height, RGBA) – only the newest picture waits.
+    pub frames: Receiver<(u32, u32, Vec<u8>)>,
+    /// Why the camera could not be opened, once.
+    pub failed: Receiver<String>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Starts the preview of `device` (`/dev/videoN`, or empty for the portal's default camera).
+pub fn start_preview(device: &str) -> Preview {
+    let (tx, frames) = mpsc::sync_channel(1);
+    let (fail_tx, failed) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stop1, device) = (stop.clone(), device.to_string());
+    let _ = std::thread::Builder::new()
+        .name("camera-preview".into())
+        .spawn(move || {
+            if let Err(e) = vf::init() {
+                let _ = fail_tx.send(format!("{e:?}"));
+                return;
+            }
+            let mut camera = match CameraSource::open(&device) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = fail_tx.send(e);
+                    return;
+                }
+            };
+            while !stop1.load(Ordering::Relaxed) {
+                let Ok(picture) = camera.next_picture() else {
+                    continue;
+                };
+                if let Some(rgba) = crate::video_window::rgba_of_i420(
+                    &picture,
+                    crate::video_window::SELF_VIEW_WIDTH,
+                    crate::video_window::SELF_VIEW_HEIGHT * 2,
+                ) {
+                    // A full slot drops the picture: the window shows the newest only.
+                    if let Err(mpsc::TrySendError::Disconnected(_)) = tx.try_send(rgba) {
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(66));
+            }
+        });
+    Preview {
+        frames,
+        failed,
+        stop,
+    }
+}
+
 /// The camera: V4L2 directly, or the Camera portal over PipeWire (the Flatpak, issue #257).
 /// Both deliver I420 pictures of [`WIDTH`] × [`HEIGHT`].
 enum CameraSource {

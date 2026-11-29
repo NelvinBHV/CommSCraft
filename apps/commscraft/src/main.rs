@@ -341,6 +341,8 @@ pub(crate) struct DesktopApp {
     /// The Camera portal was asked (once, when the window first had the focus: GNOME shows its
     /// access dialog only for the focused program).
     camera_asked: bool,
+    /// The camera's live picture while the options' video page is open: (device, stream).
+    preview: Option<(String, commscraft_client::video_call::Preview)>,
     /// In the background: something wants the window back (the icon, a notification, a call).
     wants_window: bool,
     /// Quit chosen in the icon's menu.
@@ -355,6 +357,54 @@ impl DesktopApp {
     /// interface keeps its own notification window.
     fn notes_tick(&mut self) {
         self.notes_tick_seen(true);
+    }
+
+    /// The options' video page shows the chosen camera live (as the Windows client does): the
+    /// preview runs while the page is open and starts anew when another camera is chosen.
+    fn preview_tick(&mut self, ctx: &egui::Context) {
+        let wanted = self.ui.camera_preview_wanted().map(|d| {
+            if d.trim().is_empty() {
+                desktop::default_camera()
+            } else {
+                d.trim().to_string()
+            }
+        });
+        match (&wanted, &self.preview) {
+            (Some(d), Some((current, _))) if d == current => {}
+            (Some(d), _) => {
+                self.preview = Some((d.clone(), commscraft_client::video_call::start_preview(d)));
+            }
+            (None, Some(_)) => {
+                self.preview = None;
+                self.ui.camera_preview = None;
+            }
+            (None, None) => {}
+        }
+        let Some((_, p)) = &self.preview else {
+            return;
+        };
+        if let Ok(e) = p.failed.try_recv() {
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!("camera preview: {e}");
+            }
+        }
+        if let Some((w, h, rgba)) = p.frames.try_iter().last() {
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [
+                    usize::try_from(w).unwrap_or(0),
+                    usize::try_from(h).unwrap_or(0),
+                ],
+                &rgba,
+            );
+            match &mut self.ui.camera_preview {
+                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                None => {
+                    self.ui.camera_preview =
+                        Some(ctx.load_texture("camera-preview", img, egui::TextureOptions::LINEAR));
+                }
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(66));
     }
 
     /// A click on one of our notifications hands an activation token (Desktop Notifications
@@ -1079,6 +1129,7 @@ impl eframe::App for DesktopApp {
         }
         self.pump_session();
         self.activate_from_notification(&ctx, frame);
+        self.preview_tick(&ctx);
         if !self.camera_asked && ctx.input(|i| i.viewport().focused == Some(true)) {
             self.camera_asked = true;
             desktop::request_camera_access(self.audio_test.0.clone(), self.repaint());
@@ -1287,6 +1338,7 @@ fn main() {
             shot_rx: None,
             audio_test: std::sync::mpsc::channel(),
             camera_asked: false,
+            preview: None,
             shot_since: None,
             worker: None,
             worker_done: false,
