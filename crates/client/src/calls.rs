@@ -107,6 +107,18 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
     let (relay, server) = relays
         .iter()
         .find_map(|r| resolve(r, r.udp_port).map(|s| (*r, s)))?;
+    if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+        let all: Vec<String> = relays
+            .iter()
+            .map(|r| {
+                format!(
+                    "{:?} {:?} udp {} tcp {}",
+                    r.location, r.host, r.udp_port, r.tcp_port
+                )
+            })
+            .collect();
+        eprintln!("media relays: {} – using {server}", all.join("; "));
+    }
     // TU-30: MRAS hands both out Base64-encoded (AV-04); the TURN server takes the decoded bytes
     // (`tested-in-lab` against an A/V Edge: the encoded user name gets 436 Unknown User).
     let username = commscraft_sipae::base64::decode(&creds.username).ok()?;
