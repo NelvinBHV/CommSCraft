@@ -245,6 +245,16 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A DistributedObject reference (§3.1.1.1.4, p. 26): `None` for the null byte 0x8C, else
+    /// the proxy identifier as a GenericInt.
+    pub fn object(&mut self) -> Result<Option<i64>, Error> {
+        if self.input.first() == Some(&0x8C) {
+            self.advance(1);
+            return Ok(None);
+        }
+        self.int().map(Some)
+    }
+
     pub fn byte(&mut self) -> Result<u8, Error> {
         let b = *self.input.first().ok_or(Error::Truncated)?;
         self.advance(1);

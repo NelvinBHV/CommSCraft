@@ -739,6 +739,9 @@ impl DesktopApp {
                 content,
                 choice,
             }),
+            UiIntent::CreateContent { key, content } => {
+                session_of(key).map(|session| ToWorker::CreateContent { session, content })
+            }
             UiIntent::Draw { key, content, draw } => {
                 session_of(key).map(|session| ToWorker::Draw {
                     session,

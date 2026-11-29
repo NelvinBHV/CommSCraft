@@ -62,7 +62,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -3185,6 +3185,40 @@ fn interactive(
                         None
                     }
                 },
+                // `/newboard [TITLE]`, `/newpoll QUESTION | CHOICE | CHOICE …`: new meeting content.
+                "/newboard" | "/newpoll" => {
+                    use commscraft_psom::ocp::NewContent;
+                    let content = if cmd == "/newboard" {
+                        let t = arg.trim();
+                        Some(NewContent::Whiteboard {
+                            title: if t.is_empty() {
+                                "Whiteboard".into()
+                            } else {
+                                t.into()
+                            },
+                        })
+                    } else {
+                        let mut parts = arg.split('|').map(str::trim);
+                        let question = parts.next().unwrap_or("").to_string();
+                        let choices: Vec<String> = parts
+                            .filter(|c| !c.is_empty())
+                            .map(str::to_string)
+                            .collect();
+                        (!question.is_empty() && !choices.is_empty()).then(|| NewContent::Poll {
+                            title: question.chars().take(60).collect(),
+                            question,
+                            choices,
+                        })
+                    };
+                    match (current.and_then(|c| content_handles.get(&c)), content) {
+                        (Some(h), Some(c)) => {
+                            let _ = h.tx.send(meeting_content::ToContent::Create(c));
+                        }
+                        (None, _) => println!("* no meeting content connection – /content"),
+                        _ => println!("* /newboard [TITLE]  /newpoll QUESTION | CHOICE | CHOICE …"),
+                    }
+                    None
+                }
                 // `/draw CONTENT pen|line X,Y X,Y …`, `/draw CONTENT text X,Y TEXT`,
                 // `/draw CONTENT erase ID …`, `/draw CONTENT clear` (on a whiteboard).
                 "/draw" => {

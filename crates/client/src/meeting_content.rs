@@ -27,6 +27,8 @@ pub enum ToContent {
     ClearAnnotations {
         content: i64,
     },
+    /// New content: a whiteboard or a poll ([MS-PSOM] §3.2.4.1.4).
+    Create(commscraft_psom::ocp::NewContent),
     Stop,
 }
 
@@ -269,6 +271,8 @@ impl Shown {
                     list.join(" | ")
                 )
             }
+            Event::ContentCreated { content, .. } => format!("content {content} created"),
+            Event::CreationFailed { why, .. } => format!("content not created: {why}"),
             Event::AnnotationRefused { content, what } => {
                 format!(
                     "{}: the server refused the drawing ({what})",
@@ -374,6 +378,14 @@ fn run(
             }
             Ok(ToContent::ClearAnnotations { content }) => {
                 let _ = client.clear_annotations(content);
+            }
+            Ok(ToContent::Create(content)) => {
+                if let Err(e) = client.create_content(&content) {
+                    let _ = out.send(FromContent::Line(
+                        conversation,
+                        format!("content not created ({e:?})"),
+                    ));
+                }
             }
             Ok(ToContent::Stop) | Err(TryRecvError::Disconnected) => {
                 let _ = client.close();

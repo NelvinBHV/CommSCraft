@@ -133,6 +133,11 @@ pub enum ToWorker {
         content: i64,
         choice: i64,
     },
+    /// New meeting content; the content connection is joined first when needed.
+    CreateContent {
+        session: u32,
+        content: commscraft_ui::content::NewContent,
+    },
     /// Drawing on a whiteboard of the meeting content.
     Draw {
         session: u32,
@@ -733,6 +738,9 @@ struct Session {
     content_tx: mpsc::Sender<meeting_content::FromContent>,
     /// Meeting content connections by conversation, with the users they named.
     content: BTreeMap<u32, (meeting_content::ContentHandle, BTreeMap<i64, String>)>,
+    /// Content connections that are ready (cMeetingReady), and content waiting for one.
+    content_ready: BTreeSet<u32>,
+    pending_content: BTreeMap<u32, Vec<commscraft_psom::ocp::NewContent>>,
     /// The thread that fetches contact photos (started once signed in).
     photos: Option<crate::photos::Photos>,
     photo_ntlm: mpsc::Sender<crate::photos::NtlmAsk>,
@@ -1296,6 +1304,8 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         quiet_busy: false,
         content_tx,
         content: BTreeMap::new(),
+        content_ready: BTreeSet::new(),
+        pending_content: BTreeMap::new(),
         photos: None,
         photo_ntlm: ntlm_tx,
         photo_done: thumb_tx,
@@ -2218,6 +2228,8 @@ impl Session {
     }
 
     fn stop_content(&mut self, conversation: u32) {
+        self.content_ready.remove(&conversation);
+        self.pending_content.remove(&conversation);
         if let Some((h, _)) = self.content.remove(&conversation) {
             let _ = h.tx.send(meeting_content::ToContent::Stop);
         }
@@ -2310,6 +2322,11 @@ impl Session {
                 ids,
                 all,
             },
+            P::ContentCreated { .. } => return,
+            P::CreationFailed { why, .. } => {
+                out.notice(NoticeKind::Warning, format!("content not created: {why}"));
+                return;
+            }
             P::AnnotationRefused { what, .. } => {
                 out.notice(
                     NoticeKind::Warning,
@@ -2325,9 +2342,21 @@ impl Session {
                 id: content,
                 at: slide_of(&location),
             },
+            // Ready: content waiting for the connection is created now.
+            P::Ready => {
+                self.content_ready.insert(session);
+                if let (Some(list), Some((h, _))) = (
+                    self.pending_content.remove(&session),
+                    self.content.get(&session),
+                ) {
+                    for c in list {
+                        let _ = h.tx.send(meeting_content::ToContent::Create(c));
+                    }
+                }
+                return;
+            }
             P::Owner { .. }
             | P::Presented { .. }
-            | P::Ready
             | P::UrlBase(_)
             | P::PollResultsVisible { .. }
             | P::NotesTitles { .. }
@@ -2848,6 +2877,42 @@ impl Session {
                     reason: "closed".into(),
                 });
                 Vec::new()
+            }
+            ToWorker::CreateContent { session, content } => {
+                use commscraft_psom::ocp::NewContent as N;
+                use commscraft_ui::content::NewContent as U;
+                let new = match content {
+                    U::Whiteboard { title } => N::Whiteboard { title },
+                    U::Poll { question, choices } => N::Poll {
+                        title: question.chars().take(60).collect(),
+                        question,
+                        choices,
+                    },
+                };
+                match self.content.get(&session) {
+                    Some((h, _)) if self.content_ready.contains(&session) => {
+                        let _ = h.tx.send(meeting_content::ToContent::Create(new));
+                        Vec::new()
+                    }
+                    joined => {
+                        let joined = joined.is_some();
+                        let list = self.pending_content.entry(session).or_default();
+                        if list.len() < 4 {
+                            list.push(new);
+                        }
+                        if joined {
+                            Vec::new()
+                        } else {
+                            self.engine.command(
+                                C::ConferenceControl {
+                                    conversation: session,
+                                    action: commscraft_session::ConferenceAction::JoinContent,
+                                },
+                                t,
+                            )
+                        }
+                    }
+                }
             }
             ToWorker::Draw {
                 session,

@@ -86,6 +86,10 @@ pub static OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// the relay of its own network (inside, the internet relay's name may resolve to an internal
 /// host that runs no relay, `tested-in-lab`).
 pub fn relay_from(creds: &commscraft_avedgea::Credentials) -> Option<cm::Relay> {
+    // Diagnosis (lab tests): no relay at all, as a peer that offers none.
+    if std::env::var_os("COMMSCRAFT_NO_RELAY").is_some() {
+        return None;
+    }
     relay_for(creds, OUTSIDE.load(std::sync::atomic::Ordering::Relaxed))
 }
 

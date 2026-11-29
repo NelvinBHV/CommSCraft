@@ -40,6 +40,7 @@ pub enum Error {
 pub mod annotation;
 pub mod client;
 pub mod iface;
+pub mod ocp;
 pub mod wire;
 
 /// Encodes a GenericInt (§6.1, pseudo code §6.1.1).

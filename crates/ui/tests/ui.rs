@@ -650,6 +650,53 @@ fn do_not_disturb_while_sharing() {
         .contains(&UiIntent::SetPresence(Presence::Available)));
 }
 
+/// New meeting content from the Present menu: a whiteboard at once; a poll after its dialog
+/// with a question and at least two choices.
+#[test]
+fn whiteboards_and_polls_are_created_from_the_present_menu() {
+    use commscraft_ui::content::NewContent;
+    use commscraft_ui::model::ConvState;
+    let mut ui = demo_quiet();
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == "Projekt Nord")
+        .unwrap();
+    c.state = ConvState::Open;
+    c.session = Some(5);
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    button(&h, "Präsentieren").click();
+    h.run();
+    button(&h, "Whiteboard öffnen").click();
+    h.run();
+    let key = h.state().ui.selected_conversation().unwrap();
+    assert!(h.state().intents.iter().any(|i| matches!(i,
+        UiIntent::CreateContent { key: k, content: NewContent::Whiteboard { .. } } if *k == key)));
+    button(&h, "Präsentieren").click();
+    h.run();
+    button(&h, "Umfrage erstellen").click();
+    h.run();
+    for (label, text) in [
+        ("Frage", "Mittag?"),
+        ("Antwort 1", "Pizza"),
+        ("Antwort 2", "Pasta"),
+    ] {
+        field(&h, label).click();
+        h.run();
+        field(&h, label).type_text(text);
+        h.run();
+    }
+    button(&h, "OK").click();
+    h.run();
+    assert!(h.state().intents.iter().any(|i| matches!(i,
+        UiIntent::CreateContent { content: NewContent::Poll { question, choices }, .. }
+            if question == "Mittag?" && choices == &vec!["Pizza".to_string(), "Pasta".to_string()])),
+        "{:?}", h.state().intents);
+}
+
 #[test]
 fn sharing_our_own_screen_is_disabled_with_a_reason() {
     let mut h = harness(demo_quiet(), BIG);

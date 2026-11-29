@@ -621,6 +621,10 @@ texts! {
     board_clear: "Alles löschen", "Clear all";
     board_close: "Schließen", "Close";
     board_canvas: "Whiteboard-Zeichenfläche", "Whiteboard canvas";
+    poll_question: "Frage", "Question";
+    poll_choices: "Antworten", "Choices";
+    poll_choice: "Antwort", "Choice";
+    poll_add_choice: "Antwort hinzufügen", "Add a choice";
     content_leave: "Inhalte schließen", "Close content";
     cap_history_search: "Suche im Verlauf", "History search";
     cap_read_receipts: "Lesebestätigung", "Read receipts";

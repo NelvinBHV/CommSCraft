@@ -9,6 +9,7 @@
 //! `viewscreen` · `urgent on|off` · `location [TEXT]` · `style [bold] [italic] [underline] [RRGGBB]` · `options [PAGE]` · `impane on|off` (the IM pane beside a call's stage) · `share [window]` (the desktop's dialog still asks) · `hangup` · `addvideo` · `audioonly` · `hold` · `resume` · `mute` · `unmute` ·
 //! `content` · `vote CONTENT CHOICE` · `draw CONTENT pen|highlighter|line X,Y X,Y …` ·
 //! `draw CONTENT text X,Y TEXT` · `draw CONTENT erase ID` · `draw CONTENT clear` (on a whiteboard) ·
+//! `newboard [TITLE]` · `newpoll QUESTION | CHOICE | CHOICE …` (new meeting content) ·
 //! `status available|busy|dnd|away` · `shot FILE.png [conv|call|options]` · `close` (closes the main window as its close button
 //! does: into the notification area where there is one) · `quit` (signs out and closes).
 
@@ -295,6 +296,29 @@ pub fn run(app: &mut DesktopApp, line: &str) {
         "content" => {
             if let Some(key) = app.ui.selected_conversation() {
                 app.handle(UiIntent::JoinContent { key })
+            }
+        }
+        // `newboard [TITLE]`, `newpoll QUESTION | CHOICE | CHOICE …` (in the selected meeting).
+        "newboard" | "newpoll" => {
+            use commscraft_ui::content::NewContent;
+            let content = if cmd == "newboard" {
+                Some(NewContent::Whiteboard {
+                    title: if arg.trim().is_empty() {
+                        "Whiteboard".into()
+                    } else {
+                        arg.trim().into()
+                    },
+                })
+            } else {
+                let mut p = arg.split('|').map(str::trim);
+                let question = p.next().unwrap_or("").to_string();
+                let choices: Vec<String> =
+                    p.filter(|c| !c.is_empty()).map(str::to_string).collect();
+                (!question.is_empty() && choices.len() >= 2)
+                    .then_some(NewContent::Poll { question, choices })
+            };
+            if let (Some(key), Some(content)) = (app.ui.selected_conversation(), content) {
+                app.handle(UiIntent::CreateContent { key, content })
             }
         }
         "draw" => {
