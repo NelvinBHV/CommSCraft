@@ -112,10 +112,22 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 let caps = app.state.capabilities.clone();
                 let devices = app.audio_devices.clone();
                 let cameras = app.cameras.clone();
+                let preview = app.camera_preview.clone();
                 let Some(mut p) = app.prefs_draft.take() else {
                     return;
                 };
-                page_ui(t, ui, pal, page, &mut p, &me, &caps, &devices, &cameras);
+                page_ui(
+                    t,
+                    ui,
+                    pal,
+                    page,
+                    &mut p,
+                    &me,
+                    &caps,
+                    &devices,
+                    &cameras,
+                    preview.as_ref(),
+                );
                 app.prefs_draft = Some(p);
                 if page == 8 {
                     audio_test(app, ui, pal);
@@ -210,6 +222,7 @@ fn page_ui(
     caps: &crate::model::Capabilities,
     devices: &[crate::app::AudioDevice],
     cameras: &[(String, String)],
+    preview: Option<&egui::TextureHandle>,
 ) {
     let ni = Reason::NotImplemented;
     match page {
@@ -410,6 +423,15 @@ fn page_ui(
                 .labelled_by(name.id);
             if cameras.is_empty() {
                 note(ui, pal, t.camera_none);
+            } else if let Some(tex) = preview {
+                // The live picture below the choice, as on the Windows client's video page.
+                ui.add_space(6.0);
+                let size = tex.size_vec2();
+                let scale = (320.0 / size.x.max(1.0)).min(1.0);
+                ui.add(egui::Image::new((tex.id(), size * scale)))
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Image, true, t.camera_preview)
+                    });
             }
             note(ui, pal, t.opt_camera_body);
             if !caps.video_call.usable() {

@@ -226,7 +226,8 @@ texts! {
     opt_by_name: "Nach Name", "By name";
     opt_camera: "Kamera für Videoanrufe", "Camera for video calls";
     camera_none: "Es wurde keine Kamera gefunden.", "No camera was found.";
-    opt_camera_body: "Die Kamera wird erst geöffnet, wenn ein Videostrom ausgehandelt ist. Gilt ab dem nächsten Videoanruf.", "The camera is opened only once a video stream is negotiated. Applies from the next video call.";
+    camera_preview: "Vorschau der Kamera", "Camera preview";
+    opt_camera_body: "Die Vorschau läuft nur, solange diese Seite offen ist. Im Anruf wird die Kamera erst geöffnet, wenn ein Videostrom ausgehandelt ist; die Auswahl gilt ab dem nächsten Videoanruf.", "The preview runs only while this page is open. In a call the camera is opened only once a video stream is negotiated; the choice applies from the next video call.";
     opt_contacts: "Kontaktliste", "Contact list";
     opt_contacts_display: "Kontakte anzeigen mit", "Show contacts with";
     opt_contacts_order: "Reihenfolge", "Order";

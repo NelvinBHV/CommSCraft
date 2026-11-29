@@ -59,7 +59,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.90.35-alpha"
+version = "0.90.36-alpha"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"

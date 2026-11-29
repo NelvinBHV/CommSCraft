@@ -16,6 +16,7 @@
   <url type="bugtracker">https://github.com/NelvinBHV/CommSCraft/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.90.36-alpha" date="2026-11-29"/>
     <release version="0.90.35-alpha" date="2026-11-29"/>
     <release version="0.90.34-alpha" date="2026-11-29"/>
     <release version="0.90.33-alpha" date="2026-11-29"/>

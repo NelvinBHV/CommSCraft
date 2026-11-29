@@ -578,6 +578,9 @@ pub struct CommsUi {
     pub audio_devices: Vec<AudioDevice>,
     /// The cameras for the options: (V4L2 device, the maker's name).
     pub cameras: Vec<(String, String)>,
+    /// The camera's live picture on the options' video page (set by the adapter while the page
+    /// is open).
+    pub camera_preview: Option<egui::TextureHandle>,
     /// The schedule dialog: the meeting changed (its ID) or a new one, subject, minutes, access.
     pub(crate) meeting_dialog: Option<MeetingDialog>,
     /// Distribution groups whose members were asked for.
@@ -665,6 +668,7 @@ impl CommsUi {
             reopened: false,
             audio_devices: Vec::new(),
             cameras: Vec::new(),
+            camera_preview: None,
             meeting_dialog: None,
             expanded_groups: BTreeSet::new(),
             windows: Vec::new(),
@@ -722,6 +726,17 @@ impl CommsUi {
                 self.tab
             }
         };
+    }
+
+    /// While the options' video page is shown: the camera to preview (the chosen one; empty for
+    /// the default). `None` otherwise – the preview stops.
+    pub fn camera_preview_wanted(&self) -> Option<String> {
+        let open = self.windows.contains(&Win::Options) && self.options_page == 9;
+        open.then(|| {
+            self.prefs_draft
+                .as_ref()
+                .map_or_else(|| self.prefs.camera.clone(), |p| p.camera.clone())
+        })
     }
 
     pub fn selected_conversation(&self) -> Option<ConvKey> {
