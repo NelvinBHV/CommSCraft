@@ -641,27 +641,6 @@ pub fn publish_routing_body(
     routing_body(aor, rules, versions, "expireType=\"static\"")
 }
 
-/// SERVICE body publishing a time-bound routing preamble (RE-67: before an emergency call, with
-/// `e911active`; [MS-SIPRE] §3.17.5.1, p. 80): `expireType="time"` with `expires` in seconds
-/// (K-PR-2: the publication schema types `expires` as an unsigned integer, [MS-PRES] §6 p. 209;
-/// the prose of §2.2.2.2, p. 35, speaks of a UTC time – the schema is authoritative).
-pub fn publish_routing_for_body(
-    aor: &str,
-    rules: &Forwarding,
-    versions: [u32; 5],
-    seconds: u32,
-) -> Result<String, Error> {
-    if seconds == 0 {
-        return Err(Error::OutOfRange);
-    }
-    routing_body(
-        aor,
-        rules,
-        versions,
-        &format!("expireType=\"time\" expires=\"{seconds}\""),
-    )
-}
-
 fn routing_body(
     aor: &str,
     rules: &Forwarding,

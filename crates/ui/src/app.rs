@@ -328,8 +328,6 @@ pub struct Prefs {
     pub reopen: Vec<String>,
     /// Ask how to join a meeting's audio (the Join Meeting Audio dialog).
     pub meeting_audio_ask: bool,
-    /// The number of "call me at" for a meeting's audio.
-    pub call_me_number: String,
     /// Contacts tagged for status change alerts: a notice when they become available.
     pub status_alerts: BTreeSet<String>,
     pub high_contrast: bool,
@@ -405,7 +403,6 @@ impl Default for Prefs {
             meeting_audio_ask: true,
             reopen_conversations: false,
             reopen: Vec::new(),
-            call_me_number: String::new(),
             high_contrast: false,
             scale: 1.0,
             context_open: true,

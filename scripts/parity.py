@@ -16,7 +16,7 @@ import re
 import sys
 
 TABLE = pathlib.Path(__file__).resolve().parent.parent / "docs" / "target-app-parity.md"
-EXCLUDED = ("not planned", "needs captures", "deferred")
+EXCLUDED = ("not planned", "needs captures", "deferred", "not a goal")
 
 
 def rows(text):

@@ -1207,7 +1207,7 @@ fn the_meeting_entry_info_names_link_and_organizer() {
 
 #[test]
 fn joining_the_meeting_audio_asks_how() {
-    use commscraft_ui::model::{ConfCommand, ConvState};
+    use commscraft_ui::model::ConvState;
     let mut ui = demo_quiet();
     let c = ui
         .state
@@ -1222,24 +1222,18 @@ fn joining_the_meeting_audio_asks_how() {
     open_conversation(&mut h, "Projekt Nord");
     button(&h, "Audio der Besprechung beitreten").click();
     h.run();
-    h.get_by_label("Mich anrufen unter:").click();
-    h.run();
-    // The number field of the dialog (the conversation's message field is there too).
-    h.query_all_by_role(egui::accesskit::Role::TextInput)
-        .find(|n| n.accesskit_node().placeholder() == Some("+49 …"))
-        .expect("number field")
-        .click();
-    h.run();
-    h.query_all_by_role(egui::accesskit::Role::TextInput)
-        .find(|n| n.accesskit_node().placeholder() == Some("+49 …"))
-        .expect("number field")
-        .type_text("+49 40 123456");
-    h.run();
+    // No "call me at" (no telephony): the computer's audio or none.
+    assert!(h.query_by_label("Mich anrufen unter:").is_none());
     h.get_by_label("OK").click();
     h.run();
-    assert!(h.state().intents.iter().any(|i| matches!(i,
-        UiIntent::ConferenceCommand { command: ConfCommand::DialOut(n), .. } if n == "+49 40 123456")), "{:?}", h.state().intents);
-    assert!(h.query_by_label("Mich anrufen unter:").is_none());
+    assert!(
+        h.state()
+            .intents
+            .iter()
+            .any(|i| matches!(i, UiIntent::JoinMeetingAudio { .. })),
+        "{:?}",
+        h.state().intents
+    );
 }
 
 #[test]
@@ -1443,8 +1437,8 @@ fn a_contact_is_copied_to_another_group_and_shown_in_both() {
 }
 
 #[test]
-fn the_meeting_entry_info_names_the_dial_in_numbers() {
-    use commscraft_ui::model::{ConvState, DialIn};
+fn the_meeting_entry_info_has_no_dial_in() {
+    use commscraft_ui::model::ConvState;
     let mut ui = demo_quiet();
     let c = ui
         .state
@@ -1458,12 +1452,6 @@ fn the_meeting_entry_info_names_the_dial_in_numbers() {
         session: 6,
         focus: "sip:anna@beispiel.invalid;gruu;opaque=app:conf:focus:id:AB12CD34".into(),
     });
-    ui.state.apply(AppEvent::DialIn(Some(DialIn {
-        region: "Hamburg".into(),
-        numbers: vec![("+49 40 1234".into(), true), ("+49 40 5678".into(), false)],
-        other_regions: vec!["Berlin".into()],
-        page: Some("https://dialin.beispiel.invalid/".into()),
-    })));
     let mut h = harness(ui, BIG);
     h.run();
     open_conversation(&mut h, "Projekt Nord");
@@ -1471,11 +1459,9 @@ fn the_meeting_entry_info_names_the_dial_in_numbers() {
     h.run();
     h.get_by_label("Besprechungsinfos").click();
     h.run();
-    assert!(h.query_by_label("Per Telefon teilnehmen").is_some());
-    assert!(h.query_by_label_contains("+49 40 1234").is_some());
-    assert!(h.query_by_label("+49 40 5678").is_some());
-    assert!(h.query_by_label("Konferenz-ID: AB12CD34").is_some());
-    assert!(h.query_by_label("Weitere Einwahlnummern").is_some());
+    // The meeting link and the organizer; no phone dial-in (no telephony).
+    assert!(h.query_by_label("Besprechungslink").is_some());
+    assert!(h.query_by_label("Per Telefon teilnehmen").is_none());
 }
 
 /// Desktop notifications: with the desktop's notification service the interface's own

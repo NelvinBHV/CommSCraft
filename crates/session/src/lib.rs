@@ -131,10 +131,6 @@ pub enum ConferenceAction {
     MuteAudience(bool),
     /// Entry and exit announcements of the A/V MCU on or off (CA-21).
     Announcements(bool),
-    /// The A/V MCU calls this phone number into the meeting (CA-23).
-    DialOut {
-        number: String,
-    },
     /// Join the web conferencing MCU (whiteboard, slides, polls; function 44): addUser
     /// dial-in, answered by [`Event::MeetingContent`].
     JoinContent,
@@ -292,14 +288,6 @@ pub enum Command {
         local: Box<sdp::Local>,
         policy: sdp::Encryption,
     },
-    /// Function 38: listen to voicemail – a call to the user's voicemail GRUU
-    /// (`<aor>;opaque=app:voicemail`, RE-10) with `Ms-Exchange-Command: skip-pin` (UM-01,
-    /// [MS-OCEXUM] §2.2.1, p. 8; §3.1, p. 10; example §4.1, p. 13: the trusted, authenticated
-    /// connection replaces the PIN).
-    CallVoicemail {
-        local: Box<sdp::Local>,
-        policy: sdp::Encryption,
-    },
     /// A call with audio and video (function 28).
     VideoCall {
         to: String,
@@ -435,16 +423,6 @@ pub enum Command {
     Hangup {
         call: CallId,
     },
-    /// The location for emergency calls: from the location information service, or typed by the
-    /// user (`manual`, E9-04).
-    SetLocation(Box<commscraft_lis::Location>),
-    /// An emergency call to a number of the location policy (function 39, RE-67): time-bound
-    /// `e911active` routing, INVITE with Priority and the PIDF-LO of the current location.
-    EmergencyCall {
-        dialled: String,
-        local: Box<sdp::Local>,
-        policy: sdp::Encryption,
-    },
     /// Send the quality report of an ended call with the measured network figures (function
     /// 45, QE-01/QE-02).
     ReportQuality {
@@ -456,11 +434,6 @@ pub enum Command {
         call: CallId,
         stars: u8,
         feedback: Option<String>,
-    },
-    /// Park the active call at the call park server (function 37, CK-01); retrieve it later by
-    /// calling the reported orbit.
-    ParkCall {
-        call: CallId,
     },
     /// Transfer the call (REFER): to an address, or to another call's party (attended).
     Transfer {
@@ -501,10 +474,6 @@ pub enum Event {
     },
     /// In-band provisioning arrived (RG-41): checked ServerConfiguration (web service URLs …).
     Provisioned(Box<prov::ServerConfiguration>),
-    /// The location policy of provisioning (emergency numbers, RG-51).
-    LocationPolicy(Box<prov::LocationPolicy>),
-    /// The current location for emergency calls (E9-04).
-    Location(Box<commscraft_lis::Location>),
     /// Media relay credentials are available (kept in the engine, see
     /// [`Engine::media_relay`]); number of relays and lifetime in minutes (AV-04).
     MediaRelayReady {
@@ -713,18 +682,6 @@ pub enum Event {
         media: Box<sdp::Negotiated>,
     },
     /// The call ended or failed (status code; 0 = normal hang-up).
-    /// The call is parked; dial the orbit to retrieve it (CK-02).
-    CallParked {
-        call: CallId,
-        orbit: String,
-    },
-    /// A parked call left its orbit (CK-04): retrieved (by `target`), hung up, rang back, went to
-    /// the fallback destination or was dropped.
-    ParkNotification {
-        orbit: String,
-        reason: commscraft_park::UnparkReason,
-        target: Option<String>,
-    },
     CallEnded {
         call: CallId,
         status: u16,
@@ -800,7 +757,8 @@ enum Purpose {
     CreateConference(ConversationId),
     JoinFocus(ConversationId),
     Roster(ConversationId),
-    DialOut(ConversationId),
+    /// A C3P command to a meeting's focus.
+    C3p(ConversationId),
     /// CI-30: our invitation INVITE to an invitee.
     ConfInvitation,
     /// The INVITE to the persistent chat pool or channel server.
@@ -814,7 +772,6 @@ enum Purpose {
     CallReinvite(CallId),
     Refer(CallId),
     Schedule(schedule::ScheduleOp),
-    Park(u32),
     Quality,
     Ignore,
 }
@@ -889,27 +846,17 @@ pub struct Engine<R: Random> {
     /// Incoming calls answered early in a reliable 183 (SD-51), until accepted or ended.
     early_answers: std::collections::BTreeMap<CallId, call::EarlyAnswer>,
     rdp_calls: std::collections::BTreeSet<CallId>,
-    /// The routing rules the user published last (restored after an emergency call).
+    /// The routing rules the user published last.
     routing_rules: pres::Forwarding,
     /// The rules above were published by this session (only then they are restored).
     routing_known: bool,
-    /// locationPolicy from provisioning (RG-51) and the current location (E9-04).
-    location_policy: Option<commscraft_provisioning::LocationPolicy>,
     /// meetingPolicy AllowRecording ([MS-SIPREGE] §2.2.2.5.2, pp. 29–32), when provisioned.
     recording_policy: Option<bool>,
-    location: Option<commscraft_lis::Location>,
-    /// The emergency calls in progress (RE-67); forwarding stays suspended while any of them
-    /// exists (issue #70).
-    emergency_calls: Vec<CallId>,
     /// Focus factory URI from provisioning (PV-01).
     focus_factory: Option<String>,
     /// The persistent chat pool from provisioning (function 20), when enabled.
     persistent_chat_pool: Option<String>,
     rooms: Option<Box<rooms::Rooms>>,
-    /// Call park server from provisioning (callParkServerUri, CK-01).
-    call_park: Option<String>,
-    parks: Vec<park::Park>,
-    next_park: u32,
     /// QoE URI from provisioning (qosUri, QE-01) and the dialog data of recent calls.
     qos_uri: Option<String>,
     quality_calls: Vec<(CallId, qoe::Kept)>,
@@ -917,7 +864,6 @@ pub struct Engine<R: Random> {
     /// MRAS URI from provisioning (AV-01) and the current credentials with their refresh time.
     mras_uri: Option<String>,
     /// Location profile for dial strings (RE-40, PS-01).
-    location_profile: Option<String>,
     media_relay: Option<avedgea::Credentials>,
     media_relay_refresh_at: Option<u64>,
     calls: HashMap<CallId, call::Call>,
@@ -1030,21 +976,14 @@ impl<R: Random> Engine<R> {
             rdp_calls: std::collections::BTreeSet::new(),
             routing_rules: pres::Forwarding::default(),
             routing_known: false,
-            location_policy: None,
             recording_policy: None,
-            location: None,
-            emergency_calls: Vec::new(),
             focus_factory: None,
             persistent_chat_pool: None,
             rooms: None,
-            call_park: None,
-            parks: Vec::new(),
-            next_park: 0,
             qos_uri: None,
             quality_calls: Vec::new(),
             c3p_request: 0,
             mras_uri: None,
-            location_profile: None,
             media_relay: None,
             media_relay_refresh_at: None,
             calls: HashMap::new(),
@@ -1360,7 +1299,8 @@ impl<R: Random> Engine<R> {
 
     /// PR-13 / O-RE-3: the routing category as the self subscription reports it – its versions
     /// for the next publication (PR-05) and the user's rules (set here or by another client).
-    /// Rules with e911active are those of an emergency call and are not taken as the user's.
+    /// Rules with e911active are those of another client's emergency call and are not taken as
+    /// the user's.
     fn on_self_routing(&mut self, r: pres::SelfRouting, out: &mut Vec<Output>) {
         if r.block_version.is_some() {
             self.block_version = r.block_version;
@@ -1417,17 +1357,7 @@ impl<R: Random> Engine<R> {
 
     /// RE-50: the routing preamble into the routing category (private, [MS-PRES] §2.2.2.7.7).
     fn publish_routing(&mut self, rules: pres::Forwarding, now: u64, out: &mut Vec<Output>) {
-        // RE-67: during an emergency call the preamble with e911active is time-bound.
-        let body = if rules.e911_active {
-            pres::publish_routing_for_body(
-                &self.cfg.aor,
-                &rules,
-                self.routing_versions,
-                emergency::E911_ROUTING_SECONDS,
-            )
-        } else {
-            pres::publish_routing_body(&self.cfg.aor, &rules, self.routing_versions)
-        };
+        let body = pres::publish_routing_body(&self.cfg.aor, &rules, self.routing_versions);
         let body = match body {
             Ok(b) => b,
             Err(e) => {
@@ -2437,21 +2367,6 @@ impl<R: Random> Engine<R> {
             Command::Call { to, local, policy } => {
                 self.start_call(&to, *local, policy, now, &mut out)
             }
-            Command::CallVoicemail { local, policy } => {
-                let to = format!("{};opaque=app:voicemail", self.cfg.aor);
-                let headers = [("Ms-Exchange-Command".to_string(), "skip-pin".to_string())];
-                self.start_call_with(
-                    &to,
-                    *local,
-                    policy,
-                    call::Extras {
-                        headers: &headers,
-                        ..Default::default()
-                    },
-                    now,
-                    &mut out,
-                );
-            }
             Command::CallOnBehalf {
                 to,
                 boss,
@@ -2466,9 +2381,7 @@ impl<R: Random> Engine<R> {
                         policy,
                         call::Extras {
                             headers: &headers,
-                            part: None,
                             video: None,
-                            emergency: false,
                             screen: false,
                             rdp: false,
                             share: false,
@@ -2557,13 +2470,6 @@ impl<R: Random> Engine<R> {
             } => self.early_answer(call, *local, policy, now, &mut out),
             Command::UpdateCall { call, local } => self.update_call(call, *local, now, &mut out),
             Command::Hangup { call } => self.hangup(call, now, &mut out),
-            Command::ParkCall { call } => self.park_call(call, now, &mut out),
-            Command::SetLocation(loc) => self.set_location(*loc, &mut out),
-            Command::EmergencyCall {
-                dialled,
-                local,
-                policy,
-            } => self.emergency_call(&dialled, *local, policy, now, &mut out),
             Command::ReportQuality { call, audio } => {
                 self.report_quality(call, *audio, now, &mut out)
             }
@@ -2583,13 +2489,6 @@ impl<R: Random> Engine<R> {
             Command::SignOut => {
                 self.signing_out = true;
                 self.end_all_calls(now, &mut out);
-                // Issue #70: the user's routing back before we leave – the tick that normally
-                // does it does not run once unregistered.
-                if !self.emergency_calls.is_empty() {
-                    self.emergency_calls.clear();
-                    self.restore_routing(now, &mut out);
-                }
-                self.leave_parks(now, &mut out);
                 for i in (0..self.subs.len()).rev() {
                     self.unsubscribe(i, now, &mut out);
                 }
@@ -2640,8 +2539,6 @@ impl<R: Random> Engine<R> {
         }
         self.group_tick(now, &mut out);
         self.call_tick(now, &mut out);
-        self.park_tick(now, &mut out);
-        self.emergency_tick(now, &mut out);
         if self.media_relay_refresh_at.is_some_and(|t| now >= t) {
             self.media_relay_refresh_at = None;
             self.fetch_media_relay(now, &mut out);
@@ -2949,7 +2846,6 @@ impl<R: Random> Engine<R> {
                 Ok(Some(p)) => {
                     self.container_manifest = p.container_manifest().cloned();
                     self.apply_manifest(now, out);
-                    // RG-51: the location policy decides about emergency numbers.
                     if let Some(g) = p.group("meetingPolicy") {
                         // A policy group comes as one instance of properties (RG-43).
                         let allow = g.get("AllowRecording").or_else(|| {
@@ -2960,13 +2856,6 @@ impl<R: Random> Engine<R> {
                             })
                         });
                         self.recording_policy = allow.map(|v| v.eq_ignore_ascii_case("true"));
-                    }
-                    if let Some(g) = p.group("locationPolicy") {
-                        let policy = prov::LocationPolicy::from_group(g);
-                        out.push(Output::Event(Event::LocationPolicy(Box::new(
-                            policy.clone(),
-                        ))));
-                        self.location_policy = Some(policy);
                     }
                     // Function 20: the persistent chat pool, when enabled ([MS-SIPREGE]
                     // §2.2.2.5.11, p. 71).
@@ -2981,19 +2870,11 @@ impl<R: Random> Engine<R> {
                     }
                     if let Some(g) = p.group("ServerConfiguration") {
                         let mut c = prov::ServerConfiguration::from_group(g, &self.user_domain());
-                        if let Some(u) = p.group("userSetting") {
-                            c.apply_user_setting(u);
-                        }
                         if let Some(e) = p.group("endpointConfiguration") {
                             c.apply_endpoint_configuration(e);
                         }
-                        self.location_profile = c.location_profile.clone();
                         self.focus_factory = c
                             .focus_factory_uri
-                            .as_deref()
-                            .and_then(|u| pres::checked_sip_uri(u).ok());
-                        self.call_park = c
-                            .call_park_server_uri
                             .as_deref()
                             .and_then(|u| pres::checked_sip_uri(u).ok());
                         self.qos_uri = c
@@ -3064,12 +2945,9 @@ impl<R: Random> Engine<R> {
             }
             Purpose::PublishRouting(f) => {
                 self.routing_versions = self.routing_versions.map(|v| v + 1);
-                // The user's own rules are kept to restore them after an emergency call.
-                if !f.e911_active {
-                    self.routing_rules = (*f).clone();
-                    self.routing_known = true;
-                    out.push(Output::Event(Event::Forwarding(*f)));
-                }
+                self.routing_rules = (*f).clone();
+                self.routing_known = true;
+                out.push(Output::Event(Event::Forwarding(*f)));
             }
             Purpose::Invite(id) => {
                 let Some(c) = self.convs.get_mut(&id) else {
@@ -3117,7 +2995,6 @@ impl<R: Random> Engine<R> {
             }
             Purpose::CreateConference(id) => self.on_conference_created(id, resp, now, out),
             Purpose::Schedule(op) => self.on_schedule_answer(op, &resp.body, now, out),
-            Purpose::Park(id) => self.on_parked(id, &p.request, resp, now, out),
             Purpose::Quality => {}
             Purpose::CallInvite(id) => self.on_call_answered(id, &p.request, resp, now, out),
             Purpose::CallReinvite(id) => {
@@ -3152,7 +3029,7 @@ impl<R: Random> Engine<R> {
             }
             Purpose::JoinFocus(id) => self.on_focus_joined(id, &p.request, resp, now, out),
             Purpose::Roster(id) => self.on_roster_subscribed(id, &p.request, resp, now, out),
-            Purpose::DialOut(id) => {
+            Purpose::C3p(id) => {
                 if resp.status_code() == Some(200) && !resp.body.is_empty() {
                     self.on_c3p_answer(id, &resp.body, out);
                 }
@@ -3272,13 +3149,12 @@ impl<R: Random> Engine<R> {
             Purpose::CallReinvite(id) => out.push(Output::Event(Event::Notice(format!(
                 "call {id}: update refused ({code})"
             )))),
-            Purpose::DialOut(id) => out.push(Output::Event(Event::Notice(format!(
+            Purpose::C3p(id) => out.push(Output::Event(Event::Notice(format!(
                 "[{id}] conference command failed ({code})"
             )))),
             Purpose::Schedule(_) => out.push(Output::Event(Event::Notice(format!(
                 "meeting request failed ({code})"
             )))),
-            Purpose::Park(id) => self.on_park_failed(id, code, out),
             Purpose::Quality => out.push(Output::Event(Event::Notice(format!(
                 "quality report not accepted ({code})"
             )))),
@@ -3388,10 +3264,6 @@ impl<R: Random> Engine<R> {
             }
             return;
         }
-        if let Some(id) = self.park_of(req) {
-            self.on_park_request(id, req, now, out);
-            return;
-        }
         if method == "PRACK" {
             if let Some(id) = self.early_answered_call_of(req) {
                 self.on_prack(id, req, now, out);
@@ -3494,10 +3366,8 @@ impl<R: Random> Engine<R> {
 
 mod call;
 mod contacts;
-mod emergency;
 mod group;
 pub mod media_control;
-mod park;
 mod privacy;
 mod qoe;
 mod rooms;

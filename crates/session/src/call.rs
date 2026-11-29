@@ -8,10 +8,11 @@
 //! (no renegotiation of keys); RFC 3261 §9 (CANCEL), §13–§15 (INVITE, re-INVITE, BYE);
 //! draft-ietf-mmusic-ice-19 §9.1.2.2 (final offer with remote-candidates).
 //!
-//! Telephony (PS-01 … PS-09): [MS-OCPSTN] 20250520 §3.2 (phone-context, call back with the
-//! P-Asserted-Identity, pp. 16–17), §3.3 (605 while ringing, p. 18), §3.5 (anonymous, p. 20),
-//! §3.1 (`isGateway`, p. 16), §3.7 (Content-ID / ms-accepted-content-id, p. 21); RFC 3966 §5.1.4/
-//! §5.1.5 (global and local numbers), RFC 3261 §19.1.1 (`user=phone`, escaping), RFC 3325 (PAI).
+//! Callers (PS-02 … PS-09): [MS-OCPSTN] 20250520 §3.2 (call back with the P-Asserted-Identity,
+//! pp. 16–17), §3.3 (605 while ringing, p. 18), §3.5 (anonymous, p. 20), §3.1 (`isGateway`,
+//! p. 16), §3.7 (Content-ID / ms-accepted-content-id, p. 21); RFC 3325 (PAI). Phone numbers are
+//! not dialled (no telephony); an incoming call from the phone network is shown and answered
+//! like any other.
 //!
 //! Early media as the caller (SD-50, SD-51): [MS-SDPEXT] §3.1.5.12–3.1.5.13 (pp. 28–30),
 //! RFC 3262 (100rel, PRACK with RAck, RSeq order), RFC 3261 §12.1.2 (early dialogs), [MS-SIPRE]
@@ -64,19 +65,13 @@ pub const MAX_CALLS: usize = 4;
 /// An incoming call rings at most this long before 480 (design).
 pub const RING_TIMEOUT: u64 = 60;
 const BOUNDARY: &str = "CommSCraft_audio_offer";
-const MIXED_BOUNDARY: &str = "CommSCraft_e911";
 
-/// What an outgoing INVITE carries besides the offer: extra headers (transfer, emergency) and one
-/// more MIME part.
+/// What an outgoing INVITE carries besides the offer: extra headers (transfer, delegate).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Extras<'a> {
     pub headers: &'a [(String, String)],
-    pub part: Option<&'a ExtraPart>,
     /// Our video stream: the INVITE offers audio and video (function 28).
     pub video: Option<&'a sdp::video::VideoLocal>,
-    /// An emergency call: it may exceed [`MAX_CALLS`] by one (issue #67 – an emergency call is
-    /// never refused for the number of calls in progress).
-    pub emergency: bool,
     /// Viewing a shared screen (function 43): the offer is `sdp::screen::viewer_offer` of
     /// `video`, without audio.
     pub screen: bool,
@@ -86,15 +81,6 @@ pub(crate) struct Extras<'a> {
     /// Sharing the own screen (function 43): with `screen`, the offer is
     /// `sdp::screen::sharer_offer` of `video`.
     pub share: bool,
-}
-
-/// One more MIME part of an outgoing INVITE (the PIDF-LO of an emergency call). The fields come
-/// from checked builders; the Content-ID has no angle brackets.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExtraPart {
-    pub content_type: String,
-    pub content_id: String,
-    pub body: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,9 +143,6 @@ pub struct Caller {
     /// The caller is a delegate calling for this person (`p-session-on-behalf-of`, AE-38,
     /// [MS-SIPAE] §3.2.5.4), checked.
     pub acting_for: Option<String>,
-    /// Exchange UM calls to play voice messages (UM-02, [MS-OCEXUM] §2.2.2, pp. 8–9; §3.2,
-    /// p. 11): `Ms-Sensitivity: private-no-diversion` and From = To = the user's own URI.
-    pub voicemail_playback: bool,
 }
 
 /// Most early dialogs (forks) tracked per call.
@@ -305,12 +288,8 @@ impl<R: Random> Engine<R> {
         now: u64,
         out: &mut Vec<Output>,
     ) -> Option<CallId> {
-        let (extra, part) = (extras.headers, extras.part);
-        let limit = if extras.emergency {
-            MAX_CALLS + 1
-        } else {
-            MAX_CALLS
-        };
+        let extra = extras.headers;
+        let limit = MAX_CALLS;
         let Ok(peer) = pres::checked_sip_uri(to) else {
             out.push(Output::Event(Event::Notice(
                 "not a usable SIP address".into(),
@@ -376,28 +355,11 @@ impl<R: Random> Engine<R> {
         let alternative = format!(
             "--{BOUNDARY}\r\nContent-Type: application/sdp\r\nContent-Transfer-Encoding: 7bit\r\nContent-ID: <audio-ice19@commscraft>\r\nContent-Disposition: session; handling=optional\r\n\r\n{offer}\r\n--{BOUNDARY}--\r\n"
         );
-        match part {
-            // RE-67 (MS-SIPRE §2.2.23, §4.14): multipart/mixed with the offer and one more part
-            // (the PIDF-LO of an emergency call; the server takes the last PIDF-LO part).
-            Some(p) => {
-                m.push_header(
-                    "Content-Type",
-                    &format!("multipart/mixed;boundary=\"{MIXED_BOUNDARY}\""),
-                );
-                m.body = format!(
-                    "--{MIXED_BOUNDARY}\r\nContent-Type: multipart/alternative;boundary=\"{BOUNDARY}\"\r\n\r\n{alternative}\r\n--{MIXED_BOUNDARY}\r\nContent-Type: {}\r\nContent-ID: <{}>\r\n\r\n{}\r\n--{MIXED_BOUNDARY}--\r\n",
-                    p.content_type, p.content_id, p.body
-                )
-                .into_bytes();
-            }
-            None => {
-                m.push_header(
-                    "Content-Type",
-                    &format!("multipart/alternative;boundary=\"{BOUNDARY}\""),
-                );
-                m.body = alternative.into_bytes();
-            }
-        }
+        m.push_header(
+            "Content-Type",
+            &format!("multipart/alternative;boundary=\"{BOUNDARY}\""),
+        );
+        m.body = alternative.into_bytes();
         let id = self.next_call;
         self.next_call = self.next_call.wrapping_add(1).max(1);
         self.calls.insert(
@@ -435,41 +397,6 @@ impl<R: Random> Engine<R> {
             }
         }
         Some(id)
-    }
-
-    /// A dial string as SIP URI (PS-01): visual separators removed; `+` and 1–15 digits is a
-    /// global number (`sip:+…@domain;user=phone`); anything else is a local number with the
-    /// location profile – or `dialstring` without one – as phone-context, which the server
-    /// normalises with its dial plan (no client-side rules needed). `#` is escaped (RFC 3261
-    /// §19.1.2). `None` for anything that is not a dial string.
-    pub fn phone_uri(&self, dial: &str) -> Option<String> {
-        let d = dial.trim();
-        let d = d.strip_prefix("tel:").unwrap_or(d);
-        let cleaned: String = d.chars().filter(|c| !" -.()/".contains(*c)).collect();
-        let (plus, digits) = match cleaned.strip_prefix('+') {
-            Some(r) => (true, r),
-            None => (false, cleaned.as_str()),
-        };
-        if digits.is_empty()
-            || digits.len() > 32
-            || !digits
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '*' || c == '#')
-        {
-            return None;
-        }
-        let domain = self.user_domain();
-        if plus && digits.len() <= 15 && digits.chars().all(|c| c.is_ascii_digit()) {
-            return Some(format!("sip:+{digits}@{domain};user=phone"));
-        }
-        if plus {
-            return None;
-        }
-        let context = self.location_profile.as_deref().unwrap_or("dialstring");
-        let number = digits.replace('#', "%23");
-        Some(format!(
-            "sip:{number};phone-context={context}@{domain};user=phone"
-        ))
     }
 
     /// Who is calling (PS-02, PS-04, PS-07): the asserted identity of a ringing call if the server
@@ -550,40 +477,26 @@ impl<R: Random> Engine<R> {
             .flatten()
             .and_then(|v| commscraft_sip_msg::parse_name_addr(v).ok())
             .and_then(|n| pres::checked_sip_uri(&n.uri).ok());
-        let voicemail_playback = c
-            .invite
-            .header_values("Ms-Sensitivity")
-            .any(|v| v.trim().eq_ignore_ascii_case("private-no-diversion"))
-            && c.peer.eq_ignore_ascii_case(&self.cfg.aor)
-            && addressed_to
-                .as_deref()
-                .is_some_and(|t| t.eq_ignore_ascii_case(&self.cfg.aor));
         Some(Caller {
             uri: sip.unwrap_or_else(|| c.peer.clone()),
             number,
             anonymous,
             gateway,
-            voicemail_playback,
             on_behalf_of,
             acting_for,
         })
     }
 
-    /// The address to call back (PS-02): the asserted SIP identity as it is; an asserted `tel:`
-    /// number as phone URI; otherwise the From URI. Anonymous callers cannot be called back.
+    /// The address to call back (PS-02): the asserted SIP identity, otherwise the From URI.
+    /// Anonymous callers cannot be called back; phone numbers are not called (no telephony).
     pub fn callback_uri(&self, id: CallId) -> Option<String> {
         let who = self.caller(id)?;
         if who.anonymous {
             return None;
         }
         let c = self.calls.get(&id)?;
-        if who.uri != c.peer {
-            return Some(who.uri);
-        }
-        match who.number {
-            Some(n) if !c.peer.contains(";user=phone") => self.phone_uri(&n).or(Some(who.uri)),
-            _ => Some(who.uri),
-        }
+        let _ = c;
+        (!who.uri.contains(";user=phone")).then_some(who.uri)
     }
 
     /// A provisional response to our INVITE: ringing (reported once), PRACK for reliable ones

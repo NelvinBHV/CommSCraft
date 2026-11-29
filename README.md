@@ -9,9 +9,9 @@ Recommendations. It follows the conventions of the [storytold Crafting Apps](htt
 application, a ranked work list, and nothing copied from Microsoft products.
 
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
-> address book search, audio and video calls, meetings and telephony (transfer, forwarding, park, delegates,
-> emergency calls) exist as building blocks that pass offline tests and whose main flows also ran in the owner's private lab (53 crates,
-> 817 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
+> blocks that pass offline tests and whose main flows also ran in the owner's private lab (50 crates,
+> 787 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -28,12 +28,14 @@ and take part in daily work the way the Windows desktop client does:
 - presence, contact list, address book search, photos;
 - instant messaging 1:1 and in conferences;
 - audio and video calls (G.711, G.722, H.264 UC) with ICE, TURN and SRTP;
-- conferences (join, lobby, roles, A/V, muting), telephony features (forwarding, hold, transfer, park);
+- conferences (join, lobby, roles, A/V, muting), call features (forwarding, hold, transfer);
 - viewing desktop and application sharing;
-- Exchange integration (calendar state, out-of-office note, conversation history, voicemail).
+- Exchange integration (calendar state, out-of-office note, conversation history).
 
 What it will **not** do: connect to Skype for Business Online (retired by Microsoft) or Microsoft
-Teams; implement codecs that need a Microsoft licence (RTAudio, RTVideo). Details:
+Teams; implement codecs that need a Microsoft licence (RTAudio, RTVideo); telephony with phone
+numbers (dialling numbers, emergency calls, voicemail, call park, response groups); PowerPoint
+slides in meetings. Details:
 [`docs/target-app-parity.md`](docs/target-app-parity.md).
 
 ## What works today
@@ -48,9 +50,9 @@ functions, 38 are implemented and tested offline as a whole, 9 in parts, 0 not s
 | Instant messaging | 1:1 with typing indicator, group conversations (ad-hoc conference, invitations, delivery reports), persistent chat rooms in the CLI and the desktop client (tested offline; Skype for Business Server 2019 has none) | rich text, file transfer |
 | Audio calls | G.722 and G.711, SRTP, ICE, MS-TURN relay over UDP and over TCP 443 (pseudo-TLS), DTMF, mute, hold/resume, early media, call admission control, ALSA/PipeWire devices; ringing, notification sound and music on hold (the approved CommSCraft sound pack, or a WAV file of the user's; `off` and a volume per sound) | – |
 | Meetings | schedule, join by address or meeting link, lobby, roster, audio and video in the A/V MCU (SRTP/SSRTP), mute yourself; view what others share (screen or window); whiteboards (shown and drawn on: pen, highlighter, line, text, eraser), polls (with voting) and slides of the meeting (count and position); as presenter: admit, roles, lock, remove, mute others or the audience | sharing one's own screen, the slides' pictures, creating content |
-| Telephony | phone numbers with the dial plan (phone-context), calls from gateways with caller number, call back, anonymous callers, early media, call transfer (blind and with consultation), call forwarding and simultaneous ring, team and delegate calls, call park, emergency calls with location, voicemail (list, listening), response group agent | – |
+| Call features | call back, anonymous callers, calls from gateways shown with the caller's number, early media, call transfer (blind and with consultation), call forwarding and simultaneous ring to SIP addresses, team and delegate calls | – (telephony with phone numbers is no goal: no dialling of numbers, emergency calls, voicemail, call park or response groups) |
 | Video, screen sharing | video calls and meeting video (H.264), viewing shared screens (1:1 and in meetings) and windows shared over RDP (1:1 and in meetings), sharing one's own screen or a window 1:1 | sharing one's own screen in meetings |
-| Exchange | contact photos, contact list (unified contact store), calendar state and out-of-office note (own and contacts'), conversation history, voicemail list and listening | – |
+| Exchange | contact photos, contact list (unified contact store), calendar state and out-of-office note (own and contacts'), conversation history | – |
 
 ## Building and running
 
@@ -96,7 +98,7 @@ bundled Lucide subset. Screens and the capability gates are described in
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Stage, headline numbers, progress log |
 | [`docs/roadmap.md`](docs/roadmap.md) | Milestones, current focus, alpha gate |
-| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 90 %, version 0.90.39-alpha), Flatpak bundle and how to install it |
+| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 91 %, version 0.91.0-alpha), Flatpak bundle and how to install it |
 | [`docs/gaps.md`](docs/gaps.md) | Ranked list of everything missing or unresolved |
 | [`docs/interop-tests.md`](docs/interop-tests.md) | Test cases only the owner runs against a real server, each with a default |
 | [`docs/security.md`](docs/security.md) | Security by design: threat model and the rules every crate follows |

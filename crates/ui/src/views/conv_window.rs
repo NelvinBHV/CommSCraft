@@ -1004,7 +1004,6 @@ pub fn meeting_options_dialog(app: &mut CommsUi, ctx: &egui::Context) {
         ] {
             ui.radio_value(&mut v.access, a, label);
         }
-        ui.checkbox(&mut v.phone_bypass, t.phone_bypass);
         ui.checkbox(&mut v.announcements, t.announce_entries);
         ui.add_space(6.0);
         ui.label(t.who_presents);
@@ -1045,10 +1044,6 @@ pub fn meeting_options_dialog(app: &mut CommsUi, ctx: &egui::Context) {
     }
 }
 
-fn theme_muted(ui: &Ui) -> egui::Color32 {
-    ui.visuals().weak_text_color()
-}
-
 /// The meeting's link and organizer, as the Windows client's *Meeting Entry Info*. The organizer
 /// is the address part of the focus URI (inference: the form of all [MS-CONFBAS] examples,
 /// `sip:organizer;gruu;opaque=app:conf:focus:id:…`).
@@ -1070,17 +1065,6 @@ pub fn entry_info_dialog(app: &mut CommsUi, ctx: &egui::Context) {
         .find(|m| m.focus.eq_ignore_ascii_case(&focus))
         .cloned();
     let link = meeting.as_ref().and_then(|m| m.join_url.clone());
-    // The conference ID for callers by phone: the meeting's, else the focus URI's `id:` part
-    // (the form of the [MS-CONFBAS] examples, inference).
-    let conference_id = meeting
-        .map(|m| m.conference_id)
-        .filter(|id| !id.is_empty())
-        .or_else(|| {
-            focus
-                .rsplit_once("focus:id:")
-                .map(|(_, id)| id.chars().take(32).collect::<String>())
-        });
-    let dial_in = app.state.dial_in.clone();
     let mut open = true;
     egui::Modal::new(egui::Id::unique("entry-info")).show(ctx, |ui| {
         ui.set_width(420.0);
@@ -1092,51 +1076,13 @@ pub fn entry_info_dialog(app: &mut CommsUi, ctx: &egui::Context) {
         ui.add_space(4.0);
         ui.label(RichText::new(t.organizer).strong());
         ui.label(&organizer);
-        // As the Windows client: how to join by phone.
-        if let Some(d) = &dial_in {
-            ui.add_space(4.0);
-            ui.label(RichText::new(t.dial_in).strong());
-            if !d.region.is_empty() {
-                ui.label(RichText::new(&d.region).color(theme_muted(ui)));
-            }
-            for (number, toll_free) in &d.numbers {
-                if *toll_free {
-                    ui.label(format!("{number}  ({})", t.toll_free));
-                } else {
-                    ui.label(number);
-                }
-            }
-            if let Some(id) = &conference_id {
-                ui.label(format!("{}: {id}", t.conference_id));
-            }
-            if let Some(page) = &d.page {
-                ui.horizontal(|ui| {
-                    ui.label(t.more_dial_in_numbers);
-                    if ui.small_button(t.copy_link).clicked() {
-                        ui.ctx().copy_text(page.clone());
-                    }
-                });
-            }
-        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.button(t.copy_all_info).clicked() {
-                let mut info = format!(
+                let info = format!(
                     "{}: {shown_link}\n{}: {organizer}",
                     t.meeting_link_label, t.organizer
                 );
-                if let Some(d) = &dial_in {
-                    info.push_str(&format!("\n{}:", t.dial_in));
-                    for (number, _) in &d.numbers {
-                        info.push_str(&format!("\n  {number}"));
-                    }
-                    if let Some(id) = &conference_id {
-                        info.push_str(&format!("\n{}: {id}", t.conference_id));
-                    }
-                    if let Some(page) = &d.page {
-                        info.push_str(&format!("\n{}: {page}", t.more_dial_in_numbers));
-                    }
-                }
                 ui.ctx().copy_text(info);
             }
             if ui.button(t.close).clicked() {
@@ -1164,16 +1110,6 @@ pub fn meeting_audio_dialog(app: &mut CommsUi, ctx: &egui::Context) {
         ui.label(RichText::new(t.join_meeting_audio_title).size(theme::text::HEADING));
         ui.add_space(6.0);
         ui.radio_value(&mut choice, 0, t.audio_computer);
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut choice, 1, t.audio_call_me);
-            ui.add_enabled(
-                choice == 1,
-                egui::TextEdit::singleline(&mut app.prefs.call_me_number)
-                    .desired_width(160.0)
-                    .char_limit(32)
-                    .hint_text("+49 …"),
-            );
-        });
         ui.radio_value(&mut choice, 2, t.audio_none);
         ui.add_space(4.0);
         let mut never = !app.prefs.meeting_audio_ask;
@@ -1182,8 +1118,7 @@ pub fn meeting_audio_dialog(app: &mut CommsUi, ctx: &egui::Context) {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let ok = choice != 1 || !app.prefs.call_me_number.trim().is_empty();
-            if ui.add_enabled(ok, egui::Button::new(t.ok)).clicked() {
+            if ui.button(t.ok).clicked() {
                 done = Some(choice);
             }
             if ui.button(t.cancel).clicked() {
@@ -1193,13 +1128,8 @@ pub fn meeting_audio_dialog(app: &mut CommsUi, ctx: &egui::Context) {
     });
     ctx.data_mut(|d| d.insert_temp(id, choice));
     if let Some(c) = done {
-        match c {
-            0 => app.emit(UiIntent::JoinMeetingAudio { key }),
-            1 => app.emit(UiIntent::ConferenceCommand {
-                key,
-                command: ConfCommand::DialOut(app.prefs.call_me_number.trim().to_string()),
-            }),
-            _ => {}
+        if c == 0 {
+            app.emit(UiIntent::JoinMeetingAudio { key });
         }
         app.emit(UiIntent::PrefsChanged);
         app.meeting_audio = None;

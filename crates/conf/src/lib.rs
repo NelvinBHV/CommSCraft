@@ -264,46 +264,6 @@ pub fn modify_conference_announcements(
     )
 }
 
-/// addUser dial-out to the A/V MCU: the MCU calls a phone number into the conference (CA-23;
-/// [MS-CONFBAS] §2.2.3.15, pp. 44–45, §3.10.4.1.1, p. 109: the INVITE goes to the user entity;
-/// [MS-CONFAV] §2.2.3.1, p. 22: one endpoint, an optional audio media element as constraint).
-/// `phone` is a `sip:…;user=phone` or `tel:` URI.
-pub fn add_user_dial_out_audio(
-    request_id: u32,
-    from: &str,
-    focus: &str,
-    av_mcu: &str,
-    phone: &str,
-    endpoint_guid: &str,
-) -> Result<String, Error> {
-    let focus_c = uri(focus)?;
-    let mcu = uri(av_mcu)?;
-    let phone = if let Some(n) = phone.strip_prefix("tel:") {
-        if n.is_empty() || n.len() > 32 || !n.chars().all(|c| c.is_ascii_digit() || c == '+') {
-            return Err(Error::BadValue("phone"));
-        }
-        phone.to_string()
-    } else {
-        let p = uri(phone)?;
-        if !p.to_ascii_lowercase().contains(";user=phone") {
-            return Err(Error::BadValue("phone"));
-        }
-        p
-    };
-    request(
-        request_id,
-        from,
-        focus,
-        &format!(
-            "<addUser mscp:mcuUri=\"{}\"><conferenceKeys confEntity=\"{}\"/><ci:user xmlns:ci=\"{NS_CI}\" entity=\"{}\"><ci:roles><ci:entry>attendee</ci:entry></ci:roles><ci:endpoint entity=\"{}\" xmlns:msci=\"{NS_MSCI}\"><ci:joining-method>dialed-out</ci:joining-method><ci:media id=\"1\"><ci:type>audio</ci:type><ci:status>sendrecv</ci:status></ci:media></ci:endpoint></ci:user></addUser>",
-            escape(&mcu),
-            escape(&focus_c),
-            escape(&phone),
-            escape(endpoint_guid)
-        ),
-    )
-}
-
 /// addUser dial-out over INFO to the focus: the IM MCU invites `invitee` (CB-37; [MS-CONFBAS]
 /// §2.2.3.15, pp. 44–45; [MS-CONFIM] §4.1.2 step 1, p. 41).
 pub fn add_user_dial_out(

@@ -16,7 +16,6 @@ commscraft-gssapi = { path = "../../crates/gssapi" }
 commscraft-tlsdsk = { path = "../../crates/tlsdsk" }
 commscraft-ocauthws = { path = "../../crates/ocauthws" }
 commscraft-xml = { path = "../../crates/xml" }
-commscraft-rgs = { path = "../../crates/rgs" }
 commscraft-sip-identity = { path = "../../crates/sip-identity" }
 commscraft-provisioning = { path = "../../crates/provisioning" }
 commscraft-discovery = { path = "../../crates/discovery" }
@@ -36,9 +35,7 @@ commscraft-call-media = { path = "../../crates/call-media" }
 commscraft-conf = { path = "../../crates/conf" }
 commscraft-psom = { path = "../../crates/psom" }
 commscraft-xccos = { path = "../../crates/xccos" }
-commscraft-park = { path = "../../crates/park" }
 commscraft-qoe = { path = "../../crates/qoe" }
-commscraft-lis = { path = "../../crates/lis" }
 commscraft-turn-bwm = { path = "../../crates/turn-bwm" }
 commscraft-sdp = { path = "../../crates/sdp" }
 commscraft-rtp = { path = "../../crates/rtp" }

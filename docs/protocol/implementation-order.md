@@ -9,7 +9,7 @@ The milestones in [`../roadmap.md`](../roadmap.md) follow this order. Each stage
 | 2 | Presence & contacts (server contact list), location profile, error display | PR-*, SIP-*, RE-40…42, ER-* | specification examples |
 | 3 | Chat 1:1 and IM conference | OCS-UC09, CB-*, CI-* | specification examples |
 | 4 | Media base: MRAS, MS-TURN, MS-ICE2, SDP, SRTP, RTP/RTCP with G.711/G.722, DTMF | AV-*, TU-*, IC-*, SD-*, SR-*, RT-*, PL-30 | packet level against document examples |
-| 5 | Telephony: PSTN dialling, hold, forwarding preamble, park, voicemail, emergency location, QoE | PS-*, SD-06/07, RE-50…54, CK-*, UM-*, E9-*, QE-* | specification examples |
+| 5 | Telephony: PSTN dialling, hold, forwarding preamble, park, voicemail, emergency location, QoE (since 2026-11-29 only hold, forwarding to SIP addresses and QoE remain: telephony with phone numbers is no goal) | PS-*, SD-06/07, RE-50…54, CK-*, UM-*, E9-*, QE-* | specification examples |
 | 6 | Video H.264UC/SVC, VSR | PL-01…07, RT-25…27 | specification examples |
 | 7 | Schedule/join conferences, A/V conference, lobby, roles, mute | PV-*, CB-*, CA-* | specification examples |
 | 8 | Address book/search/photos/UCS via Exchange | AB-*, DL-*, EX-* | specification examples |

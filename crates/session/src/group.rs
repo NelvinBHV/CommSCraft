@@ -837,9 +837,7 @@ impl<R: Random> Engine<R> {
             policy,
             crate::call::Extras {
                 headers: &headers,
-                part: None,
                 video,
-                emergency: false,
                 screen: false,
                 rdp: false,
                 share: false,
@@ -1058,7 +1056,7 @@ impl<R: Random> Engine<R> {
         m.push_header("Supported", "timer");
         m.push_header("Content-Type", conf::CONTENT_TYPE);
         m.body = body.into_bytes();
-        self.send_request(m, Purpose::DialOut(id), now, out);
+        self.send_request(m, Purpose::C3p(id), now, out);
     }
 
     /// `ConferenceMute`: modifyEndpointMedia with our audio's keys from the roster (CA-20).
@@ -1317,33 +1315,6 @@ impl<R: Random> Engine<R> {
                 self.send_c3p(
                     id,
                     |r, f, focus, _| conf::add_user_dial_in(r, f, focus, &data, &guid, presenter),
-                    now,
-                    out,
-                );
-            }
-            ConferenceAction::DialOut { number } => {
-                // CA-23: the number as the phone URI an ordinary call would use.
-                let Some(phone) = self.phone_uri(&number) else {
-                    out.push(Output::Event(Event::Notice(
-                        "not a usable phone number".into(),
-                    )));
-                    return;
-                };
-                let mut random = [0u8; 16];
-                self.reg.fill_random(&mut random);
-                let guid = conf::guid(&random);
-                self.send_c3p(
-                    id,
-                    |r, f, focus, av| {
-                        conf::add_user_dial_out_audio(
-                            r,
-                            f,
-                            focus,
-                            av.ok_or(conf::Error::BadValue("no A/V MCU"))?,
-                            &phone,
-                            &guid,
-                        )
-                    },
                     now,
                     out,
                 );

@@ -1,6 +1,6 @@
 # CommSCraft architecture (planned)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-16 · **Change:** minor (crate client; the desktop session adapter)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-29 · **Change:** minor (telephony removed: crates rgs, park, lis)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
@@ -42,7 +42,6 @@ Rules for working in the code are in
 | `commscraft-sip-msg` | L0 | SIP parsing, stream framing and serialization; bounded, fail-closed, injection-safe; UAC dialogs (RFC 3261 §12) | RFC 3261 §7, §18.3, §25; AE-29 |
 | `commscraft-sipae` | L1 | MS-SIPAE security associations, signature buffers, Authorization header, verification with replay window | AE-05, AE-10, AE-11, AE-29…AE-33, K-AE-4 |
 | `commscraft-ocauthws` | L1 | Certificate provisioning for TLS-DSK (MS-OCAUTHWS GetAndPublishCert): request without SOAP header (K-AW-2), checked answer; web tickets (`webticket`): endpoint and issuer from the metadata, IssueToken (K-AW-4), the assertion in the WS-Security header | AW-01…AW-06, AW-10…AW-15 |
-| `commscraft-rgs` | L1 | Response group agent (MS-RGSWS): agent groups, sign-in/sign-out, active response groups | WS-01 |
 | `commscraft-tlsdsk` | adapter | TLS-DSK: RSA key and PKCS#10 request, the TLS handshake tunnelled in MS-SIPAE (rustls, TLS 1.2, SHA-256 suites), signing keys from the exporter "client EAP encryption", HMAC-SHA256 | AE-26, AE-27, AE-30 |
 | `commscraft-gssapi` | adapter | The system's Kerberos (GSSAPI through `libgssapi`): the registrar's Kerberos provider and GSS_GetMIC/VerifyMIC | AE-25, AE-30, AE-35 |
 | `commscraft-register` | L2 | Sign-in state machine: REGISTER → TLS-DSK, Kerberos or NTLM handshake → signed 200 OK → GRUU/expiry → refresh → sign-out; client version block (RG-50); deregister/survivable mode NOTIFY; signed home pool redirect (O-RG-1); keep-alive negotiation (CON-30…CON-35) | AE-20…AE-33, RG-03…RG-32, RG-50, RE-03, RE-06, K-RG-4 |
@@ -58,7 +57,6 @@ Rules for working in the code are in
 | `commscraft-dlx` | L3 | Address book search (MS-DLX SearchAbEntry): SOAP request, bounded answer parser with SIP URI check | DL-01…DL-10, K-DL-3, OB-44 |
 | `commscraft-ews` | L3 | Exchange web services of the client: Autodiscover GetUserSettings (MS-OXWSADISC) request and bounded answer with redirects, GetUserPhoto URL and answer (MS-OXWSPHOTO) | EX-06, EX-08, K-EX-1 |
 | `commscraft-conf` | L3 | Group IM and meetings: C3P addConference/addUser (join, dial-out), scheduling (`schedule`: add/get/list/modify/delete), roster (RFC 4575 merge, bounded), IMDN, Ms-Sender, invitations | CB-10…CB-37, PV-01…PV-14, CI-01…CI-14, K-CI-3, K-CA-3 |
-| `commscraft-park` | L3 | Call park: park request, park response, unpark notification (MS-SIPAPP) | CK-01…CK-07 |
 | `commscraft-video-ffmpeg` | L4 (adapter) | Video through the system's FFmpeg: camera capture over V4L2, H.264 encoding (VA-API on the GPU with one of the two unsafe places of the project, otherwise libx264; constrained baseline, IDR on request) and decoding, I420 pictures | PL-03 |
 | `commscraft-audio-devices` | L4 (adapter) | The desktop's sound devices by the names it shows (PipeWire registry: `Audio/Sink`, `Audio/Source`, `node.description`) and the ALSA name that sends one stream to one of them (`pipewire:NODE=…`); bounded, node names only from safe characters | – |
 | `commscraft-wayland-activation` | L4 (adapter) | Brings the main window to the front with a desktop notification's activation token over Wayland's xdg-activation-v1 (winit 0.30 cannot activate an existing window); the second place with `unsafe` code (taking over eframe's display and surface pointers) | – |
@@ -66,7 +64,6 @@ Rules for working in the code are in
 
 The video window and its decoder run in a helper process of `commscraft-cli` (`video-window`, `apps/commscraft-cli/src/video_window.rs`): the client hands it access units over a pipe; it restricts itself with Landlock. Reasons: evidence file 23, `docs/security.md`.
 | `commscraft-h264uc` | L3 | H.264 UC RTP payload: packetization with PACSI and stream layout, bounded depacketization (MS-H264PF, RFC 6184/6190) | PL-01…PL-04, PL-08, PL-09 |
-| `commscraft-lis` | L3 | Emergency location: GetLocations (MS-E911WS) and the PIDF-LO of emergency calls (MS-SIPRE) | E9-01…E9-07, RE-67 |
 | `commscraft-qoe` | L3 | Quality reports (VQReportEvent with network figures) and call rating (MS-QoE) | QE-01…QE-06 |
 | `commscraft-im` | L3 | 1:1 IM: message-session SDP (offer/check), ACK for 2xx and failures, MESSAGE, typing INFO, handling of the peer's requests (plain text only) | OCS-UC09, CI-02, OB-16 |
 | `commscraft-session` | L4 | Session engine (sans-I/O): registration, bootstrap (endpoint publication, contact list), long-lived presence subscriptions with NOTIFY/refresh/resubscribe, client transactions with timeouts, incoming and outgoing IM conversations, events for a UI | OCS-UC03, PR-11…PR-33, SIP-04/07, AE-29/32, RFC 3261/3265 |
@@ -93,7 +90,7 @@ A crate may only depend on crates in lower layers.
 | L1 | `srtp` | SRTP/SSRTP per MS-SRTP |
 | L2 | `sip-core` | Transactions, dialogs, registration, provisioning, keep-alive, compression (optional) |
 | L2 | `media` | RTP/RTCP (MS-RTP), payload formats (H.264 UC, DTMF, redundancy), jitter buffer |
-| L3 | `presence`, `im`, `dlx`, `conf`, `park`, `qoe`, `lis`, `telephony`, `exchange`, `webservices` | Feature protocols (MS-PRES, MS-CONFBAS/AV/IM/AS, MS-OCPSTN, EWS, UCWA, MS-DLX, MS-ABS, MS-E911WS) |
+| L3 | `presence`, `im`, `dlx`, `conf`, `qoe`, `exchange`, `webservices` | Feature protocols (MS-PRES, MS-CONFBAS/AV/IM/AS, EWS, UCWA, MS-DLX, MS-ABS) |
 | L4 | `session` | One signed-in account: orchestrates features, exposes commands and state |
 | L5 | `ui-egui` | Desktop user interface |
 | adapters | `net-tokio`, `audio-pipewire`, `video-*`, `rdp-*`, `gssapi` | OS and library bindings |

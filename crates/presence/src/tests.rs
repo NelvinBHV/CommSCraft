@@ -427,23 +427,6 @@ fn routing_preambles() {
     assert!(commscraft_xml::parse(&body, &commscraft_xml::Limits::default()).is_ok());
 }
 
-/// RE-67 ([MS-SIPRE] §3.9.5.1.2, §3.17.5.1; K-PR-2): the time-bound routing publication before an
-/// emergency call carries `e911active` and its lifetime in seconds.
-#[test]
-fn e911_routing_publication() {
-    let rules = Forwarding {
-        forward_to: Some("sip:bob@contoso.com".into()),
-        e911_active: true,
-        ..Forwarding::default()
-    };
-    let b = publish_routing_for_body("sip:alice@contoso.com", &rules, [1; 5], 3600).unwrap();
-    assert!(b.contains("value=\"enablecf e911active\""), "{b}");
-    assert_eq!(b.matches("expireType=\"time\" expires=\"3600\"").count(), 5);
-    let s = publish_routing_body("sip:alice@contoso.com", &Forwarding::default(), [1; 5]).unwrap();
-    assert!(s.contains("expireType=\"static\"") && !s.contains("e911active"));
-    assert!(publish_routing_for_body("sip:alice@contoso.com", &rules, [1; 5], 0).is_err());
-}
-
 /// RE-71 ([MS-SIPRE] §3.9.5.1.2–3.9.5.1.4, pp. 59–61; example §4.7.4, p. 86): team ringing in
 /// routing version 2 with the user and team2 waits; delegates with skip_primary; the documented
 /// combination rules; version 1 stays for plain forwarding.

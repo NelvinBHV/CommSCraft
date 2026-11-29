@@ -54,26 +54,25 @@ presence  signs in, reads the contact list, queries the presence of up to N cont
           once, optionally sets the own state for the time of the session (--set-status), signs out.
 interactive  signs in and stays signed in: contacts with live presence, own state, several
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
-          /call sip:URI|+491234…|0401234…  /callback N  /transfer N sip:URI|number  /transfer N M (consult)
-          /follow N | /decline N (a transfer to a number or another domain)
+          /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
+          /follow N | /decline N (a transfer to another domain)
           /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
-          /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI|number (call as delegate)
+          /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /location [lookup | city COUNTRY;STATE;CITY | pick N | COUNTRY;STATE;CITY;STREET;NUMBER;POSTCODE;ROOM;NAME] (emergency location)
-          /park [N] (call park; retrieve with /call ORBIT)  /rate N 1-5 [text] (call rating)  /forward off|voicemail|TARGET|noanswer TARGET [SECONDS]  /simring TARGET|off  /voicemail [call] (list, listen)  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /rgs [in|out GROUP-ID] (response group agent)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
-          /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /dialin  /meeting ID  /cancelmeeting ID [static]
+          /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /meeting ID  /cancelmeeting ID [static]
           /changemeeting ID MINUTES [OPTIONS] SUBJECT – OPTIONS: open|closed|anonymous, promote none|company|everyone,
-            phone bypass|lobby, locked, presenter sip:URI, attendee sip:URI
+            locked, presenter sip:URI, attendee sip:URI
           /confvideo [LANGUAGE] (the meeting's audio and video)  /confaudio [LANGUAGE] (join the meeting's audio; announcements in LANGUAGE, default from $LANG)
-          /announcements on|off  /dialout NUMBER (presenters: the meeting calls a phone)  /confmute  /confunmute (mute in the meeting)
+          /announcements on|off  /confmute  /confunmute (mute in the meeting)
           presenters: /admit [sip:URI]  /deny sip:URI  /promote sip:URI  /demote sip:URI  /lock  /unlock
           /remove sip:URI  /muteuser sip:URI  /unmuteuser sip:URI  /muteall  /unmuteall
-          /options [open|closed|anonymous] [promote none|company|everyone] [phone bypass|lobby]
+          /options [open|closed|anonymous] [promote none|company|everyone]
           /search TEXT (address book)  /addressbook (update the offline address book now)  /lookup TEXT (search it)  /expand LIST@DOMAIN (members of a distribution list)  /photo sip:USER (save a contact's photo)  /to N (switch conversation)  /end [N]  /quit  – any other line is sent as text.
 im        signs in, opens a 1:1 conversation with --to, sends --text, shows answers and typing for
           --wait seconds (default 20), ends the conversation and signs out. Plain text only.
@@ -431,12 +430,10 @@ fn print_provisioning(p: &prov::Provisioning, user_domain: &str) {
         url("address book (external)", &c.abs_external);
         url("group expansion (internal)", &c.dlx_internal);
         url("group expansion (external)", &c.dlx_external);
-        url("location service", &c.lis_internal);
         for (name, v) in [
             ("MRAS", &c.mras_uri),
             ("QoE", &c.qos_uri),
             ("focus factory", &c.focus_factory_uri),
-            ("voice mail", &c.voice_mail_uri),
         ] {
             if let Some(v) = v {
                 println!("  {name}: {v}");
@@ -1098,18 +1095,6 @@ fn im_actions(
     Ok(())
 }
 
-/// A POST with NTLM per MS-NTHT on one connection (see `commscraft_client::directory`).
-fn ntlm_post(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    url: &commscraft_url::HttpsUrl,
-    headers: &[(&str, &str)],
-    body: &str,
-) -> Result<commscraft_net::http::HttpResponse, String> {
-    let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
-    commscraft_client::directory::ntlm_post(tls, url, headers, body, &user_agent(), &mut ntlm)
-}
-
 /// Address book search (MS-DLX SearchAbEntry, OB-44).
 fn search(
     engine: &mut commscraft_session::Engine<OsRandom>,
@@ -1346,174 +1331,6 @@ fn fetch_photo(
         &mut log,
     )
 }
-/// The local IPv4 subnet of `ip` from the kernel's routing table (`/proc/net/route`), for the
-/// location request (E9-03).
-fn subnet_of(ip: std::net::IpAddr) -> Option<std::net::IpAddr> {
-    let table = std::fs::read_to_string("/proc/net/route").ok()?;
-    subnet_in(&table, ip)
-}
-
-/// The most specific non-default route of `table` that contains `ip`. Destination and mask are
-/// the kernel's network-order values printed as a native integer in hex, so the native byte
-/// order gives back the address bytes.
-fn subnet_in(table: &str, ip: std::net::IpAddr) -> Option<std::net::IpAddr> {
-    let std::net::IpAddr::V4(v4) = ip else {
-        return None;
-    };
-    let addr = u32::from(v4);
-    let field = |s: &str| {
-        u32::from_str_radix(s, 16)
-            .ok()
-            .map(|v| u32::from_be_bytes(v.to_ne_bytes()))
-    };
-    let mut best: Option<(u32, u32)> = None;
-    for line in table.lines().skip(1).take(1024) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        let (Some(dest), Some(mask)) = (
-            f.get(1).and_then(|s| field(s)),
-            f.get(7).and_then(|s| field(s)),
-        ) else {
-            continue;
-        };
-        if mask != 0
-            && addr & mask == dest
-            && best.is_none_or(|(_, m)| mask.count_ones() > m.count_ones())
-        {
-            best = Some((dest, mask));
-        }
-    }
-    best.map(|(d, _)| std::net::IpAddr::V4(std::net::Ipv4Addr::from(d)))
-}
-
-/// The location from the location information service (function 39; [MS-E911WS] GetLocations
-/// over HTTPS with NTLM, E9-01 … E9-04): the first civic address for our IP and subnet.
-/// One SOAP request to the location information service over HTTPS with NTLM (E9-02); the
-/// answer body on HTTP 200.
-fn lis_post(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    services: Option<&commscraft_provisioning::ServerConfiguration>,
-    action: &str,
-    body: &str,
-    verbose: bool,
-) -> Result<String, String> {
-    use commscraft_sipae::base64;
-    let s = services
-        .and_then(|c| c.lis_internal.as_ref())
-        .ok_or("the server announced no location information service")?;
-    if !s.in_user_domain && !trust.trusts(&s.host) {
-        return Err(format!(
-            "{} is outside your SIP domain; add --trust-domain to use it",
-            s.host
-        ));
-    }
-    let url = commscraft_url::parse_https(&s.url).ok_or("the location service URL is not https")?;
-    if verbose {
-        println!("  POST {} ({action})", s.url);
-    }
-    let negotiate =
-        commscraft_ntlm::messages::negotiate_message(commscraft_ntlm::messages::HTTP_NEGOTIATE);
-    let mut auth_err: Option<String> = None;
-    let result = commscraft_net::http::post_with_auth(
-        tls,
-        &url,
-        &[
-            ("Content-Type", commscraft_lis::CONTENT_TYPE),
-            ("SOAPAction", action),
-        ],
-        body.as_bytes(),
-        &user_agent(),
-        Duration::from_secs(15),
-        &mut |challenge, cert| match challenge {
-            None => Ok(format!("NTLM {}", base64::encode(&negotiate))),
-            Some(ch) => {
-                let answer = ch
-                    .strip_prefix("NTLM ")
-                    .and_then(|b| base64::decode(b.trim()).ok())
-                    .ok_or_else(|| "no NTLM challenge".to_string())
-                    .and_then(|t| engine.http_ntlm(&negotiate, &t, now(), cert));
-                match answer {
-                    Ok(a) => Ok(format!("NTLM {}", base64::encode(&a))),
-                    Err(e) => {
-                        auth_err = Some(e);
-                        Err(commscraft_net::NetError::Io(std::io::Error::other("NTLM")))
-                    }
-                }
-            }
-        },
-    );
-    match result {
-        Ok(r) if r.status == 200 => {
-            String::from_utf8(r.body).map_err(|_| "answer is not UTF-8".to_string())
-        }
-        Ok(r) => Err(format!("HTTP {}", r.status)),
-        Err(e) => Err(auth_err.take().unwrap_or_else(|| e.to_string())),
-    }
-}
-
-/// GetLocations for this network position (E9-03/E9-04).
-fn lis_lookup(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    services: Option<&commscraft_provisioning::ServerConfiguration>,
-    local_ip: std::net::IpAddr,
-    verbose: bool,
-) -> Result<Option<commscraft_lis::Location>, String> {
-    let ids = commscraft_lis::NetworkIds {
-        mac: None,
-        subnet: subnet_of(local_ip),
-        ip: Some(local_ip),
-    };
-    let body = commscraft_lis::get_locations_request(engine.own_aor(), &ids)
-        .map_err(|e| format!("{e:?}"))?;
-    let text = lis_post(
-        engine,
-        tls,
-        trust,
-        services,
-        commscraft_lis::SOAP_ACTION,
-        &body,
-        verbose,
-    )?;
-    let (code, mut locs) =
-        commscraft_lis::parse_get_locations(&text).map_err(|e| format!("{e:?}"))?;
-    match code {
-        200 if !locs.is_empty() => Ok(Some(locs.remove(0))),
-        200 | 404 => Ok(None),
-        c => Err(format!("location service answered {c}")),
-    }
-}
-
-/// GetLocationsInCity (E9-08): the addresses the administrator entered for a city.
-fn lis_city(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    services: Option<&commscraft_provisioning::ServerConfiguration>,
-    (country, state, city): (&str, &str, &str),
-    verbose: bool,
-) -> Result<Vec<commscraft_lis::Location>, String> {
-    let body =
-        commscraft_lis::get_locations_in_city_request(engine.own_aor(), country, state, city)
-            .map_err(|e| format!("{e:?}"))?;
-    let text = lis_post(
-        engine,
-        tls,
-        trust,
-        services,
-        commscraft_lis::SOAP_ACTION_IN_CITY,
-        &body,
-        verbose,
-    )?;
-    let (code, locs) =
-        commscraft_lis::parse_get_locations_in_city(&text).map_err(|e| format!("{e:?}"))?;
-    match code {
-        200 | 404 => Ok(locs),
-        c => Err(format!("location service answered {c}")),
-    }
-}
 
 /// The interactive mode on top of the session engine. Lines from the terminal arrive through a
 /// thread and a channel; network input and the clock are handled in this loop. Everything shown
@@ -1564,10 +1381,6 @@ fn provision_certificate(
     )?;
     println!("* user certificate received (valid for {days} more days)");
     Ok(())
-}
-
-fn hex_of(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn interactive(
@@ -1639,17 +1452,8 @@ fn interactive(
     let mut pending_out: BTreeMap<u32, String> = BTreeMap::new();
     // AE-38: media ids of calls placed as delegate, with the boss.
     let mut pending_behalf: BTreeMap<u32, String> = BTreeMap::new();
-    // Media ids of calls being prepared that are emergency calls (function 39).
-    let mut pending_emergency: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
-    // Function 38: media prepared for a call to the own voicemail.
-    let mut pending_voicemail: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
-    // The location policy enables emergency services: ask the location service (E9-03).
-    let mut lis_wanted = false;
     // RG-51: the location policy and the next periodic location lookup (LocationRefreshInterval).
-    let mut location_policy: Option<commscraft_provisioning::LocationPolicy> = None;
-    let mut lis_next: Option<u64> = None;
     // E9-08: the addresses of the last /location city, to pick from.
-    let mut city_choices: Vec<commscraft_lis::Location> = Vec::new();
     let mut pending_in: BTreeMap<u32, u32> = BTreeMap::new();
     // SD-51: media prepared while a call rings (media id → call), and the prepared answer of an
     // early-answered call (call → media id, local), kept for the 200.
@@ -1808,51 +1612,7 @@ fn interactive(
                                 Some(first_address_book_fetch(now(), book_options.delay_minutes));
                         }
                         services = Some(c);
-                        if lis_wanted {
-                            let r = lis_lookup(
-                                &mut engine,
-                                tls,
-                                trust,
-                                services.as_deref(),
-                                local_ip,
-                                verbose,
-                            );
-                            for line in lis_messages(&r, location_policy.as_ref()) {
-                                println!("{line}");
-                            }
-                            if let Ok(Some(loc)) = r {
-                                outputs_extra.push(C::SetLocation(Box::new(loc)));
-                            }
-                            lis_next = lis_refresh_at(location_policy.as_ref(), now());
-                        }
                     }
-                    E::LocationPolicy(p) => {
-                        lis_wanted = p.enabled;
-                        location_policy = Some((*p).clone());
-                        if p.enabled {
-                            let numbers: Vec<String> = p
-                                .numbers
-                                .iter()
-                                .map(|n| {
-                                    if n.masks.is_empty() {
-                                        n.dial.clone()
-                                    } else {
-                                        format!("{} ({})", n.dial, n.masks.join(", "))
-                                    }
-                                })
-                                .collect();
-                            println!("* emergency numbers: {}", numbers.join("; "));
-                        }
-                    }
-                    E::Location(l) => println!(
-                        "* emergency location: {}{}",
-                        l.summary(),
-                        if l.manual {
-                            " (entered by hand, not verified by the network)"
-                        } else {
-                            ""
-                        }
-                    ),
                     // Calls: signalling is in the engine; the media path (and with it /call and
                     // /answer) follows. An incoming call rings and ends after 60 s with 480.
                     E::CallRinging { call } => println!("* call {call} ringing"),
@@ -1942,12 +1702,7 @@ fn interactive(
                             },
                             None => from,
                         } + &for_whom;
-                        if engine.caller(call).is_some_and(|c| c.voicemail_playback) {
-                            // UM-02: Exchange plays a voice message on this phone.
-                            println!(
-                                "* incoming call {call}: Exchange plays your voicemail – /answer {call} or /hangup {call}"
-                            );
-                        } else if let Some(old) = engine.replaces(call) {
+                        if let Some(old) = engine.replaces(call) {
                             // RFC 3891: an attended transfer replaces call `old` – answer it.
                             println!("* call {old} is being replaced by call {call} from {who}");
                             let _ = self_tx.send(format!("/answer {call}"));
@@ -2076,29 +1831,6 @@ fn interactive(
                         } else {
                             println!("* transfer of call {call} failed ({status})");
                         }
-                    }
-                    E::CallParked { call, orbit } => {
-                        println!(
-                            "* call {call} parked at orbit {orbit} – retrieve with /call {orbit}"
-                        )
-                    }
-                    E::ParkNotification {
-                        orbit,
-                        reason,
-                        target,
-                    } => {
-                        use commscraft_park::UnparkReason as U;
-                        let what = match reason {
-                            U::Retrieval => "retrieved",
-                            U::HangUp => "the parked party hung up",
-                            U::Ringback => "rings back to you",
-                            U::Fallback => "went to the fallback destination",
-                            U::Drop => "was dropped",
-                        };
-                        println!(
-                            "* parked call at orbit {orbit}: {what}{}",
-                            target.map(|t| format!(" ({t})")).unwrap_or_default()
-                        );
                     }
                     // Function 46 (ER-07): what the server says about a failure, with our
                     // explanation of its error identifier; unknown ones with their number
@@ -2328,16 +2060,6 @@ fn interactive(
                         }
                         if let Some(p) = settings.autopromote {
                             parts.push(format!("promoted on joining: {}", promote_name(p)));
-                        }
-                        if let Some(b) = settings.pstn_lobby_bypass {
-                            parts.push(
-                                if b {
-                                    "phone callers bypass the lobby"
-                                } else {
-                                    "phone callers wait in the lobby"
-                                }
-                                .to_string(),
-                            );
                         }
                         if let Some(a) = settings.announcements {
                             parts.push(
@@ -2629,30 +2351,19 @@ fn interactive(
                             m.focus.as_deref().unwrap_or("(conference address unknown)")
                         );
                     }
-                    E::ConferencingCapabilities(c) => {
-                        if !c.pstn_enabled {
-                            println!("* no dial-in by phone");
+                    E::ConferencingCapabilities(c) => println!(
+                        "* meeting defaults: admission {}, autopromote {}, recording {}",
+                        c.default_admission
+                            .map(|a| a.as_str())
+                            .unwrap_or("(server)"),
+                        c.default_autopromote
+                            .map_or("(server)".into(), |a| a.to_string()),
+                        match c.recording_allowed {
+                            Some(true) => "allowed",
+                            Some(false) => "not allowed",
+                            None => "(server)",
                         }
-                        for r in &c.regions {
-                            let mark = if c.default_region.as_deref() == Some(r.name.as_str()) {
-                                " (default)"
-                            } else {
-                                ""
-                            };
-                            println!("* dial-in {}{mark}:", r.name);
-                            for n in &r.numbers {
-                                println!(
-                                    "    {}{} [{}]",
-                                    n.number,
-                                    if n.toll_free { " (toll-free)" } else { "" },
-                                    n.languages.join(", ")
-                                );
-                            }
-                        }
-                        if let Some(u) = c.external_url.as_ref().or(c.internal_url.as_ref()) {
-                            println!("  all numbers: {u}");
-                        }
-                    }
+                    ),
                     E::Meetings(list) if list.is_empty() => println!("* no meetings"),
                     E::Meetings(list) => {
                         for m in list {
@@ -2774,21 +2485,6 @@ fn interactive(
             Err(e) => return Err(e.to_string()),
         }
         outputs.extend(engine.on_tick(t));
-        // RG-51: LocationRefreshInterval – look the location up again; a location found
-        // replaces the current one, none found keeps it.
-        if lis_wanted && lis_next.is_some_and(|n| t >= n) {
-            lis_next = lis_refresh_at(location_policy.as_ref(), t);
-            if let Ok(Some(loc)) = lis_lookup(
-                &mut engine,
-                tls,
-                trust,
-                services.as_deref(),
-                local_ip,
-                verbose,
-            ) {
-                outputs.extend(engine.command(C::SetLocation(Box::new(loc)), t));
-            }
-        }
         // Function 16: the calendar from Exchange every 15 minutes (design; the blocks are
         // 15 minutes long); the session publishes only what changed.
         if calendar_next.is_some_and(|n| t >= n) {
@@ -3059,15 +2755,7 @@ fn interactive(
                         let call = engine.next_call_id();
                         media_of_call.insert(call, id);
                         outgoing.insert(call);
-                        let command = if pending_voicemail.remove(&id) {
-                            C::CallVoicemail { local, policy }
-                        } else if pending_emergency.remove(&id) {
-                            C::EmergencyCall {
-                                dialled: to,
-                                local,
-                                policy,
-                            }
-                        } else if let Some(boss) = pending_behalf.remove(&id) {
+                        let command = if let Some(boss) = pending_behalf.remove(&id) {
                             C::CallOnBehalf {
                                 to,
                                 boss,
@@ -3315,88 +3003,6 @@ fn interactive(
                     to: arg,
                     first: None,
                 }),
-                "/rgs" => {
-                    // Function 47: response group agent (MS-RGSWS).
-                    let mut w = arg.split_whitespace();
-                    let op = match (w.next(), w.next()) {
-                        (None, _) => None,
-                        (Some("in"), Some(g)) => Some(commscraft_rgs::Op::SignIn(g.to_string())),
-                        (Some("out"), Some(g)) => Some(commscraft_rgs::Op::SignOut(g.to_string())),
-                        _ => {
-                            println!("* /rgs (groups)  /rgs in GROUP-ID  /rgs out GROUP-ID");
-                            continue;
-                        }
-                    };
-                    match rgs_agent(
-                        &mut engine,
-                        tls,
-                        trust,
-                        services.as_deref(),
-                        op.as_ref(),
-                        verbose,
-                    ) {
-                        Ok(lines) => {
-                            for l in lines {
-                                println!("{l}");
-                            }
-                        }
-                        Err(e) => println!("* response groups: {e}"),
-                    }
-                    None
-                }
-                "/voicemail" if arg == "call" => {
-                    // UM-01: the own voicemail, without PIN prompt.
-                    let relay = engine.media_relay().and_then(calls::relay_from);
-                    let bwm = calls::bandwidth_config(
-                        services.as_ref().and_then(|s| s.enable_bw_policy_check) == Some(true),
-                        engine.own_aor(),
-                        None,
-                        None,
-                    );
-                    let id = next_media;
-                    next_media = next_media.wrapping_add(1).max(1);
-                    let h = calls::spawn(
-                        id,
-                        local_ip,
-                        relay,
-                        bwm,
-                        commscraft_audio_alsa::Config::default(),
-                        media_tx.clone(),
-                    );
-                    handles.insert(id, h);
-                    pending_out.insert(id, format!("{};opaque=app:voicemail", engine.own_aor()));
-                    pending_voicemail.insert(id);
-                    println!("* calling your voicemail (gathering media addresses) …");
-                    None
-                }
-                "/voicemail" => {
-                    // Function 38: the voice messages in Exchange (MS-OXOUM message classes).
-                    match &ews {
-                        Some(s) => match voicemail_list(&mut engine, tls, trust, s, verbose) {
-                            Ok(list) if list.is_empty() => println!("* no voice messages"),
-                            Ok(list) => {
-                                println!("* {} voice messages (newest first):", list.len());
-                                for v in list {
-                                    let when = v
-                                        .received
-                                        .and_then(commscraft_xml::xs_datetime)
-                                        .unwrap_or_default();
-                                    println!(
-                                        "  {} {when}  {}{}{}",
-                                        if v.read { " " } else { "*" },
-                                        v.caller,
-                                        v.phone.map(|p| format!(" ({p})")).unwrap_or_default(),
-                                        v.duration.map(|d| format!(", {d} s")).unwrap_or_default()
-                                    );
-                                }
-                                println!("  (* = new; /voicemail call to listen)");
-                            }
-                            Err(e) => println!("* voicemail list not read: {e}"),
-                        },
-                        None => println!("* no Exchange web services known"),
-                    }
-                    None
-                }
                 "/share" => {
                     // Function 43: the desktop's dialog picks the screen or window; a PipeWire
                     // node in COMMSCRAFT_SCREEN_NODE skips it (tests with a video test source).
@@ -3443,37 +3049,26 @@ fn interactive(
                         let boss = w.next().unwrap_or("").to_string();
                         let rest = w.next().unwrap_or("").trim().to_string();
                         if !boss.starts_with("sip:") || rest.is_empty() {
-                            println!("* /callfor sip:BOSS sip:URI|number");
+                            println!("* /callfor sip:BOSS sip:URI");
                             continue;
                         }
                         (Some(boss), rest)
                     } else {
                         (None, arg)
                     };
-                    // A phone number becomes a SIP URI with the dial plan (PS-01); /callback N
-                    // calls the asserted identity of call N (PS-02).
-                    // Function 39: a number of the location policy is an emergency call.
-                    let emergency = (cmd == "/call")
-                        .then(|| engine.emergency_dial(&arg))
-                        .flatten();
-                    let target = if emergency.is_some() {
-                        Some(arg.trim().to_string())
-                    } else if cmd == "/callback" {
+                    // SIP addresses only (no telephony); /callback N calls the asserted identity
+                    // of call N (PS-02).
+                    let target = if cmd == "/callback" {
                         arg.parse::<u32>().ok().and_then(|n| engine.callback_uri(n))
                     } else if arg.starts_with("sip:") {
                         Some(arg.clone())
                     } else {
-                        engine.phone_uri(&arg)
+                        None
                     };
                     let Some(arg) = target else {
-                        println!(
-                            "* /call sip:URI or a phone number; /callback N needs a known caller"
-                        );
+                        println!("* /call sip:URI; /callback N needs a known caller");
                         continue;
                     };
-                    if arg.contains(";user=phone") {
-                        println!("* calling {arg}");
-                    }
                     let relay = engine.media_relay().and_then(calls::relay_from);
                     let bwm = calls::bandwidth_config(
                         services.as_ref().and_then(|s| s.enable_bw_policy_check) == Some(true),
@@ -3494,7 +3089,7 @@ fn interactive(
                     );
                     handles.insert(id, h);
                     pending_out.insert(id, arg.clone());
-                    if cmd == "/videocall" && emergency.is_none() {
+                    if cmd == "/videocall" {
                         let vid = next_media;
                         next_media = next_media.wrapping_add(1).max(1);
                         let relay = engine.media_relay().and_then(calls::relay_from);
@@ -3513,10 +3108,6 @@ fn interactive(
                     }
                     if let Some(b) = boss {
                         pending_behalf.insert(id, b);
-                    }
-                    if let Some(dial) = &emergency {
-                        pending_emergency.insert(id);
-                        println!("* EMERGENCY CALL to {dial} – preparing …");
                     }
                     println!("* preparing the call (gathering media addresses) …");
                     None
@@ -3867,16 +3458,10 @@ fn interactive(
                     }
                 },
                 "/forward" | "/simring" => {
-                    // RE-50/RE-51: TARGET is a SIP address or a phone number.
+                    // RE-50/RE-51: TARGET is a SIP address (no phone numbers: no telephony).
                     let mut w = arg.split_whitespace();
                     let first = w.next().unwrap_or("");
-                    let target = |s: &str| {
-                        if s.starts_with("sip:") {
-                            Some(s.to_string())
-                        } else {
-                            engine.phone_uri(s)
-                        }
-                    };
+                    let target = |s: &str| s.starts_with("sip:").then(|| s.to_string());
                     let mut next = forwarding.clone();
                     let ok = match (cmd, first) {
                         ("/simring", "off") => {
@@ -3891,11 +3476,6 @@ fn interactive(
                             next.forward_to = None;
                             next.immediate = false;
                             next.ring_seconds = None;
-                            true
-                        }
-                        (_, "voicemail") => {
-                            next.forward_to = None;
-                            next.immediate = true;
                             true
                         }
                         (_, "noanswer") => {
@@ -3914,7 +3494,7 @@ fn interactive(
                         forwarding = next.clone();
                         Some(C::SetForwarding(next))
                     } else {
-                        println!("* /forward off|voicemail|TARGET|noanswer TARGET [SECONDS]  /simring TARGET|off");
+                        println!("* /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off");
                         None
                     }
                 }
@@ -4026,14 +3606,12 @@ fn interactive(
                             target.to_string(),
                         ))
                     } else {
-                        engine
-                            .phone_uri(target)
-                            .map(commscraft_session::TransferTarget::Address)
+                        None
                     };
                     match (call, to) {
                         (Some(call), Some(to)) => Some(C::Transfer { call, to }),
                         _ => {
-                            println!("* /transfer N sip:URI|number, or /transfer N M to connect call N with call M");
+                            println!("* /transfer N sip:URI, or /transfer N M to connect call N with call M");
                             None
                         }
                     }
@@ -4075,113 +3653,6 @@ fn interactive(
                         }
                         _ => {
                             println!("* /rate CALL 1-5 [text]");
-                            None
-                        }
-                    }
-                }
-                "/location" if arg.trim().starts_with("city ") => {
-                    let f: Vec<&str> = arg.trim()["city ".len()..]
-                        .split(';')
-                        .map(str::trim)
-                        .collect();
-                    match f.as_slice() {
-                        [c, s, city] => {
-                            match lis_city(
-                                &mut engine,
-                                tls,
-                                trust,
-                                services.as_deref(),
-                                (&c.to_ascii_uppercase(), s, city),
-                                verbose,
-                            ) {
-                                Ok(l) if l.is_empty() => {
-                                    println!("* the location service knows no addresses there")
-                                }
-                                Ok(l) => {
-                                    for (i, loc) in l.iter().enumerate() {
-                                        println!("  {} {}", i + 1, loc.summary());
-                                    }
-                                    println!("* choose one with /location pick N");
-                                    city_choices = l;
-                                }
-                                Err(e) => println!("* location service: {e}"),
-                            }
-                        }
-                        _ => println!("* /location city COUNTRY;STATE(2 characters);CITY"),
-                    }
-                    None
-                }
-                "/location" if arg.trim().starts_with("pick ") => {
-                    let n = arg.trim()["pick ".len()..].trim().parse::<usize>().ok();
-                    match n
-                        .and_then(|n| n.checked_sub(1))
-                        .and_then(|i| city_choices.get(i))
-                    {
-                        // Chosen by the user, not found for the network position: Manual (E9-08,
-                        // inference).
-                        Some(loc) => Some(C::SetLocation(Box::new(commscraft_lis::Location {
-                            manual: true,
-                            ..loc.clone()
-                        }))),
-                        None => {
-                            println!("* /location pick N – after /location city");
-                            None
-                        }
-                    }
-                }
-                "/location" => {
-                    let a = arg.trim();
-                    if a.is_empty() || a == "lookup" {
-                        match lis_lookup(
-                            &mut engine,
-                            tls,
-                            trust,
-                            services.as_deref(),
-                            local_ip,
-                            verbose,
-                        ) {
-                            Ok(Some(loc)) => Some(C::SetLocation(Box::new(loc))),
-                            Ok(None) => {
-                                println!("* no location known here; /location COUNTRY;STATE;CITY;STREET;NUMBER;POSTCODE;ROOM;NAME");
-                                None
-                            }
-                            Err(e) => {
-                                println!("* location service: {e}");
-                                None
-                            }
-                        }
-                    } else {
-                        // Typed by the user: method Manual (not verified by the network, E9-04).
-                        let f: Vec<String> = a
-                            .split(';')
-                            .map(|x| x.trim().chars().take(128).collect())
-                            .collect();
-                        let g = |i: usize| f.get(i).cloned().unwrap_or_default();
-                        if f.len() < 5 || g(0).len() != 2 {
-                            println!("* /location COUNTRY(2 letters);STATE;CITY;STREET;NUMBER[;POSTCODE;ROOM;NAME]");
-                            None
-                        } else {
-                            Some(C::SetLocation(Box::new(commscraft_lis::Location {
-                                country: g(0).to_ascii_uppercase(),
-                                a1: g(1),
-                                a3: g(2),
-                                rd: g(3),
-                                hno: g(4),
-                                pc: g(5),
-                                loc: g(6),
-                                nam: g(7),
-                                manual: true,
-                                ..Default::default()
-                            })))
-                        }
-                    }
-                }
-                "/park" => {
-                    let call = arg.trim().parse::<u32>().ok().or(current_call);
-                    match call {
-                        Some(call) => Some(C::ParkCall { call }),
-                        None => {
-                            println!("* no active call");
                             None
                         }
                     }
@@ -4303,14 +3774,11 @@ fn interactive(
                         None
                     }
                 },
-                "/announcements" | "/dialout" => {
+                "/announcements" => {
                     use commscraft_session::ConferenceAction as A;
                     let a = arg.trim();
                     let action = match (cmd, a) {
                         ("/announcements", "on" | "off") => Some(A::Announcements(a == "on")),
-                        ("/dialout", n) if !n.is_empty() => Some(A::DialOut {
-                            number: n.to_string(),
-                        }),
                         _ => None,
                     };
                     match action {
@@ -4319,7 +3787,7 @@ fn interactive(
                             action,
                         }),
                         None => {
-                            println!("* /announcements on|off  /dialout NUMBER");
+                            println!("* /announcements on|off");
                             None
                         }
                     }
@@ -4375,6 +3843,7 @@ fn interactive(
                     let mut o = known.unwrap_or(commscraft_conf::MeetingOptions {
                         admission: Admission::OpenAuthenticated,
                         autopromote: commscraft_conf::AUTOPROMOTE_COMPANY,
+                        // Not offered (no telephony); the server's value is sent back unchanged.
                         pstn_lobby_bypass: false,
                     });
                     let words: Vec<&str> = arg.split_whitespace().collect();
@@ -4394,15 +3863,13 @@ fn interactive(
                                 }
                                 i += 2;
                             }
-                            (Some("phone"), Some(p @ ("bypass" | "lobby"))) => {
-                                o.pstn_lobby_bypass = p == "bypass";
-                                i += 2;
-                            }
                             _ => ok = false,
                         }
                     }
                     if !ok {
-                        println!("* /options [open|closed|anonymous] [promote none|company|everyone] [phone bypass|lobby]");
+                        println!(
+                            "* /options [open|closed|anonymous] [promote none|company|everyone]"
+                        );
                         None
                     } else {
                         current.map(|conversation| C::ConferenceControl {
@@ -4454,7 +3921,7 @@ fn interactive(
                         }
                     }
                 }
-                "/dialin" => Some(C::ConferencingCapabilities),
+                "/meetingdefaults" => Some(C::ConferencingCapabilities),
                 "/meetings" => Some(C::ListMeetings {
                     static_meetings: arg.trim() == "static",
                 }),
@@ -5159,275 +4626,6 @@ fn transcript_participant(
     });
 }
 
-/// Function 47: the Response Group Service as the client reaches it – the web-ticket endpoint
-/// from the service's metadata and a ticket from its issuer ([MS-OCAUTHWS] AW-01 … AW-05).
-struct RgsConnection {
-    endpoint: String,
-    ticket: commscraft_ocauthws::webticket::WebTicket,
-}
-
-/// A fresh UUID (version 4) for WS-Trust contexts and WS-Addressing message IDs.
-fn new_uuid() -> String {
-    let mut b = [0u8; 16];
-    commscraft_register::Random::fill(&mut OsRandom, &mut b);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    format!(
-        "{}-{}-{}-{}-{}",
-        hex_of(&b[..4]),
-        hex_of(&b[4..6]),
-        hex_of(&b[6..8]),
-        hex_of(&b[8..10]),
-        hex_of(&b[10..])
-    )
-}
-
-/// Function 47: connects to the provisioned Response Group Service (internal URL first): its
-/// metadata with NTLM, then a ticket from the named issuer with NTLM. Only hosts in the user's
-/// SIP domain or a trusted domain get credentials.
-fn rgs_connect(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    services: Option<&commscraft_provisioning::ServerConfiguration>,
-    verbose: bool,
-) -> Result<RgsConnection, String> {
-    use commscraft_ocauthws::webticket;
-    let c = services.ok_or("no provisioning yet")?;
-    let candidates: Vec<&commscraft_provisioning::ServiceUrl> = [&c.rgs_internal, &c.rgs_external]
-        .into_iter()
-        .flatten()
-        .collect();
-    if candidates.is_empty() {
-        return Err("the server announced no Response Group Service".into());
-    }
-    let own = engine
-        .aor()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default()
-        .to_string();
-    let allowed = |host: &str| commscraft_url::in_domain(host, &own) || trust.trusts(host);
-    let mut last = String::from("no usable service");
-    for s in candidates {
-        if !s.in_user_domain && !trust.trusts(&s.host) {
-            last = format!(
-                "{} is outside your SIP domain; add --trust-domain to use it",
-                s.host
-            );
-            continue;
-        }
-        let mex = format!("{}/mex?singleWsdl", s.url.trim_end_matches('/'));
-        let Some(url) = commscraft_url::parse_https(&mex) else {
-            continue;
-        };
-        if verbose {
-            println!("  GET {mex}");
-        }
-        let r = match ntlm_get_with(
-            engine,
-            tls,
-            &url,
-            &[("Accept", "text/xml")],
-            Duration::from_secs(15),
-            1024 * 1024,
-        ) {
-            Ok(r) if r.status == 200 => r,
-            Ok(r) => {
-                last = format!("metadata: HTTP {}", r.status);
-                continue;
-            }
-            Err(e) => {
-                last = e;
-                continue;
-            }
-        };
-        let endpoints = webticket::parse_metadata(&String::from_utf8_lossy(&r.body))
-            .map_err(|e| format!("metadata: {e:?}"))?;
-        let Some((endpoint, issuer)) = endpoints.into_iter().find_map(|e| {
-            let i = e.issuer?;
-            Some((e.address, i))
-        }) else {
-            last = "the metadata name no web-ticket endpoint".into();
-            continue;
-        };
-        for u in [&endpoint, &issuer] {
-            let host = commscraft_url::parse_https(u)
-                .map(|x| x.host)
-                .unwrap_or_default();
-            if !allowed(&host) {
-                return Err(format!(
-                    "{host} is outside your SIP domain; add --trust-domain to use it"
-                ));
-            }
-        }
-        let issuer_url = commscraft_url::parse_https(&issuer).ok_or("unusable issuer URL")?;
-        let mut entropy = zeroize::Zeroizing::new([0u8; 32]);
-        commscraft_register::Random::fill(&mut OsRandom, &mut entropy[..]);
-        let body = webticket::issue_token_request(&endpoint, &new_uuid(), &entropy[..])
-            .map_err(|e| format!("{e:?}"))?;
-        if verbose {
-            println!("  POST {issuer} (IssueToken)");
-        }
-        let r = ntlm_post(
-            engine,
-            tls,
-            &issuer_url,
-            &[
-                ("Content-Type", commscraft_ocauthws::CONTENT_TYPE),
-                ("SOAPAction", webticket::ISSUE_ACTION),
-            ],
-            &body,
-        )?;
-        let ticket = webticket::parse_issue_token_answer(&String::from_utf8_lossy(&r.body))
-            .map_err(|e| format!("web ticket: {e:?} (HTTP {})", r.status))?;
-        return Ok(RgsConnection { endpoint, ticket });
-    }
-    Err(last)
-}
-
-/// Function 47: one operation with the web ticket; returns the SOAP answer.
-fn rgs_call(
-    tls: &TlsClient,
-    conn: &RgsConnection,
-    op: &commscraft_rgs::Op,
-    verbose: bool,
-) -> Result<String, String> {
-    let body = commscraft_rgs::body(op).map_err(|e| format!("{e:?}"))?;
-    let action = op.soap_action();
-    let envelope = commscraft_ocauthws::webticket::secured_envelope(
-        &action,
-        &conn.endpoint,
-        &new_uuid(),
-        &conn.ticket,
-        &body,
-    )
-    .map_err(|e| format!("{e:?}"))?;
-    let url = commscraft_url::parse_https(&conn.endpoint).ok_or("unusable endpoint")?;
-    if verbose {
-        println!("  POST {} ({})", conn.endpoint, op.name());
-    }
-    let r = commscraft_net::http::post(
-        tls,
-        &url,
-        &[
-            ("Content-Type", commscraft_rgs::CONTENT_TYPE),
-            ("SOAPAction", &action),
-        ],
-        envelope.as_bytes(),
-        &user_agent(),
-        Duration::from_secs(15),
-    )
-    .map_err(|e| e.to_string())?;
-    match r.status {
-        200 | 500 => Ok(String::from_utf8_lossy(&r.body).to_string()),
-        s => {
-            let diag = r
-                .headers
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case("x-ms-diagnostics"))
-                .map(|(_, v)| format!(" ({})", term::clean(v)))
-                .unwrap_or_default();
-            Err(format!("HTTP {s}{diag}"))
-        }
-    }
-}
-
-/// Function 47: the agent's groups (with sign-in state and waiting calls) and the response
-/// groups served, or a sign-in/sign-out of one group followed by the groups.
-fn rgs_agent(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    services: Option<&commscraft_provisioning::ServerConfiguration>,
-    op: Option<&commscraft_rgs::Op>,
-    verbose: bool,
-) -> Result<Vec<String>, String> {
-    use commscraft_rgs::{self as rgs, Op, SignInState};
-    let conn = rgs_connect(engine, tls, trust, services, verbose)?;
-    let mut out = Vec::new();
-    if let Some(op) = op {
-        let answer = rgs_call(tls, &conn, op, verbose)?;
-        let done = rgs::parse_bool(&answer, op).map_err(|e| format!("{e:?}"))?;
-        out.push(format!(
-            "* {} {}",
-            if matches!(op, Op::SignIn(_)) {
-                "sign-in"
-            } else {
-                "sign-out"
-            },
-            if done {
-                "done"
-            } else {
-                "refused by the server"
-            }
-        ));
-    }
-    let answer = rgs_call(tls, &conn, &Op::IsAgent, verbose)?;
-    if !rgs::parse_bool(&answer, &Op::IsAgent).map_err(|e| format!("{e:?}"))? {
-        out.push("* you are not an agent of a response group".into());
-        return Ok(out);
-    }
-    let answer = rgs_call(tls, &conn, &Op::GetGroups, verbose)?;
-    let groups = rgs::parse_groups(&answer).map_err(|e| format!("{e:?}"))?;
-    out.push(format!("* agent groups: {}", groups.len()));
-    for g in groups {
-        let state = match (g.can_sign_in, g.state) {
-            (false, _) => "always signed in (informal group)",
-            (true, SignInState::SignedIn) => "signed in",
-            (true, SignInState::SignedOut) => "signed out",
-            (true, SignInState::Unknown) => "state unknown",
-        };
-        out.push(format!(
-            "  {} {} – {state}, {} agents, {} calls waiting{}",
-            g.id,
-            g.name,
-            g.agents,
-            g.calls_waiting,
-            if g.calls_waiting > 0 {
-                format!(" (longest {} s)", g.longest_wait)
-            } else {
-                String::new()
-            }
-        ));
-    }
-    let answer = rgs_call(tls, &conn, &Op::GetActiveResponseGroups, verbose)?;
-    for r in rgs::parse_response_groups(&answer).map_err(|e| format!("{e:?}"))? {
-        out.push(format!(
-            "  serves {} {}{}",
-            r.uri,
-            r.display_name.unwrap_or_default(),
-            if r.outbound_allowed {
-                " (may call on its behalf)"
-            } else {
-                ""
-            }
-        ));
-    }
-    Ok(out)
-}
-
-/// Function 38: the voice messages in the user's Inbox (FindItem on the voicemail classes).
-fn voicemail_list(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    settings: &commscraft_ews::UserSettings,
-    verbose: bool,
-) -> Result<Vec<commscraft_ews::voicemail::Voicemail>, String> {
-    use commscraft_ews::voicemail;
-    let answer = ews_call(
-        engine,
-        tls,
-        trust,
-        settings,
-        ("FindItem", voicemail::FIND_ITEM_ACTION),
-        &voicemail::list_request(),
-        verbose,
-    )?;
-    voicemail::parse_list(&answer).map_err(|e| format!("{e:?}"))
-}
-
 /// Function 49: saves a finished conversation (shared `client::exchange::save_conversation`).
 fn save_conversation(
     engine: &mut commscraft_session::Engine<OsRandom>,
@@ -5591,45 +4789,6 @@ fn posix_language(v: &str) -> Option<String> {
     commscraft_conf::valid_language_tag(&tag).then_some(tag)
 }
 
-/// What the user is told after a location lookup (RG-51, [MS-SIPREGE] §2.2.2.5.7, p. 57):
-/// without a location, `LocationRequired` "yes" asks for one, "disclaimer" also shows the
-/// administrator's EmergencyServiceDisclaimer (a terminal cannot be clicked through, so it
-/// follows at once – inference), "no" only notes it.
-fn lis_messages(
-    r: &Result<Option<commscraft_lis::Location>, String>,
-    policy: Option<&commscraft_provisioning::LocationPolicy>,
-) -> Vec<String> {
-    use commscraft_provisioning::LocationRequired as Req;
-    let mut lines = match r {
-        Ok(Some(_)) => return Vec::new(),
-        Ok(None) => vec!["* the location service knows no location here".to_string()],
-        Err(e) => vec![format!("* location service: {e}")],
-    };
-    let required = policy.map(|p| p.location_required).unwrap_or_default();
-    if required != Req::No {
-        lines.push(
-            "! emergency services need your location: set it with /location COUNTRY;STATE;CITY;STREET;NUMBER;POSTCODE;ROOM;NAME"
-                .to_string(),
-        );
-    }
-    if required == Req::Disclaimer {
-        if let Some(d) = policy.and_then(|p| p.disclaimer.as_deref()) {
-            lines.push(format!("! {d}"));
-        }
-    }
-    lines
-}
-
-/// When to look the location up again: LocationRefreshInterval hours, kept within 1 … 168
-/// (design); none without an interval.
-fn lis_refresh_at(
-    policy: Option<&commscraft_provisioning::LocationPolicy>,
-    now: u64,
-) -> Option<u64> {
-    let hours = policy.and_then(|p| p.refresh_hours).filter(|h| *h > 0)?;
-    Some(now.saturating_add(u64::from(hours.min(168)) * 3600))
-}
-
 /// Issue #67: a transfer is followed without asking only to a SIP address (no phone number) in
 /// the user's own SIP domain. Issue #70: the user part must contain a letter – a numeric user
 /// (`sip:900123@…`) may be a phone number in the server's dial plan.
@@ -5656,10 +4815,10 @@ fn auto_follow(target: &str, own_aor: &str) -> bool {
         && domain(target) == domain(own_aor)
 }
 
-const MEETING_OPTIONS: &str = "OPTIONS: open|closed|anonymous, promote none|company|everyone, phone bypass|lobby, locked, presenter sip:URI, attendee sip:URI";
+const MEETING_OPTIONS: &str = "OPTIONS: open|closed|anonymous, promote none|company|everyone, locked, presenter sip:URI, attendee sip:URI";
 
 /// Meeting options before the subject of /schedule and /changemeeting (PV-15): admission policy,
-/// automatic promotion, lobby bypass for phone callers, locked, invitees with role. The first
+/// automatic promotion, locked, invitees with role. The first
 /// word that is no option starts the subject; a malformed option or an empty subject is `None`.
 fn meeting_words(
     words: &[&str],
@@ -5680,10 +4839,6 @@ fn meeting_words(
             }
             (Some("promote"), Some(p)) => {
                 x.autopromote = Some(promote_value(p)?);
-                i += 2;
-            }
-            (Some("phone"), Some(p @ ("bypass" | "lobby"))) => {
-                x.pstn_lobby_bypass = Some(p == "bypass");
                 i += 2;
             }
             (Some("locked"), _) => {
@@ -5892,43 +5047,15 @@ mod tests {
         );
     }
 
-    /// E9-03: the subnet for the location request from `/proc/net/route` (values in native byte
-    /// order, here as printed on a little-endian machine); the most specific route wins, the
-    /// default route never matches.
-    #[test]
-    #[cfg(target_endian = "little")]
-    fn subnet_from_route_table() {
-        let table =
-            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
-eth0\t00000000\t016433C6\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
-eth0\t006433C6\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n\
-wlan0\t007100CB\t00000000\t0001\t0\t0\t426\t00FFFFFF\t0\t0\t0\n\
-tun0\t000000CB\t00000000\t0001\t0\t0\t500\t000000FF\t0\t0\t0\n";
-        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
-        assert_eq!(subnet_in(table, ip("203.0.113.7")), Some(ip("203.0.113.0")));
-        assert_eq!(
-            subnet_in(table, ip("198.51.100.40")),
-            Some(ip("198.51.100.0"))
-        );
-        assert_eq!(subnet_in(table, ip("203.7.7.7")), Some(ip("203.0.0.0")));
-        assert_eq!(
-            subnet_in(table, ip("192.0.2.1")),
-            None,
-            "only the default route"
-        );
-        assert_eq!(subnet_in(table, ip("2001:db8::1")), None);
-        assert_eq!(subnet_in("garbage", ip("203.0.113.7")), None);
-    }
-
     /// PV-15: options before the subject; the first other word starts the subject.
     #[test]
     fn meeting_option_words() {
         use commscraft_conf::schedule::Admission;
-        let w: Vec<&str> = "closed promote company phone bypass locked presenter sip:bob@contoso.com attendee sip:carol@contoso.com Plan for open questions".split(' ').collect();
+        let w: Vec<&str> = "closed promote company locked presenter sip:bob@contoso.com attendee sip:carol@contoso.com Plan for open questions".split(' ').collect();
         let (a, x, subject) = meeting_words(&w).unwrap();
         assert_eq!(a, Admission::ClosedAuthenticated);
         assert_eq!(x.autopromote, Some(commscraft_conf::AUTOPROMOTE_COMPANY));
-        assert_eq!((x.pstn_lobby_bypass, x.locked), (Some(true), Some(true)));
+        assert_eq!(x.locked, Some(true));
         assert_eq!(x.users.len(), 2);
         assert_eq!(subject, "Plan for open questions");
         assert!(meeting_words(&["promote", "boss", "Plan"]).is_none());
@@ -5948,34 +5075,6 @@ tun0\t000000CB\t00000000\t0001\t0\t0\t500\t000000FF\t0\t0\t0\n";
         assert_eq!(posix_language("C.UTF-8"), None);
         assert_eq!(posix_language("POSIX"), None);
         assert_eq!(posix_language("x;q=1"), None);
-    }
-
-    /// RG-51: messages after a lookup per LocationRequired; the refresh interval is bounded.
-    #[test]
-    fn location_lookup_messages() {
-        use commscraft_provisioning::{LocationPolicy, LocationRequired};
-        let mut p = LocationPolicy {
-            enabled: true,
-            location_required: LocationRequired::Disclaimer,
-            disclaimer: Some("Without a location emergency calls may be delayed.".into()),
-            refresh_hours: Some(4),
-            ..LocationPolicy::default()
-        };
-        let none: Result<Option<commscraft_lis::Location>, String> = Ok(None);
-        let m = lis_messages(&none, Some(&p));
-        assert_eq!(m.len(), 3);
-        assert!(m[2].contains("may be delayed"));
-        p.location_required = LocationRequired::Yes;
-        assert_eq!(lis_messages(&none, Some(&p)).len(), 2);
-        p.location_required = LocationRequired::No;
-        assert_eq!(lis_messages(&none, Some(&p)).len(), 1);
-        let found = Ok(Some(commscraft_lis::Location::default()));
-        assert!(lis_messages(&found, Some(&p)).is_empty());
-        assert_eq!(lis_refresh_at(Some(&p), 100), Some(100 + 4 * 3600));
-        p.refresh_hours = Some(100_000);
-        assert_eq!(lis_refresh_at(Some(&p), 0), Some(168 * 3600));
-        p.refresh_hours = Some(0);
-        assert_eq!(lis_refresh_at(Some(&p), 0), None);
     }
 
     /// Issue #67: only own-domain SIP targets are followed without asking.
