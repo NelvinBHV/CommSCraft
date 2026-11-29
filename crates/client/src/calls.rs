@@ -76,10 +76,27 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// The first relay of the MS-AVEDGEA answer that resolves (internet relays first).
+/// Whether the client is outside the company network (Autodiscover's access location
+/// `External`): set at sign-in, read when a call picks its media relay.
+pub static OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The first relay of the MS-AVEDGEA answer that resolves, those of the client's own side first:
+/// internet relays outside the company network, intranet relays inside it. MRAS hands out both
+/// when asked without a location (AV-05); which one a client uses is not specified – inference:
+/// the relay of its own network (inside, the internet relay's name may resolve to an internal
+/// host that runs no relay, `tested-in-lab`).
 pub fn relay_from(creds: &commscraft_avedgea::Credentials) -> Option<cm::Relay> {
+    relay_for(creds, OUTSIDE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<cm::Relay> {
+    let own = if outside {
+        commscraft_avedgea::Location::Internet
+    } else {
+        commscraft_avedgea::Location::Intranet
+    };
     let mut relays: Vec<&commscraft_avedgea::Relay> = creds.relays.iter().collect();
-    relays.sort_by_key(|r| r.location != Some(commscraft_avedgea::Location::Internet));
+    relays.sort_by_key(|r| r.location != Some(own));
     let resolve = |r: &commscraft_avedgea::Relay, port: u16| match &r.host {
         commscraft_avedgea::RelayHost::Address(a) => Some(SocketAddr::new(*a, port)),
         commscraft_avedgea::RelayHost::Name(n) => (n.as_str(), port)
@@ -622,6 +639,31 @@ mod tests {
         assert_eq!(r.password.len(), 20);
         assert_eq!(r.server, "192.0.2.40:3478".parse().unwrap());
         assert!(super::relay_from(&creds("not base64!")).is_none());
+    }
+
+    /// The relay of the client's own side comes first: intranet inside, internet outside.
+    #[test]
+    fn relay_follows_the_access_location() {
+        use commscraft_avedgea as av;
+        let relay = |location, ip: &str| av::Relay {
+            location: Some(location),
+            host: av::RelayHost::Address(ip.parse().unwrap()),
+            udp_port: 3478,
+            tcp_port: 443,
+        };
+        let creds = av::Credentials {
+            username: "AQAgAIao".into(),
+            password: zeroize::Zeroizing::new("NkWjWOauEzbKRaQrCNVyf6NXwHU=".into()),
+            duration_minutes: 480,
+            relays: vec![
+                relay(av::Location::Internet, "192.0.2.40"),
+                relay(av::Location::Intranet, "10.0.0.40"),
+            ],
+        };
+        let inside = super::relay_for(&creds, false).unwrap();
+        assert_eq!(inside.server, "10.0.0.40:3478".parse().unwrap());
+        let outside = super::relay_for(&creds, true).unwrap();
+        assert_eq!(outside.server, "192.0.2.40:3478".parse().unwrap());
     }
 
     /// A loop that looks at the clock every 4 ms still gets exactly 50 frames per second – a
