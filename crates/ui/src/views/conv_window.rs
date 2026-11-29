@@ -502,7 +502,7 @@ fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
             side_panel(app, ui, pal, key, &c);
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(STAGE).inner_margin(Margin::same(10)))
-                .show(ui, |ui| stage(app, ui, pal, &call, &c.title));
+                .show(ui, |ui| stage_or_board(app, ui, pal, key, &call, &c.title));
             return;
         }
     }
@@ -513,7 +513,7 @@ fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
             side_panel(app, ui, pal, key, &c);
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(STAGE).inner_margin(Margin::same(10)))
-                .show(ui, |ui| stage(app, ui, pal, &call, &c.title));
+                .show(ui, |ui| stage_or_board(app, ui, pal, key, &call, &c.title));
             return;
         }
         side_panel(app, ui, pal, key, &c);
@@ -530,13 +530,54 @@ fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
             });
         egui::CentralPanel::default()
             .frame(Frame::new().fill(STAGE).inner_margin(Margin::same(10)))
-            .show(ui, |ui| stage(app, ui, pal, &call, &c.title));
+            .show(ui, |ui| stage_or_board(app, ui, pal, key, &call, &c.title));
+        return;
+    }
+    // A whiteboard is shown: the IM becomes a pane left of it, as in the Windows client.
+    if let Some(board) = crate::views::whiteboard::board_of(app, key) {
+        side_panel(app, ui, pal, key, &c);
+        let width = IM_PANE_WIDTH.min(ui.available_width() * 0.4);
+        egui::Panel::left(("conv-im", key.0))
+            .resizable(true)
+            .default_size(width)
+            .frame(Frame::new().fill(pal.surface))
+            .show(ui, |ui| {
+                conv_bar(app, ui, pal, key, &c);
+                sharing_banner(app, ui, pal, key, &c);
+                crate::views::chats::conversation_im(app, ui, pal, key);
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(STAGE).inner_margin(Margin::same(10)))
+            .show(ui, |ui| {
+                crate::views::whiteboard::stage(app, ui, pal, key, board)
+            });
         return;
     }
     conv_bar(app, ui, pal, key, &c);
     sharing_banner(app, ui, pal, key, &c);
     side_panel(app, ui, pal, key, &c);
     crate::views::chats::conversation_body(app, ui, pal, key);
+}
+
+/// The call's stage, or with a whiteboard shown the whiteboard above a smaller stage.
+fn stage_or_board(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    key: ConvKey,
+    call: &Call,
+    title: &str,
+) {
+    let Some(board) = crate::views::whiteboard::board_of(app, key) else {
+        stage(app, ui, pal, call, title);
+        return;
+    };
+    egui::Panel::bottom(("board-stage", key.0))
+        .resizable(true)
+        .default_size(220.0)
+        .frame(Frame::new().fill(STAGE))
+        .show(ui, |ui| stage(app, ui, pal, call, title));
+    crate::views::whiteboard::stage(app, ui, pal, key, board);
 }
 
 /// The IM pane's width beside a call's stage (design: as wide as the Windows client's).

@@ -37,6 +37,7 @@ pub enum Error {
     UnknownMethod,
 }
 
+pub mod annotation;
 pub mod client;
 pub mod iface;
 pub mod wire;

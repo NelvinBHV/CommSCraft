@@ -7,7 +7,8 @@
 //! `send TEXT` (to the selected conversation) · `group sip:ADDRESS` · `accept [N]` (the first invitation, or invitation N from 0) ·
 //! `call sip:ADDRESS` · `videocall sip:ADDRESS` · `transfer sip:ADDRESS` · `answer` · `answervideo` ·
 //! `viewscreen` · `urgent on|off` · `location [TEXT]` · `style [bold] [italic] [underline] [RRGGBB]` · `options [PAGE]` · `impane on|off` (the IM pane beside a call's stage) · `share [window]` (the desktop's dialog still asks) · `hangup` · `addvideo` · `audioonly` · `hold` · `resume` · `mute` · `unmute` ·
-//! `content` · `vote CONTENT CHOICE` ·
+//! `content` · `vote CONTENT CHOICE` · `draw CONTENT pen|highlighter|line X,Y X,Y …` ·
+//! `draw CONTENT text X,Y TEXT` · `draw CONTENT erase ID` · `draw CONTENT clear` (on a whiteboard) ·
 //! `status available|busy|dnd|away` · `shot FILE.png [conv|call|options]` · `close` (closes the main window as its close button
 //! does: into the notification area where there is one) · `quit` (signs out and closes).
 
@@ -294,6 +295,44 @@ pub fn run(app: &mut DesktopApp, line: &str) {
         "content" => {
             if let Some(key) = app.ui.selected_conversation() {
                 app.handle(UiIntent::JoinContent { key })
+            }
+        }
+        "draw" => {
+            use commscraft_ui::content::{Draw, ShapeKind};
+            let mut w = arg.split_whitespace();
+            let content = w.next().and_then(|x| x.parse::<i64>().ok());
+            let what = w.next().unwrap_or("");
+            let rest: Vec<&str> = w.collect();
+            let point = |s: &str| {
+                let (x, y) = s.split_once(',')?;
+                Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
+            };
+            let draw = match what {
+                "pen" | "highlighter" | "line" => Some(Draw::Stroke {
+                    kind: match what {
+                        "pen" => ShapeKind::Pen,
+                        "highlighter" => ShapeKind::Highlighter,
+                        _ => ShapeKind::Line,
+                    },
+                    points: rest.iter().filter_map(|p| point(p)).collect(),
+                    color: [220, 30, 30],
+                    width: if what == "highlighter" { 6 } else { 2 },
+                }),
+                "text" => rest.first().and_then(|p| point(p)).map(|at| Draw::Text {
+                    at,
+                    text: rest.get(1..).unwrap_or_default().join(" "),
+                    color: [30, 80, 220],
+                }),
+                "erase" => Some(Draw::Erase(
+                    rest.iter().filter_map(|x| x.parse().ok()).collect(),
+                )),
+                "clear" => Some(Draw::Clear),
+                _ => None,
+            };
+            if let (Some(key), Some(content), Some(draw)) =
+                (app.ui.selected_conversation(), content, draw)
+            {
+                app.handle(UiIntent::Draw { key, content, draw })
             }
         }
         "vote" => {

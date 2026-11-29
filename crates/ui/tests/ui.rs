@@ -517,7 +517,7 @@ fn meeting_content_shows_polls_with_voting() {
     assert!(h
         .query_by_label_contains("Präsentiert von: Anna Weber")
         .is_some());
-    assert!(h.query_by_label_contains("4 Anmerkungen").is_some());
+    assert!(h.query_by_label_contains("2 Anmerkungen").is_some());
     button(&h, "Mittwoch · 1").click();
     h.run();
     let key = h.state().ui.selected_conversation().unwrap();
@@ -525,6 +525,86 @@ fn meeting_content_shows_polls_with_voting() {
         key,
         content: 2,
         choice: 1
+    }));
+}
+
+/// A whiteboard opens on the stage beside the IM; its shapes are drawn, a drag with the pen
+/// asks to draw a stroke, the eraser asks to remove the shape under it.
+#[test]
+fn a_whiteboard_is_shown_and_drawn_on() {
+    use commscraft_ui::content::{Draw, ShapeKind};
+    // Large enough that the stage is not squeezed by the main window and the call's video.
+    let mut h = harness(demo_quiet(), (2400.0, 1500.0));
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    button(&h, "Präsentieren").click();
+    h.run();
+    button(&h, "Inhalte anzeigen").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label_contains("2 Anmerkungen").is_some());
+    button(&h, "Whiteboard zeigen").click();
+    h.run();
+    h.run();
+    for tool in [
+        "Stift",
+        "Textmarker",
+        "Linie",
+        "Text",
+        "Radierer",
+        "Alles löschen",
+    ] {
+        assert!(h.query_all_by_label(tool).next().is_some(), "{tool}");
+    }
+    // The canvas starts below the tool row.
+    let canvas = h
+        .query_by_label("Whiteboard-Zeichenfläche")
+        .expect("canvas")
+        .rect();
+    let from = canvas.min + egui::vec2(40.0, 40.0);
+    let to = from + egui::vec2(100.0, 60.0);
+    h.hover_at(from);
+    h.run();
+    // While the button is held egui keeps repainting: single steps.
+    h.drag_at(from);
+    h.step();
+    for i in 1..=10 {
+        h.hover_at(from + (to - from) * (i as f32 / 10.0));
+        h.step();
+    }
+    h.drop_at(to);
+    h.step();
+    h.run();
+    let key = h.state().ui.selected_conversation().unwrap();
+    let stroke = h.state().intents.iter().find_map(|i| match i {
+        UiIntent::Draw {
+            key: k,
+            content: 1,
+            draw:
+                Draw::Stroke {
+                    kind: ShapeKind::Pen,
+                    points,
+                    width: 2,
+                    ..
+                },
+        } if *k == key => Some(points.clone()),
+        _ => None,
+    });
+    let points = stroke.expect("a pen stroke");
+    assert!(points.len() >= 3, "{points:?}");
+    let (a, b) = (points[0], points[points.len() - 1]);
+    assert_eq!(
+        (b.0 - a.0, b.1 - a.1),
+        (100, 60),
+        "whiteboard units are points"
+    );
+    // The clear button asks to clear.
+    button(&h, "Alles löschen").click();
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::Draw {
+        key,
+        content: 1,
+        draw: Draw::Clear
     }));
 }
 

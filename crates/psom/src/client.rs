@@ -12,7 +12,7 @@
 use crate::iface::{self, Kind, Version};
 use crate::wire::{Op, Reader, Record};
 use crate::{encode_generic_int, encode_string, Error};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 /// Signature of the connection join and of the server's confirmation (§3.2.3.1.1.2, p. 54).
 pub const SIGNATURE: [u8; 4] = [0x70, 0x77, 0x32, 0x00];
@@ -22,8 +22,11 @@ pub const PING_INTERVAL_MS: u64 = 30_000;
 pub const MAX_AUTH_ID: usize = 1024;
 /// Most objects we keep (design): content, extensions and annotation containers of one meeting.
 pub const MAX_OBJECTS: usize = 4096;
-/// Most annotations we count per container (design).
-pub const MAX_ANNOTATIONS: usize = 65_536;
+/// Most annotations we keep per container (design).
+pub const MAX_ANNOTATIONS: usize = 2048;
+/// Most bytes of property values we keep per annotation (design; a long ink stroke's DATA is a
+/// few kilobytes).
+pub const MAX_ANNOTATION_BYTES: usize = 32 * 1024;
 
 // ConnMgr server methods (§3.3.3.1.3, p. 80).
 const SRV_VERSION: u8 = 1;
@@ -93,6 +96,29 @@ pub enum Event {
         content: i64,
         count: usize,
     },
+    /// Annotations added to a whiteboard or slide set, with their properties
+    /// (cAddAnnotationBatch, §3.1.4.1.12.1, pp. 46–47).
+    AnnotationsAdded {
+        content: i64,
+        added: Vec<Annotation>,
+    },
+    /// Annotations whose properties or text changed, as they are now (cChangePropertiesBatch,
+    /// cChangeTextBatch).
+    AnnotationsUpdated {
+        content: i64,
+        updated: Vec<Annotation>,
+    },
+    /// The server refused an annotation request (the cError… method's name).
+    AnnotationRefused {
+        content: i64,
+        what: String,
+    },
+    /// Annotations removed; `all` for cClearAnnotations.
+    AnnotationsRemoved {
+        content: i64,
+        ids: Vec<i64>,
+        all: bool,
+    },
     Slides {
         content: i64,
         count: i64,
@@ -109,6 +135,105 @@ pub enum Event {
     },
     /// The server closed the connection (Close, or Break with its reason).
     Closed(String),
+}
+
+/// One annotation of a whiteboard or slide set as the server sends it (§3.1.4.1.12, p. 45: the
+/// Annotation Properties table names the properties; their values are strings).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Annotation {
+    pub id: i64,
+    pub gen: i64,
+    /// 0 drawing, 1 text, 2 image, 3 telepointer (§3.1.4.1.12, sAddAnnotation, p. 84).
+    pub kind: i64,
+    pub owner: i64,
+    pub properties: Vec<(String, String)>,
+}
+
+/// Most properties taken per annotation (design; the table names 16).
+pub const MAX_PROPERTIES: usize = 32;
+
+/// One text delta of a text annotation (sChangeText / cChangeTextBatch, §3.1.4.1.12.1): the
+/// positions and the characters; an empty string deletes the range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextDelta {
+    pub begin: i64,
+    pub end: i64,
+    pub characters: String,
+}
+
+impl Annotation {
+    /// A property's value.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.properties
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Sets the given properties (new names are added), within [`MAX_PROPERTIES`] and
+    /// [`MAX_ANNOTATION_BYTES`]; what does not fit is dropped.
+    fn merge(&mut self, props: Vec<(String, String)>) {
+        for (k, v) in props {
+            if let Some(slot) = self.properties.iter_mut().find(|(n, _)| *n == k) {
+                slot.1 = v;
+            } else if self.properties.len() < MAX_PROPERTIES {
+                self.properties.push((k, v));
+            }
+        }
+        let mut total = 0usize;
+        self.properties.retain(|(k, v)| {
+            total = total.saturating_add(k.len()).saturating_add(v.len());
+            total <= MAX_ANNOTATION_BYTES
+        });
+    }
+}
+
+/// Applies text deltas: each replaces the UTF-16 positions `begin..end` with its characters
+/// (observed in the lab: typing "eu" after "N" came as 1..1 "eu", a backspace as 2..3 ""; the
+/// positions as UTF-16 units are an inference – the Windows client's strings). Positions out of
+/// range are clamped; the result is bounded.
+pub fn apply_text(text: &str, deltas: &[TextDelta]) -> String {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    for d in deltas {
+        let len = units.len();
+        let b = usize::try_from(d.begin).unwrap_or(0).min(len);
+        let e = usize::try_from(d.end).unwrap_or(0).clamp(b, len);
+        units.splice(b..e, d.characters.encode_utf16());
+        units.truncate(MAX_ANNOTATION_BYTES / 2);
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// Entry `i` of a count array as a length (0 when missing or negative).
+fn count_at(counts: &[i64], i: usize) -> usize {
+    counts
+        .get(i)
+        .copied()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0)
+}
+
+/// Splits the long name and value arrays of a batch by the per-annotation counts (bounded).
+fn split_pairs(counts: &[i64], names: &[String], values: &[String]) -> Vec<Vec<(String, String)>> {
+    let mut at = 0usize;
+    (0..counts.len())
+        .map(|i| {
+            let end = at
+                .saturating_add(count_at(counts, i))
+                .min(names.len())
+                .min(values.len());
+            let pairs = names
+                .get(at..end)
+                .unwrap_or_default()
+                .iter()
+                .cloned()
+                .zip(values.get(at..end).unwrap_or_default().iter().cloned())
+                .take(MAX_PROPERTIES)
+                .collect();
+            at = end;
+            pairs
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +271,7 @@ pub struct Client {
     server_connects: i64,
     client_connects: i64,
     contents: BTreeMap<i64, ContentEntry>,
-    annotations: HashMap<i64, BTreeSet<i64>>,
+    annotations: HashMap<i64, BTreeMap<i64, Annotation>>,
     last_ping: u64,
 }
 
@@ -250,6 +375,101 @@ impl Client {
         let mut params = Vec::new();
         encode_generic_int(choice, &mut params);
         self.send_on(2, &call(ext, method, params))
+    }
+
+    /// The annotation container of a content (whiteboard or slides).
+    fn container_of(&self, content: i64) -> Result<i64, Error> {
+        self.objects
+            .iter()
+            .filter(|(_, o)| o.kind == Kind::AnnotationContainer && o.content == Some(content))
+            .map(|(id, _)| *id)
+            .min()
+            .ok_or(Error::BadFrame)
+    }
+
+    fn annotation_call(&mut self, content: i64, name: &str, params: Vec<u8>) -> Result<(), Error> {
+        let proxy = self.container_of(content)?;
+        let v = self
+            .version_of(Kind::AnnotationContainer)
+            .ok_or(Error::UnknownObject)?;
+        let method =
+            iface::server_index(Kind::AnnotationContainer, &v, name).ok_or(Error::UnknownMethod)?;
+        self.send_on(2, &call(proxy, method, params))
+    }
+
+    /// Asks to add an annotation (sAddAnnotation, §3.1.4.1.12.1, p. 84): type 0 drawing, 1 text,
+    /// 2 image; the properties as name–value pairs (String[][]: each inner array holds the name
+    /// and the value – inference, `tested-in-lab`).
+    pub fn add_annotation(
+        &mut self,
+        content: i64,
+        kind: i64,
+        properties: &[(String, String)],
+    ) -> Result<(), Error> {
+        if !(0..=2).contains(&kind) || properties.len() > MAX_PROPERTIES {
+            return Err(Error::BadFrame);
+        }
+        let mut params = Vec::new();
+        encode_generic_int(kind, &mut params);
+        encode_generic_int(
+            i64::try_from(properties.len()).map_err(|_| Error::BadFrame)?,
+            &mut params,
+        );
+        for (k, v) in properties {
+            encode_generic_int(2, &mut params);
+            encode_string(k, &mut params)?;
+            encode_string(v, &mut params)?;
+        }
+        self.annotation_call(content, "sAddAnnotation", params)
+    }
+
+    /// Asks to change a text annotation (sChangeText): `begin..end` is replaced by `characters`
+    /// (observed: the server sends its deltas so).
+    pub fn change_text(
+        &mut self,
+        content: i64,
+        id: i64,
+        gen: i64,
+        version: i64,
+        deltas: &[TextDelta],
+    ) -> Result<(), Error> {
+        let n = i64::try_from(deltas.len()).map_err(|_| Error::BadFrame)?;
+        let mut params = Vec::new();
+        encode_generic_int(id, &mut params);
+        encode_generic_int(gen, &mut params);
+        encode_generic_int(version, &mut params);
+        encode_generic_int(n, &mut params);
+        for d in deltas {
+            encode_generic_int(d.begin, &mut params);
+        }
+        encode_generic_int(n, &mut params);
+        for d in deltas {
+            encode_generic_int(d.end, &mut params);
+        }
+        encode_generic_int(n, &mut params);
+        for d in deltas {
+            encode_string(&d.characters, &mut params)?;
+        }
+        self.annotation_call(content, "sChangeText", params)
+    }
+
+    /// Asks to remove annotations (sRemoveAnnotations; the cookie comes back in the answer).
+    pub fn remove_annotations(&mut self, content: i64, ids: &[i64]) -> Result<(), Error> {
+        let mut params = Vec::new();
+        encode_generic_int(
+            i64::try_from(ids.len()).map_err(|_| Error::BadFrame)?,
+            &mut params,
+        );
+        for id in ids {
+            encode_generic_int(*id, &mut params);
+        }
+        encode_generic_int(0, &mut params);
+        self.annotation_call(content, "sRemoveAnnotations", params)
+    }
+
+    /// Asks to remove every annotation (sClearAnnotations).
+    pub fn clear_annotations(&mut self, content: i64) -> Result<(), Error> {
+        self.annotation_call(content, "sClearAnnotations", Vec::new())
     }
 
     /// Closes the connection: Close records on the root channel, then on channel zero
@@ -695,11 +915,14 @@ impl Client {
                     page,
                 });
             }
-            // AnnotationContainer (§3.1.4.1.12.1, pp. 46–47): cAddAnnotationBatch starts with
-            // the ids.
+            // AnnotationContainer (§3.1.4.1.12.1, pp. 46–47; the methods p. 87 ff.). The batches
+            // carry parallel arrays; the counts say how many entries of the long arrays belong to
+            // each annotation.
             (
                 Kind::AnnotationContainer,
                 "cAddAnnotationBatch"
+                | "cChangePropertiesBatch"
+                | "cChangeTextBatch"
                 | "cClearAnnotations"
                 | "cRemoveAnnotation"
                 | "cRemoveAnnotations",
@@ -707,24 +930,143 @@ impl Client {
                 let set = self.annotations.entry(id).or_default();
                 match name {
                     "cAddAnnotationBatch" => {
-                        for a in r.ints()? {
-                            if set.len() < MAX_ANNOTATIONS {
-                                set.insert(a);
+                        // ids, gens, types, ownerIds, modifierIds, propertyCounts, properties,
+                        // values.
+                        let ids = r.ints()?;
+                        let gens = r.ints()?;
+                        let types = r.ints()?;
+                        let owners = r.ints()?;
+                        let _modifiers = r.ints()?;
+                        let counts = r.ints()?;
+                        let names = r.strings()?;
+                        let values = r.strings()?;
+                        let props = split_pairs(&counts, &names, &values);
+                        let mut added = Vec::new();
+                        for (i, (a, properties)) in ids.iter().zip(props).enumerate() {
+                            if set.len() >= MAX_ANNOTATIONS && !set.contains_key(a) {
+                                continue;
+                            }
+                            let mut an = Annotation {
+                                id: *a,
+                                gen: gens.get(i).copied().unwrap_or(0),
+                                kind: types.get(i).copied().unwrap_or(0),
+                                owner: owners.get(i).copied().unwrap_or(0),
+                                properties: Vec::new(),
+                            };
+                            an.merge(properties);
+                            set.insert(*a, an.clone());
+                            added.push(an);
+                        }
+                        if !added.is_empty() {
+                            events.push(Event::AnnotationsAdded { content, added });
+                        }
+                    }
+                    "cChangePropertiesBatch" => {
+                        // ids, gens, modifierIds, propertyCounts, properties, values.
+                        let ids = r.ints()?;
+                        let gens = r.ints()?;
+                        let _modifiers = r.ints()?;
+                        let counts = r.ints()?;
+                        let names = r.strings()?;
+                        let values = r.strings()?;
+                        let mut updated = Vec::new();
+                        for (i, (a, props)) in ids
+                            .iter()
+                            .zip(split_pairs(&counts, &names, &values))
+                            .enumerate()
+                        {
+                            if let Some(an) = set.get_mut(a) {
+                                an.gen = gens.get(i).copied().unwrap_or(an.gen);
+                                an.merge(props);
+                                updated.push(an.clone());
                             }
                         }
+                        if !updated.is_empty() {
+                            events.push(Event::AnnotationsUpdated { content, updated });
+                        }
                     }
-                    "cClearAnnotations" => set.clear(),
+                    "cChangeTextBatch" => {
+                        // ids, gens, modifierIds, textVersions, deltaCounts, begins, ends,
+                        // characters.
+                        let ids = r.ints()?;
+                        let gens = r.ints()?;
+                        let _modifiers = r.ints()?;
+                        let versions = r.ints()?;
+                        let counts = r.ints()?;
+                        let begins = r.ints()?;
+                        let ends = r.ints()?;
+                        let chars = r.strings()?;
+                        let mut at = 0usize;
+                        let mut updated = Vec::new();
+                        for (i, a) in ids.iter().enumerate() {
+                            let end = at
+                                .saturating_add(count_at(&counts, i))
+                                .min(begins.len())
+                                .min(ends.len())
+                                .min(chars.len());
+                            let deltas: Vec<TextDelta> = (at..end)
+                                .filter_map(|k| {
+                                    Some(TextDelta {
+                                        begin: *begins.get(k)?,
+                                        end: *ends.get(k)?,
+                                        characters: chars.get(k)?.clone(),
+                                    })
+                                })
+                                .collect();
+                            at = end;
+                            if let Some(an) = set.get_mut(a) {
+                                an.gen = gens.get(i).copied().unwrap_or(an.gen);
+                                let text = apply_text(an.get("TEXT").unwrap_or(""), &deltas);
+                                let mut props = vec![("TEXT".to_string(), text)];
+                                if let Some(v) = versions.get(i) {
+                                    props.push(("TEXTVERSION".to_string(), v.to_string()));
+                                }
+                                an.merge(props);
+                                updated.push(an.clone());
+                            }
+                        }
+                        if !updated.is_empty() {
+                            events.push(Event::AnnotationsUpdated { content, updated });
+                        }
+                    }
+                    "cClearAnnotations" => {
+                        set.clear();
+                        events.push(Event::AnnotationsRemoved {
+                            content,
+                            ids: Vec::new(),
+                            all: true,
+                        });
+                    }
                     "cRemoveAnnotation" => {
-                        set.remove(&r.int()?);
+                        let a = r.int()?;
+                        set.remove(&a);
+                        events.push(Event::AnnotationsRemoved {
+                            content,
+                            ids: vec![a],
+                            all: false,
+                        });
                     }
                     _ => {
-                        for a in r.ints()? {
-                            set.remove(&a);
+                        let ids = r.ints()?;
+                        for a in &ids {
+                            set.remove(a);
                         }
+                        events.push(Event::AnnotationsRemoved {
+                            content,
+                            ids,
+                            all: false,
+                        });
                     }
                 }
                 let count = set.len();
                 events.push(Event::Annotations { content, count });
+            }
+            // The server refused one of our annotation requests.
+            (Kind::AnnotationContainer, n) if n.starts_with("cError") => {
+                events.push(Event::AnnotationRefused {
+                    content,
+                    what: n.to_string(),
+                });
             }
             // Every other declared method is valid and carries nothing we show.
             _ => {}

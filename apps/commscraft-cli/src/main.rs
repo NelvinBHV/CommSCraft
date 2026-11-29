@@ -63,7 +63,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI|number (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
           /location [lookup | city COUNTRY;STATE;CITY | pick N | COUNTRY;STATE;CITY;STREET;NUMBER;POSTCODE;ROOM;NAME] (emergency location)
-          /park [N] (call park; retrieve with /call ORBIT)  /rate N 1-5 [text] (call rating)  /forward off|voicemail|TARGET|noanswer TARGET [SECONDS]  /simring TARGET|off  /voicemail [call] (list, listen)  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /rgs [in|out GROUP-ID] (response group agent)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
+          /park [N] (call park; retrieve with /call ORBIT)  /rate N 1-5 [text] (call rating)  /forward off|voicemail|TARGET|noanswer TARGET [SECONDS]  /simring TARGET|off  /voicemail [call] (list, listen)  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /rgs [in|out GROUP-ID] (response group agent)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /dialin  /meeting ID  /cancelmeeting ID [static]
@@ -3585,6 +3585,74 @@ fn interactive(
                         None
                     }
                 },
+                // `/draw CONTENT pen|line X,Y X,Y …`, `/draw CONTENT text X,Y TEXT`,
+                // `/draw CONTENT erase ID …`, `/draw CONTENT clear` (on a whiteboard).
+                "/draw" => {
+                    use commscraft_psom::annotation::{
+                        drawing_properties, text_properties, ShapeKind,
+                    };
+                    let mut w = arg.split_whitespace();
+                    let content = w.next().and_then(|x| x.parse::<i64>().ok());
+                    let what = w.next().unwrap_or("");
+                    let rest: Vec<&str> = w.collect();
+                    let point = |s: &str| {
+                        let (x, y) = s.split_once(',')?;
+                        Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
+                    };
+                    let mut id = [0u8; 16];
+                    let ok = {
+                        use commscraft_register::Random;
+                        commscraft_net::OsRandom::new()
+                            .map(|mut r| r.fill(&mut id))
+                            .is_ok()
+                    };
+                    let local = commscraft_conf::guid(&id);
+                    let msg = content.filter(|_| ok).and_then(|content| match what {
+                        "pen" | "line" | "highlighter" => {
+                            let kind = match what {
+                                "pen" => ShapeKind::Pen,
+                                "line" => ShapeKind::Line,
+                                _ => ShapeKind::Highlighter,
+                            };
+                            let pts: Vec<(i32, i32)> =
+                                rest.iter().filter_map(|p| point(p)).collect();
+                            drawing_properties(kind, &pts, [220, 30, 30], 3, &local).map(
+                                |properties| meeting_content::ToContent::AddAnnotation {
+                                    content,
+                                    kind: 0,
+                                    properties,
+                                },
+                            )
+                        }
+                        "text" => rest.first().and_then(|p| point(p)).map(|at| {
+                            meeting_content::ToContent::AddAnnotation {
+                                content,
+                                kind: 1,
+                                properties: text_properties(
+                                    at.0,
+                                    at.1,
+                                    &rest.get(1..).unwrap_or_default().join(" "),
+                                    [30, 80, 220],
+                                    &local,
+                                ),
+                            }
+                        }),
+                        "erase" => Some(meeting_content::ToContent::RemoveAnnotations {
+                            content,
+                            ids: rest.iter().filter_map(|x| x.parse().ok()).collect(),
+                        }),
+                        "clear" => Some(meeting_content::ToContent::ClearAnnotations { content }),
+                        _ => None,
+                    });
+                    match (current.and_then(|c| content_handles.get(&c)), msg) {
+                        (Some(h), Some(m)) => {
+                            let _ = h.tx.send(m);
+                        }
+                        (None, _) => println!("* no meeting content connection – /content"),
+                        _ => println!("* /draw CONTENT pen|line|highlighter X,Y X,Y … | text X,Y TEXT | erase ID … | clear"),
+                    }
+                    None
+                }
                 "/vote" => {
                     let mut words = arg.split_whitespace();
                     let content = words.next().and_then(|w| w.parse::<i64>().ok());

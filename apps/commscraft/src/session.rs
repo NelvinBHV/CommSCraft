@@ -134,6 +134,12 @@ pub enum ToWorker {
         content: i64,
         choice: i64,
     },
+    /// Drawing on a whiteboard of the meeting content.
+    Draw {
+        session: u32,
+        content: i64,
+        draw: commscraft_ui::content::Draw,
+    },
     /// Local settings the worker follows: the camera (empty: the default), sounds.
     Settings {
         camera: String,
@@ -2269,6 +2275,29 @@ impl Session {
                 choice,
             },
             P::Annotations { content, count } => Ch::Annotations { id: content, count },
+            P::AnnotationsAdded {
+                content,
+                added: list,
+            }
+            | P::AnnotationsUpdated {
+                content,
+                updated: list,
+            } => Ch::Shapes {
+                id: content,
+                shapes: list.iter().filter_map(ui_shape).collect(),
+            },
+            P::AnnotationsRemoved { content, ids, all } => Ch::ShapesRemoved {
+                id: content,
+                ids,
+                all,
+            },
+            P::AnnotationRefused { what, .. } => {
+                out.notice(
+                    NoticeKind::Warning,
+                    format!("the whiteboard did not take the drawing ({what})"),
+                );
+                return;
+            }
             P::Slides { content, count } => Ch::Slides {
                 id: content,
                 count: usize::try_from(count).unwrap_or(0),
@@ -2800,6 +2829,18 @@ impl Session {
                     session,
                     reason: "closed".into(),
                 });
+                Vec::new()
+            }
+            ToWorker::Draw {
+                session,
+                content,
+                draw,
+            } => {
+                if let (Some((h, _)), Some(msg)) =
+                    (self.content.get(&session), draw_request(content, draw))
+                {
+                    let _ = h.tx.send(msg);
+                }
                 Vec::new()
             }
             ToWorker::Vote {
@@ -4096,6 +4137,90 @@ fn frame_taken(v: &video_call::FromVideo) {
         video_call::FromVideo::Frame(..) | video_call::FromVideo::SelfFrame(..)
     ) {
         commscraft_client::backlog::FRAMES.leave();
+    }
+}
+
+/// A whiteboard annotation as the interface draws it.
+fn ui_shape(a: &commscraft_psom::client::Annotation) -> Option<commscraft_ui::content::Shape> {
+    use commscraft_psom::annotation::{Shape, ShapeKind as K};
+    use commscraft_ui::content::ShapeKind as U;
+    let s = Shape::of(a)?;
+    Some(commscraft_ui::content::Shape {
+        id: s.id,
+        z: s.z,
+        kind: match s.kind {
+            K::Pen => U::Pen,
+            K::Highlighter => U::Highlighter,
+            K::Line => U::Line,
+            K::Text => U::Text,
+            K::OtherDrawing(_) | K::Image => U::Other,
+        },
+        at: (s.x, s.y),
+        points: s.points,
+        color: s.color,
+        width: s.thickness,
+        text: s.text,
+        size: s.font_size,
+    })
+}
+
+/// What the interface drew, as a request to the meeting content: the annotation's properties
+/// with a new LOCALID (a GUID, as the Windows client sends).
+fn draw_request(
+    content: i64,
+    draw: commscraft_ui::content::Draw,
+) -> Option<meeting_content::ToContent> {
+    use commscraft_psom::annotation::{drawing_properties, text_properties, ShapeKind as K};
+    use commscraft_ui::content::{Draw, ShapeKind as U};
+    let local_id = || {
+        let mut r = [0u8; 16];
+        getrandom_fill(&mut r).then(|| commscraft_conf::guid(&r))
+    };
+    Some(match draw {
+        Draw::Stroke {
+            kind,
+            points,
+            color,
+            width,
+        } => {
+            let k = match kind {
+                U::Highlighter => K::Highlighter,
+                U::Line => K::Line,
+                _ => K::Pen,
+            };
+            let points = if k == K::Line {
+                match (points.first(), points.last()) {
+                    (Some(a), Some(b)) => vec![*a, *b],
+                    _ => return None,
+                }
+            } else {
+                points
+            };
+            meeting_content::ToContent::AddAnnotation {
+                content,
+                kind: 0,
+                properties: drawing_properties(k, &points, color, width, &local_id()?)?,
+            }
+        }
+        Draw::Text { at, text, color } => meeting_content::ToContent::AddAnnotation {
+            content,
+            kind: 1,
+            properties: text_properties(at.0, at.1, &text, color, &local_id()?),
+        },
+        Draw::Erase(ids) => meeting_content::ToContent::RemoveAnnotations { content, ids },
+        Draw::Clear => meeting_content::ToContent::ClearAnnotations { content },
+    })
+}
+
+/// Random bytes from the OS (false if it fails: then nothing is sent).
+fn getrandom_fill(buf: &mut [u8]) -> bool {
+    use commscraft_register::Random;
+    match commscraft_net::OsRandom::new() {
+        Ok(mut r) => {
+            r.fill(buf);
+            true
+        }
+        Err(_) => false,
     }
 }
 

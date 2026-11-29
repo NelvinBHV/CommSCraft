@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-23 · **Change:** minor (UCWA password grant, kept photos)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-29 · **Change:** patch (whiteboard shown and drawn on)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -20,7 +20,7 @@ This page lists the rules every crate follows and how each is enforced. The gene
 
 | Rule | How | Where today |
 |---|---|---|
-| Bounded input | Every parser has explicit limits (message size, header count, line length, parameter count, value length); buffers never grow without a check | `sip-msg::Limits`, `sipae` (32 parameters, hex ≤ 1024), `abs` (block size), `psom` (lengths) |
+| Bounded input | Every parser has explicit limits (message size, header count, line length, parameter count, value length); buffers never grow without a check | `sip-msg::Limits`, `sipae` (32 parameters, hex ≤ 1024), `abs` (block size), `psom` (lengths; annotations: 2048 per container, 32 KiB of properties each, 4096 points per drawing) |
 | Fail closed | Malformed, ambiguous or unexpected input is an error, never a guess. Examples: several Content-Length fields, duplicate From/To/Call-ID/CSeq, duplicate auth parameters, two Authentication-Info for one SA | `sip-msg`, `sipae` |
 | Poison on stream errors | After a framing error the decoder refuses all further data; the connection must be closed | `sip-msg::StreamDecoder` |
 | No injection | Serializers refuse CR, LF and control characters. Values copied from the network into our headers or signature buffers must not contain quotes, backslashes or angle brackets | `sip-msg::Message::to_bytes`, `sipae::checked`, `sipae::signature_buffer` |

@@ -615,7 +615,16 @@ texts! {
     content_poll_open: "Abstimmung offen", "Voting open";
     content_poll_closed: "Abstimmung geschlossen", "Voting closed";
     content_your_vote: "Ihre Stimme", "Your vote";
-    content_not_drawn: "Folien und Whiteboard-Striche werden hier noch nicht gezeichnet; angezeigt werden Titel, Stand und Anzahl.", "Slides and whiteboard ink are not drawn here yet; titles, position and counts are shown.";
+    content_not_drawn: "Folien werden hier noch nicht gezeigt; angezeigt werden Titel, Stand und Anzahl.", "Slides are not shown here yet; titles, position and counts are shown.";
+    board_show: "Whiteboard zeigen", "Show the whiteboard";
+    board_pen: "Stift", "Pen";
+    board_highlighter: "Textmarker", "Highlighter";
+    board_line: "Linie", "Line";
+    board_text: "Text", "Text";
+    board_eraser: "Radierer", "Eraser";
+    board_clear: "Alles löschen", "Clear all";
+    board_close: "Schließen", "Close";
+    board_canvas: "Whiteboard-Zeichenfläche", "Whiteboard canvas";
     content_leave: "Inhalte schließen", "Close content";
     cap_history_search: "Suche im Verlauf", "History search";
     cap_read_receipts: "Lesebestätigung", "Read receipts";
