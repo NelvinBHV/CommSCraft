@@ -452,10 +452,15 @@ fn own_status_with_version_conflict() {
             409,
             Some("application/msrtc-fault+xml"),
             fault,
-            &[],
+            &[(
+                "ms-diagnostics",
+                "1012;reason=\"Publication version out of date\";source=\"fe01.contoso.com\"",
+            )],
         ),
         NOW,
     );
+    // Retried with the server's versions: nothing reaches the user (no diagnostics notice).
+    assert!(events(&out).is_empty(), "{:?}", events(&out));
     let retry = sends(&out).pop().unwrap();
     let body = String::from_utf8_lossy(&retry.body).to_string();
     assert!(

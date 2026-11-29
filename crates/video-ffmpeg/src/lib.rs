@@ -832,3 +832,76 @@ impl Drop for Display {
 
 #[cfg(test)]
 mod tests;
+
+/// A camera of the computer: its V4L2 device and the name its maker gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraDevice {
+    /// `/dev/videoN`.
+    pub path: String,
+    /// The USB interface's name (as the Windows client shows it, e.g. "… RGB Camera"), else the
+    /// product, else the V4L2 name.
+    pub label: String,
+}
+
+/// Most cameras listed (design).
+const MAX_CAMERAS: usize = 16;
+/// Longest camera name shown (design).
+const MAX_CAMERA_LABEL: usize = 80;
+
+/// The cameras the kernel lists (`/sys/class/video4linux`), one entry per camera: only the
+/// first node of a device (`index` 0) delivers pictures, the others carry metadata. Infrared
+/// cameras (face recognition; grey pictures only, no YUYV) are left out – recognised by the word
+/// "IR" or "Infrared" in the name (inference: the kernel names no kind).
+pub fn cameras() -> Vec<CameraDevice> {
+    cameras_in(std::path::Path::new("/sys/class/video4linux"))
+}
+
+/// Whether a camera's name says it is an infrared camera.
+fn infrared(label: &str) -> bool {
+    label
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "IR" || w.eq_ignore_ascii_case("infrared"))
+}
+
+fn cameras_in(root: &std::path::Path) -> Vec<CameraDevice> {
+    let read = |p: std::path::PathBuf| -> Option<String> {
+        let text = std::fs::read_to_string(p).ok()?;
+        let clean: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_CAMERA_LABEL)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        (!clean.is_empty()).then_some(clean)
+    };
+    let Ok(dir) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(u32, CameraDevice)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let n: u32 = name.strip_prefix("video")?.parse().ok()?;
+            let p = e.path();
+            if read(p.join("index")).as_deref() != Some("0") {
+                return None;
+            }
+            let label = read(p.join("device").join("interface"))
+                .or_else(|| read(p.join("device").join("..").join("product")))
+                .or_else(|| read(p.join("name")))?;
+            if infrared(&label) {
+                return None;
+            }
+            Some((
+                n,
+                CameraDevice {
+                    path: format!("/dev/video{n}"),
+                    label,
+                },
+            ))
+        })
+        .collect();
+    out.sort_by_key(|(n, _)| *n);
+    out.into_iter().map(|(_, c)| c).take(MAX_CAMERAS).collect()
+}

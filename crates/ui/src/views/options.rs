@@ -111,10 +111,11 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 let me = app.state.me.uri.clone();
                 let caps = app.state.capabilities.clone();
                 let devices = app.audio_devices.clone();
+                let cameras = app.cameras.clone();
                 let Some(mut p) = app.prefs_draft.take() else {
                     return;
                 };
-                page_ui(t, ui, pal, page, &mut p, &me, &caps, &devices);
+                page_ui(t, ui, pal, page, &mut p, &me, &caps, &devices, &cameras);
                 app.prefs_draft = Some(p);
                 if page == 8 {
                     audio_test(app, ui, pal);
@@ -208,6 +209,7 @@ fn page_ui(
     me: &str,
     caps: &crate::model::Capabilities,
     devices: &[crate::app::AudioDevice],
+    cameras: &[(String, String)],
 ) {
     let ni = Reason::NotImplemented;
     match page {
@@ -384,12 +386,31 @@ fn page_ui(
             note(ui, pal, t.audio_next_call);
         }),
         9 => group(ui, pal, t.opt_video, |ui| {
-            ui.label(t.opt_camera);
-            ui.add(
-                egui::TextEdit::singleline(&mut p.camera)
-                    .hint_text("/dev/video0")
-                    .char_limit(200),
-            );
+            // The camera by the name its maker gave it, as on the Windows client's video page.
+            let current = if p.camera.is_empty() {
+                cameras
+                    .first()
+                    .map_or(t.camera_none.to_string(), |(_, l)| l.clone())
+            } else {
+                cameras
+                    .iter()
+                    .find(|(path, _)| *path == p.camera)
+                    .map_or(p.camera.clone(), |(_, l)| l.clone())
+            };
+            let name = ui.label(t.opt_camera);
+            egui::ComboBox::from_id_salt("camera")
+                .selected_text(current)
+                .width(360.0)
+                .show_ui(ui, |ui| {
+                    for (path, label) in cameras {
+                        ui.selectable_value(&mut p.camera, path.clone(), label);
+                    }
+                })
+                .response
+                .labelled_by(name.id);
+            if cameras.is_empty() {
+                note(ui, pal, t.camera_none);
+            }
             note(ui, pal, t.opt_camera_body);
             if !caps.video_call.usable() {
                 note(

@@ -850,7 +850,8 @@ impl CameraSource {
     /// Opens the camera: the portal when wanted, else V4L2 and the portal if that fails.
     fn open(device: &str) -> Result<CameraSource, String> {
         let portal = || {
-            let c = commscraft_screen_capture::start_camera_portal(WIDTH, HEIGHT, FPS)
+            let chosen = device.starts_with("/dev/video").then_some(device);
+            let c = commscraft_screen_capture::start_camera_portal(WIDTH, HEIGHT, FPS, chosen)
                 .map_err(|e| e.to_string())?;
             let conv = vf::RgbConverter::new((WIDTH, HEIGHT)).map_err(|e| format!("{e:?}"))?;
             Ok(CameraSource::Portal(c, conv))

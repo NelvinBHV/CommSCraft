@@ -224,7 +224,8 @@ texts! {
     opt_block_strangers: "Einladungen von Unbekannten blockieren", "Block invitations from unknown people";
     opt_by_availability: "Nach Verfügbarkeit", "By availability";
     opt_by_name: "Nach Name", "By name";
-    opt_camera: "Kamera (Gerätedatei)", "Camera (device file)";
+    opt_camera: "Kamera für Videoanrufe", "Camera for video calls";
+    camera_none: "Es wurde keine Kamera gefunden.", "No camera was found.";
     opt_camera_body: "Die Kamera wird erst geöffnet, wenn ein Videostrom ausgehandelt ist. Gilt ab dem nächsten Videoanruf.", "The camera is opened only once a video stream is negotiated. Applies from the next video call.";
     opt_contacts: "Kontaktliste", "Contact list";
     opt_contacts_display: "Kontakte anzeigen mit", "Show contacts with";

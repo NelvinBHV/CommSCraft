@@ -804,7 +804,7 @@ pub fn contact_command(l: Option<&pres::ContactList>, c: ContactChange) -> Resul
 struct Videos {
     video_tx: mpsc::Sender<video_call::FromVideo>,
     rdp_tx: mpsc::Sender<rdp_call::FromRdp>,
-    /// The camera device (`COMMSCRAFT_CAMERA`, else `/dev/video0`); opened only once a video
+    /// The camera device (`COMMSCRAFT_CAMERA`, else the first camera); opened only once a video
     /// stream is negotiated.
     camera: String,
     handles: BTreeMap<u32, video_call::VideoHandle>,
@@ -863,7 +863,7 @@ impl Videos {
         Self {
             video_tx,
             rdp_tx,
-            camera: std::env::var("COMMSCRAFT_CAMERA").unwrap_or_else(|_| "/dev/video0".into()),
+            camera: crate::desktop::default_camera(),
             handles: BTreeMap::new(),
             of_call: BTreeMap::new(),
             for_audio: BTreeMap::new(),
@@ -2702,7 +2702,7 @@ impl Session {
                 self.audio_device = audio_device;
                 self.mic_device = mic_device;
                 self.v.camera = if camera.is_empty() {
-                    std::env::var("COMMSCRAFT_CAMERA").unwrap_or_else(|_| "/dev/video0".into())
+                    crate::desktop::default_camera()
                 } else {
                     camera
                 };

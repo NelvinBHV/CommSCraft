@@ -338,6 +338,9 @@ pub(crate) struct DesktopApp {
     tray_shown: Option<tray::Shown>,
     /// The main window was closed into the notification area: the session goes on.
     background: bool,
+    /// The Camera portal was asked (once, when the window first had the focus: GNOME shows its
+    /// access dialog only for the focused program).
+    camera_asked: bool,
     /// In the background: something wants the window back (the icon, a notification, a call).
     wants_window: bool,
     /// Quit chosen in the icon's menu.
@@ -828,6 +831,7 @@ impl DesktopApp {
         self.ui.logo = logo;
         self.ui.prefs = kept;
         self.ui.audio_devices = desktop::sound_devices();
+        self.ui.cameras = desktop::cameras();
         self.ui.set_emoticon_images(emoticon_pictures());
         self.ui.set_view(view);
         self.worker = None;
@@ -1075,6 +1079,10 @@ impl eframe::App for DesktopApp {
         }
         self.pump_session();
         self.activate_from_notification(&ctx, frame);
+        if !self.camera_asked && ctx.input(|i| i.viewport().focused == Some(true)) {
+            self.camera_asked = true;
+            desktop::request_camera_access(self.audio_test.0.clone(), self.repaint());
+        }
         let seen = self
             .ui
             .seen_session(&ctx)
@@ -1237,6 +1245,7 @@ fn main() {
     let mut first = Some(move |cc: &eframe::CreationContext<'_>| -> DesktopApp {
         let mut ui = CommsUi::new(lang, offset);
         ui.audio_devices = desktop::sound_devices();
+        ui.cameras = desktop::cameras();
         if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
             for d in &ui.audio_devices {
                 let what = match (d.playback, d.capture) {
@@ -1277,6 +1286,7 @@ fn main() {
             frames: 0,
             shot_rx: None,
             audio_test: std::sync::mpsc::channel(),
+            camera_asked: false,
             shot_since: None,
             worker: None,
             worker_done: false,

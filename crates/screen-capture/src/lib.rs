@@ -84,9 +84,10 @@ pub enum Source {
     Portal { remote: OwnedFd, node: u32 },
     /// A node of the user's PipeWire session (tests: a video test source).
     Node(u32),
-    /// A portal's PipeWire remote; the session manager links the stream to its default node
-    /// (the Camera portal's remote shows only the allowed cameras).
-    Remote(OwnedFd),
+    /// A portal's PipeWire remote; the stream goes to the camera whose V4L2 device is given
+    /// (looked up in the remote's registry by `api.v4l2.path`), else the session manager links
+    /// it to its default node (the Camera portal's remote shows only the allowed cameras).
+    Remote(OwnedFd, Option<String>),
 }
 
 /// A running capture; dropping it stops the stream (and ends the portal session it holds).
@@ -127,9 +128,36 @@ pub fn camera_present() -> bool {
     })
 }
 
+/// Asks the desktop for access to the cameras (the Camera portal; the desktop may ask the user
+/// once and remembers the answer) – at program start, so that a video call finds the camera
+/// ready. `Ok(false)`: no camera.
+pub fn request_camera_access() -> Result<bool, Error> {
+    use ashpd::desktop::camera::{Camera, CameraAccessOptions};
+    futures_lite::future::block_on(async {
+        let p = |e: ashpd::Error| Error::Portal(e.to_string());
+        let proxy = Camera::new().await.map_err(p)?;
+        if !proxy.is_present().await.map_err(p)? {
+            return Ok(false);
+        }
+        proxy
+            .request_access(CameraAccessOptions::default())
+            .await
+            .map_err(p)?
+            .response()
+            .map_err(p)?;
+        Ok(true)
+    })
+}
+
 /// Asks the desktop for the camera (the Camera portal; the desktop may ask the user once) and
-/// starts reading it as YUYV at the given size and rate.
-pub fn start_camera_portal(width: u32, height: u32, fps: u32) -> Result<Capture, Error> {
+/// starts reading it as YUYV at the given size and rate – the camera of the V4L2 device
+/// `device` when given (`/dev/videoN`), else the default one.
+pub fn start_camera_portal(
+    width: u32,
+    height: u32,
+    fps: u32,
+    device: Option<&str>,
+) -> Result<Capture, Error> {
     use ashpd::desktop::camera::{Camera, CameraAccessOptions, OpenPipeWireRemoteOptions};
     let (proxy, remote) = futures_lite::future::block_on(async {
         let p = |e: ashpd::Error| Error::Portal(e.to_string());
@@ -149,7 +177,13 @@ pub fn start_camera_portal(width: u32, height: u32, fps: u32) -> Result<Capture,
             .map_err(p)?;
         Ok::<_, Error>((proxy, remote))
     })?;
-    let mut c = start_with(Source::Remote(remote), Want::Camera { width, height, fps })?;
+    let device = device
+        .filter(|d| d.starts_with("/dev/video") && d.len() <= 32 && !d.contains(".."))
+        .map(str::to_string);
+    let mut c = start_with(
+        Source::Remote(remote, device),
+        Want::Camera { width, height, fps },
+    )?;
     c._portal = Some(PortalSession::Camera { _proxy: proxy });
     Ok(c)
 }
@@ -255,6 +289,53 @@ fn pixels_of(f: spa::param::video::VideoFormat) -> Option<Pixels> {
     }
 }
 
+/// The node of the remote whose V4L2 device is `device` (a registry round trip; matched by
+/// `object.path` `v4l2:<device>`).
+fn v4l2_node(
+    mainloop: &pw::main_loop::MainLoopRc,
+    core: &pw::core::CoreRc,
+    device: &str,
+) -> Option<u32> {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let registry = core.get_registry().ok()?;
+    let found = Rc::new(Cell::new(None));
+    let done = Rc::new(Cell::new(false));
+    let pending = core.sync(0).ok()?;
+    let (done1, loop1) = (done.clone(), mainloop.clone());
+    let _core = core
+        .add_listener_local()
+        .done(move |id, seq| {
+            if id == pw::core::PW_ID_CORE && seq == pending {
+                done1.set(true);
+                loop1.quit();
+            }
+        })
+        .register();
+    // The registry's global properties carry `object.path` (`v4l2:/dev/videoN`), the node's
+    // full properties also `api.v4l2.path`.
+    let (found1, device) = (found.clone(), device.to_string());
+    let object_path = format!("v4l2:{device}");
+    let _registry = registry
+        .add_listener_local()
+        .global(move |g| {
+            let video = g.type_ == pw::types::ObjectType::Node
+                && g.props.is_some_and(|p| {
+                    p.get("media.class") == Some("Video/Source")
+                        && (p.get("object.path") == Some(object_path.as_str())
+                            || p.get("api.v4l2.path") == Some(device.as_str()))
+                });
+            if video && found1.get().is_none() {
+                found1.set(Some(g.id));
+            }
+        })
+        .register();
+    while !done.get() {
+        mainloop.run();
+    }
+    found.get()
+}
+
 fn run(
     source: Source,
     want: Want,
@@ -271,7 +352,14 @@ fn run(
             (context.connect_fd_rc(remote, None).map_err(e)?, Some(node))
         }
         Source::Node(node) => (context.connect_rc(None).map_err(e)?, Some(node)),
-        Source::Remote(remote) => (context.connect_fd_rc(remote, None).map_err(e)?, None),
+        Source::Remote(remote, device) => {
+            let core = context.connect_fd_rc(remote, None).map_err(e)?;
+            let node = device.and_then(|d| v4l2_node(&mainloop, &core, &d));
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!("camera node through the portal: {node:?}");
+            }
+            (core, node)
+        }
     };
     let (category, role) = match want {
         Want::Screen => ("Capture", "Screen"),

@@ -288,6 +288,53 @@ fn valid_mail(a: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c))
 }
 
+/// The computer's cameras for the options: (V4L2 device, the maker's name).
+pub fn cameras() -> Vec<(String, String)> {
+    commscraft_video_ffmpeg::cameras()
+        .into_iter()
+        .map(|c| (c.path, c.label))
+        .collect()
+}
+
+/// The camera when none is chosen: `COMMSCRAFT_CAMERA`, else the first camera, else
+/// `/dev/video0`.
+pub fn default_camera() -> String {
+    std::env::var("COMMSCRAFT_CAMERA")
+        .ok()
+        .or_else(|| {
+            commscraft_video_ffmpeg::cameras()
+                .into_iter()
+                .next()
+                .map(|c| c.path)
+        })
+        .unwrap_or_else(|| "/dev/video0".into())
+}
+
+/// Inside the Flatpak sandbox the camera comes through the desktop's Camera portal: ask for it
+/// at program start (the desktop asks the user once and remembers), so that a video call finds
+/// the camera ready; a refusal comes back as a notice.
+pub fn request_camera_access(tx: std::sync::mpsc::Sender<AppEvent>, repaint: Repaint) {
+    if !std::path::Path::new("/.flatpak-info").exists() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("camera-access".into())
+        .spawn(move || {
+            let r = commscraft_screen_capture::request_camera_access();
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!("camera access through the portal: {r:?}");
+            }
+            if let Err(e) = r {
+                let _ = tx.send(AppEvent::Notice(
+                    NoticeKind::Warning,
+                    format!("no access to the camera: {e}"),
+                    unix_now(),
+                ));
+                repaint();
+            }
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
