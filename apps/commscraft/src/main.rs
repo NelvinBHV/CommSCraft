@@ -593,6 +593,8 @@ impl DesktopApp {
                     } else {
                         String::new()
                     },
+                    block_strangers: p.block_strangers,
+                    show_my_picture: p.show_my_picture,
                     message_style: commscraft_im::html::Style {
                         bold: p.im_bold,
                         italic: p.im_italic,
@@ -806,6 +808,8 @@ impl DesktopApp {
                     } else {
                         String::new()
                     },
+                    block_strangers: p.block_strangers,
+                    show_my_picture: p.show_my_picture,
                     message_style: commscraft_im::html::Style {
                         bold: p.im_bold,
                         italic: p.im_italic,

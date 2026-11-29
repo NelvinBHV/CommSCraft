@@ -65,7 +65,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
-          /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /meeting ID  /cancelmeeting ID [static]
+          /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
           /changemeeting ID MINUTES [OPTIONS] SUBJECT – OPTIONS: open|closed|anonymous, promote none|company|everyone,
             locked, presenter sip:URI, attendee sip:URI
           /confvideo [LANGUAGE] (the meeting's audio and video)  /confaudio [LANGUAGE] (join the meeting's audio; announcements in LANGUAGE, default from $LANG)
@@ -1956,6 +1956,15 @@ fn interactive(
                     }
                     E::Delegates(list) if list.is_empty() => println!("* delegates: none"),
                     E::Delegates(list) => println!("* delegates: {}", list.join(", ")),
+                    E::OwnPictureCard(c) => println!(
+                        "* your picture is {} (card versions {:?})",
+                        if c.shown == Some(false) {
+                            "hidden"
+                        } else {
+                            "shown"
+                        },
+                        c.versions
+                    ),
                     E::Forwarding(f) => {
                         // PR-13: the server's rules – also those set by another client – are
                         // the base for the next /forward, /team or /delegates.
@@ -3922,6 +3931,15 @@ fn interactive(
                     }
                 }
                 "/meetingdefaults" => Some(C::ConferencingCapabilities),
+                // Whether others see the own picture (the Windows client's My Picture option).
+                "/picture" => match arg.trim() {
+                    "show" => Some(C::ShowPicture(true)),
+                    "hide" => Some(C::ShowPicture(false)),
+                    _ => {
+                        println!("* /picture show|hide");
+                        None
+                    }
+                },
                 "/meetings" => Some(C::ListMeetings {
                     static_meetings: arg.trim() == "static",
                 }),

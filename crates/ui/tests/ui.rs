@@ -608,6 +608,48 @@ fn a_whiteboard_is_shown_and_drawn_on() {
     }));
 }
 
+/// The options' "Do not disturb while sharing": the state turns to Do not disturb while the own
+/// screen is shared and back to what it was afterwards.
+#[test]
+fn do_not_disturb_while_sharing() {
+    use commscraft_ui::model::{CallKind, Presence};
+    let mut ui = online();
+    ui.prefs.dnd_while_sharing = true;
+    ui.state.apply(AppEvent::OwnPresence(Presence::Available));
+    ui.state.apply(AppEvent::CallStarted {
+        id: 9,
+        peer: "sip:tim@beispiel.invalid".into(),
+        incoming: false,
+        at: NOW,
+    });
+    ui.state.apply(AppEvent::CallKind {
+        id: 9,
+        kind: CallKind::Sharing,
+    });
+    ui.state.apply(AppEvent::CallConnected { id: 9, at: NOW });
+    let mut h = harness(ui, BIG);
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .contains(&UiIntent::SetPresence(Presence::DoNotDisturb)));
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::OwnPresence(Presence::DoNotDisturb));
+    h.state_mut().ui.state.apply(AppEvent::CallEnded {
+        id: 9,
+        status: 0,
+        at: NOW,
+    });
+    h.state_mut().intents.clear();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .contains(&UiIntent::SetPresence(Presence::Available)));
+}
+
 #[test]
 fn sharing_our_own_screen_is_disabled_with_a_reason() {
     let mut h = harness(demo_quiet(), BIG);
@@ -820,6 +862,9 @@ fn a_presenter_admits_from_the_lobby_and_promotes() {
         UiIntent::ConferenceCommand { command: ConfCommand::Admit(u), .. } if u == &vec!["sip:gast@beispiel.invalid".to_string()])));
     h.get_by_label_contains("tim@b.de").click_secondary();
     h.run();
+    // As in the Windows client the menu offers a message and the contact card too.
+    assert!(h.query_by_label("Chatnachricht senden").is_some());
+    assert!(h.query_by_label("Visitenkarte").is_some());
     h.get_by_label("Zum Referenten machen").click();
     h.run();
     assert!(h.state().intents.iter().any(|i| matches!(i,

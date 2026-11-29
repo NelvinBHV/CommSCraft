@@ -525,6 +525,85 @@ pub struct SelfRouting {
     pub block_version: Option<u32>,
 }
 
+/// The contactCard instance a client publishes the picture choice in (`displayADPhoto`; observed
+/// in the lab from the Windows client – [MS-PRES] §2.2.2.7.5 names the element, not the
+/// instance: `tested-in-lab`).
+pub const PICTURE_CARD_INSTANCE: u32 = 6;
+
+/// The containers the Windows client keeps the picture card in (observed in its self document:
+/// 100, 200, 300, 400 and the user's own 32000; `tested-in-lab`).
+pub const PICTURE_CARD_CONTAINERS: [u32; 5] = [100, 200, 300, 400, 32000];
+
+/// Publishes whether others see the user's picture: the picture card with `displayADPhoto`
+/// ([MS-PRES] §2.2.2.7.5, pp. 63–66: true – the photo subelement or the directory's picture is
+/// shown; false – none) in [`PICTURE_CARD_CONTAINERS`], at the versions known (0 otherwise).
+pub fn publish_picture_body(
+    aor: &str,
+    shown: bool,
+    versions: &std::collections::BTreeMap<u32, u32>,
+) -> Result<String, Error> {
+    let aor = checked_sip_uri(aor)?;
+    let mut b = format!(
+        "<publish xmlns=\"{NS_PUBLISH}\"><publications uri=\"{}\">",
+        escape(&aor)
+    );
+    for container in PICTURE_CARD_CONTAINERS {
+        let version = versions.get(&container).copied().unwrap_or(0);
+        b.push_str(&format!(
+            "<publication categoryName=\"contactCard\" instance=\"{PICTURE_CARD_INSTANCE}\" container=\"{container}\" version=\"{version}\" expireType=\"static\">\
+             <contactCard xmlns=\"http://schemas.microsoft.com/2006/09/sip/contactcard\"><displayADPhoto>{shown}</displayADPhoto></contactCard></publication>"
+        ));
+    }
+    b.push_str("</publications></publish>");
+    Ok(b)
+}
+
+/// The user's own picture card as the self subscription reports it: its version per container
+/// and whether the picture is shown (`displayADPhoto`, absent: shown).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelfPictureCard {
+    pub versions: std::collections::BTreeMap<u32, u32>,
+    pub shown: Option<bool>,
+}
+
+/// The picture card of the self document ([`PICTURE_CARD_INSTANCE`]); `None` without one.
+pub fn parse_self_picture_card(xml: &str) -> Result<Option<SelfPictureCard>, Error> {
+    let root = commscraft_xml::parse(xml, &Limits::default())?;
+    let cats = match (root.name.as_str(), root.namespace.as_deref()) {
+        ("roamingData", Some(NS_ROAMING_SELF)) => root.child("categories"),
+        ("categories", Some(NS_CATEGORIES)) => Some(&root),
+        _ => return Err(Error::WrongDocument("roamingData")),
+    };
+    let Some(cats) = cats else {
+        return Ok(None);
+    };
+    let instance = PICTURE_CARD_INSTANCE.to_string();
+    let mut card = SelfPictureCard::default();
+    let mut found = false;
+    for c in cats.children_named("category") {
+        if c.attr("name") != Some("contactCard") || c.attr("instance") != Some(instance.as_str()) {
+            continue;
+        }
+        found = true;
+        let container = c
+            .attr("container")
+            .and_then(|v| v.trim().parse::<u32>().ok());
+        let version = c.attr("version").and_then(|v| v.trim().parse::<u32>().ok());
+        if let (Some(container), Some(version)) = (container, version) {
+            if card.versions.len() < 16 {
+                card.versions.insert(container, version);
+            }
+        }
+        if let Some(d) = c
+            .child("contactCard")
+            .and_then(|k| k.child("displayADPhoto"))
+        {
+            card.shown = Some(!d.text().trim().eq_ignore_ascii_case("false"));
+        }
+    }
+    Ok(found.then_some(card))
+}
+
 /// The routing category instances in a roaming-self document (`roamingData/categories`, or a
 /// bare `categories` document). Unknown flags, lists and waits are ignored (O-TU-1); a list
 /// target that is no safe SIP URI makes the rules unknown rather than half-known.
@@ -1199,7 +1278,11 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
                         })
                         .collect();
                     if let Some(d) = card.child("displayADPhoto") {
-                        note.push(format!("displayADPhoto {}", printable(d.text().trim())));
+                        note.push(format!(
+                            "displayADPhoto {} (instance {})",
+                            printable(d.text().trim()),
+                            printable(cat.attr("instance").unwrap_or("?"))
+                        ));
                     }
                     p.photo_note = Some(if note.is_empty() {
                         "no photo element".to_string()

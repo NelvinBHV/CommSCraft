@@ -1131,6 +1131,10 @@ pub fn meeting_audio_dialog(app: &mut CommsUi, ctx: &egui::Context) {
         if c == 0 {
             app.emit(UiIntent::JoinMeetingAudio { key });
         }
+        // Not asking any more: the choice made now is what happens next time.
+        if !app.prefs.meeting_audio_ask {
+            app.prefs.meeting_audio_join = c == 0;
+        }
         app.emit(UiIntent::PrefsChanged);
         app.meeting_audio = None;
     }
@@ -1171,7 +1175,8 @@ pub fn end_meeting_dialog(app: &mut CommsUi, ctx: &egui::Context) {
 /// dialog picks it); slides, whiteboards and polls are not built.
 fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let t = app.t;
-    let not_built = Gate::Unavailable(crate::model::Reason::NotImplemented);
+    // Creating meeting content needs an upload package no open specification describes.
+    let not_built = Gate::Unavailable(crate::model::Reason::NotSpecified);
     // 1:1, or in a meeting through its application sharing MCU.
     let shareable = app
         .state
@@ -1187,7 +1192,7 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
-    for label in [t.present_slides, t.whiteboard_new, t.poll_new] {
+    for label in [t.whiteboard_new, t.poll_new] {
         widgets::gated(ui, label, &not_built, t, &app.palette(), |ui, l, en| {
             ui.add_enabled(en, egui::Button::new(l))
         });
@@ -1207,6 +1212,24 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
 /// A presenter's commands for one participant.
 fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participant) {
     let t = app.t;
+    // As the Windows client: an IM and the contact card for anyone but ourselves.
+    if p.uri != app.state.me.uri {
+        if ui
+            .add_enabled(
+                app.state.capabilities.chat.usable(),
+                egui::Button::new(t.send_im),
+            )
+            .clicked()
+        {
+            app.chat_with(&p.uri);
+            ui.close();
+        }
+        if ui.button(t.contact_card).clicked() {
+            app.open_card(&p.uri);
+            ui.close();
+        }
+        ui.separator();
+    }
     let mut cmd = |ui: &mut Ui, label: &str, command: ConfCommand| {
         if ui.button(label).clicked() {
             app.emit(UiIntent::ConferenceCommand { key, command });

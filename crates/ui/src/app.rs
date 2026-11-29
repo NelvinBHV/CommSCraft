@@ -328,6 +328,16 @@ pub struct Prefs {
     pub reopen: Vec<String>,
     /// Ask how to join a meeting's audio (the Join Meeting Audio dialog).
     pub meeting_audio_ask: bool,
+    /// Without asking: join a meeting's audio with the computer's devices (else no audio).
+    pub meeting_audio_join: bool,
+    /// Emoticons shown as pictures in conversations (else as typed).
+    pub show_emoticons: bool,
+    /// "Do not disturb" while the own screen is shared; the state before comes back after.
+    pub dnd_while_sharing: bool,
+    /// Conversations from people outside the own domain who are not contacts are declined.
+    pub block_strangers: bool,
+    /// The own picture shown to others (contactCard displayADPhoto).
+    pub show_my_picture: bool,
     /// Contacts tagged for status change alerts: a notice when they become available.
     pub status_alerts: BTreeSet<String>,
     pub high_contrast: bool,
@@ -401,6 +411,11 @@ impl Default for Prefs {
             contact_order: BTreeMap::new(),
             status_alerts: BTreeSet::new(),
             meeting_audio_ask: true,
+            meeting_audio_join: true,
+            show_emoticons: true,
+            dnd_while_sharing: false,
+            block_strangers: false,
+            show_my_picture: true,
             reopen_conversations: false,
             reopen: Vec::new(),
             high_contrast: false,
@@ -597,6 +612,8 @@ pub struct CommsUi {
     pub(crate) meeting_audio: Option<ConvKey>,
     /// The next meeting that appears asks how to join its audio.
     ask_audio_next: bool,
+    /// The own state before "Do not disturb while sharing" set it (restored afterwards).
+    before_sharing: Option<crate::model::Presence>,
     /// The conversations to reopen were reopened (once per run).
     reopened: bool,
     /// The sound devices the desktop offers: (ALSA name, label).
@@ -697,6 +714,7 @@ impl CommsUi {
             end_meeting: None,
             meeting_audio: None,
             ask_audio_next: false,
+            before_sharing: None,
             reopened: false,
             audio_devices: Vec::new(),
             cameras: Vec::new(),
@@ -1049,7 +1067,12 @@ impl CommsUi {
             self.select_next_group = false;
             if let Some(k) = session.and_then(|s| self.state.key_of_session(s)) {
                 if std::mem::take(&mut self.ask_audio_next) {
-                    self.meeting_audio = Some(k);
+                    if self.prefs.meeting_audio_ask {
+                        self.meeting_audio = Some(k);
+                    } else if self.prefs.meeting_audio_join {
+                        // As the options say: the computer's audio without asking.
+                        self.intents.push(UiIntent::JoinMeetingAudio { key: k });
+                    }
                 }
                 self.select_conversation(k);
             }
@@ -1070,7 +1093,7 @@ impl CommsUi {
             i,
             UiIntent::JoinMeeting { .. } | UiIntent::JoinMeetingLink { .. }
         ) {
-            self.ask_audio_next = self.prefs.meeting_audio_ask;
+            self.ask_audio_next = true;
             self.select_next_group = true;
         }
         self.intents.push(i);
@@ -1178,6 +1201,31 @@ impl CommsUi {
     }
 
     /// Draws one frame and returns what the user asked for.
+    /// As the Windows client's option: while the own screen is shared the state is "Do not
+    /// disturb"; when sharing ends the state before comes back – unless the user changed it in
+    /// the meantime.
+    fn dnd_while_sharing(&mut self) {
+        use crate::model::{CallKind, CallState, Presence};
+        let sharing =
+            self.state.calls.iter().any(|c| {
+                c.kind == CallKind::Sharing && matches!(c.state, CallState::Connected { .. })
+            });
+        match (sharing && self.prefs.dnd_while_sharing, self.before_sharing) {
+            (true, None) if self.state.me.presence != Presence::DoNotDisturb => {
+                self.before_sharing = Some(self.state.me.presence);
+                self.intents
+                    .push(UiIntent::SetPresence(Presence::DoNotDisturb));
+            }
+            (false, Some(before)) => {
+                self.before_sharing = None;
+                if self.state.me.presence == Presence::DoNotDisturb {
+                    self.intents.push(UiIntent::SetPresence(before));
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, now: u64) -> Vec<UiIntent> {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
@@ -1188,6 +1236,7 @@ impl CommsUi {
         self.window_width = ctx.content_rect().width();
         self.shortcuts(ctx);
         self.keep_reopen_list();
+        self.dnd_while_sharing();
         let signed_out = matches!(
             self.state.connection,
             Connection::SignedOut | Connection::Connecting | Connection::Failed(_)

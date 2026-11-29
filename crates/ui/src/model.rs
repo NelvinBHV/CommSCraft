@@ -123,6 +123,8 @@ impl Gate {
 pub enum Reason {
     NotConnected,
     NotImplemented,
+    /// Not publicly specified (no open specification describes it).
+    NotSpecified,
     /// The protocol core has it, the desktop interface does not offer it yet (the command-line
     /// tool does).
     CliOnly,
@@ -204,7 +206,8 @@ impl Capabilities {
             transfer: none.clone(),
             video_call: none.clone(),
             meetings: none.clone(),
-            file_transfer: none.clone(),
+            // No open specification describes file transfer.
+            file_transfer: Gate::Unavailable(Reason::NotSpecified),
             rich_text: none.clone(),
             persistent_chat: none.clone(),
             meeting_content: none.clone(),

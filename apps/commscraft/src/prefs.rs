@@ -118,6 +118,11 @@ pub fn parse(text: &str) -> Prefs {
             }
             "favorites_group" => p.favorites_group = v != "false",
             "meeting_audio_ask" => p.meeting_audio_ask = v != "false",
+            "meeting_audio_join" => p.meeting_audio_join = v != "false",
+            "show_emoticons" => p.show_emoticons = v != "false",
+            "dnd_while_sharing" => p.dnd_while_sharing = v == "true",
+            "block_strangers" => p.block_strangers = v == "true",
+            "show_my_picture" => p.show_my_picture = v != "false",
             "status_alert"
                 if commscraft_ui::normalise_address(v).as_deref() == Some(v)
                     && p.status_alerts.len() < MAX_FAVORITES =>
@@ -217,6 +222,11 @@ pub fn format(p: &Prefs) -> String {
         ("show_location", p.show_location),
         ("favorites_group", p.favorites_group),
         ("meeting_audio_ask", p.meeting_audio_ask),
+        ("meeting_audio_join", p.meeting_audio_join),
+        ("show_emoticons", p.show_emoticons),
+        ("dnd_while_sharing", p.dnd_while_sharing),
+        ("block_strangers", p.block_strangers),
+        ("show_my_picture", p.show_my_picture),
         ("message_alerts", p.message_alerts),
         ("quiet_when_dnd", p.quiet_when_dnd),
         ("sounds", p.sounds),
@@ -401,6 +411,11 @@ mod tests {
         p.reopen_conversations = true;
         p.reopen = vec!["sip:anna@beispiel.invalid".into()];
         p.meeting_audio_ask = false;
+        p.meeting_audio_join = false;
+        p.show_emoticons = false;
+        p.dnd_while_sharing = true;
+        p.block_strangers = true;
+        p.show_my_picture = false;
         p.favorites.insert("group:Projekt Nord".into());
         let back = parse(&format(&p));
         assert_eq!(back, p);
