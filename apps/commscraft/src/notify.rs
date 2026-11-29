@@ -215,6 +215,9 @@ pub struct UiState {
 /// A window that drew no frame for this long is taken as not seen (design).
 const UNSEEN_MS: u64 = 3000;
 
+/// Most 1:1 conversations whose peer is kept for message notifications (design).
+const MAX_PEERS: usize = 1000;
+
 /// No conversation in front in a focused window.
 pub const NO_SESSION: u64 = u64::MAX;
 
@@ -257,6 +260,8 @@ pub struct WorkerNotes {
     kinds: HashMap<u32, (bool, bool)>,
     /// The callers of ringing calls.
     callers: HashMap<u32, String>,
+    /// The peers of 1:1 conversations (their messages carry no sender of their own).
+    peers: HashMap<u32, String>,
 }
 
 fn short(uri: &str) -> String {
@@ -281,6 +286,7 @@ impl WorkerNotes {
             next: 1,
             kinds: HashMap::new(),
             callers: HashMap::new(),
+            peers: HashMap::new(),
         }
     }
 
@@ -378,23 +384,53 @@ impl WorkerNotes {
                     false,
                 );
             }
+            AppEvent::ConversationStarted { session, peer, .. } => {
+                if self.peers.len() < MAX_PEERS {
+                    self.peers.insert(*session, peer.clone());
+                }
+            }
+            AppEvent::ConversationEnded { session } => {
+                self.peers.remove(session);
+            }
             AppEvent::Text {
                 session,
-                sender: Some(sender),
+                sender,
                 text,
                 ..
-            } if !self.seen(*session)
-                && !self
+            } => {
+                // 1:1 messages carry no sender of their own: the conversation's peer sent it.
+                let Some(who) = sender.clone().or_else(|| self.peers.get(session).cloned()) else {
+                    return;
+                };
+                let verbose = std::env::var_os("COMMSCRAFT_VERBOSE").is_some();
+                let quiet = self
                     .ui
                     .messages_quiet
-                    .load(std::sync::atomic::Ordering::Relaxed) =>
-            {
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if self.seen(*session) || quiet {
+                    if verbose {
+                        // Diagnosis: why a message raised no notification.
+                        let why = if quiet {
+                            "message alerts are off or quiet"
+                        } else {
+                            "its conversation is in front in a focused window"
+                        };
+                        eprintln!(
+                            "notification: none for the message from {} ({why})",
+                            short(&who)
+                        );
+                    }
+                    return;
+                }
+                if verbose {
+                    eprintln!("notification: message from {}", short(&who));
+                }
                 let session = *session;
                 // One notification per conversation: the newest message replaces the last.
                 self.close_where(|a| matches!(a, About::Text(s) if *s == session));
                 self.show(
                     About::Text(session),
-                    short(sender),
+                    short(&who),
                     text.clone(),
                     vec![(DEFAULT_ACTION, t.open)],
                     false,
