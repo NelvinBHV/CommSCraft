@@ -35,11 +35,6 @@ jobs:
           - { image: "opensuse/tumbleweed", format: rpm, family: zypper }
           - { image: "archlinux:latest", format: arch, family: pacman }
     container: ${{ matrix.image }}
-    defaults:
-      run:
-        # openSUSE's dependencies can replace /bin/sh by BusyBox alternatives during the install;
-        # bash is in every image.
-        shell: bash
     steps:
       - name: Build tools and libraries
         run: |
@@ -56,16 +51,13 @@ jobs:
               clang-devel rpm-build alsa-lib-devel ffmpeg-free-devel krb5-devel pipewire-devel \
               freetype-devel fontconfig-devel ;;
           zypper)
-            zypper --non-interactive install bash bash-sh ca-certificates curl git gcc gcc-c++ make tar gzip \
+            zypper --non-interactive install ca-certificates curl git gcc gcc-c++ make tar gzip \
               pkg-config clang clang-devel rpm-build alsa-devel ffmpeg-7-libavcodec-devel \
               ffmpeg-7-libavformat-devel ffmpeg-7-libavdevice-devel ffmpeg-7-libavutil-devel \
               ffmpeg-7-libswscale-devel krb5-devel pipewire-devel freetype2-devel fontconfig-devel ;;
           pacman)
-            pacman -Syu --noconfirm --needed base-devel git curl clang ffmpeg ffnvcodec-headers \
-              alsa-lib krb5 pipewire freetype2 fontconfig
-            # Arch's FFmpeg is built with CUDA: its hwcontext_cuda.h needs the CUDA types, which
-            # the nv-codec headers declare (for bindgen only; nothing links CUDA).
-            echo "BINDGEN_EXTRA_CLANG_ARGS=-include /usr/include/ffnvcodec/dynlink_cuda.h" >> "$GITHUB_ENV"
+            pacman -Syu --noconfirm --needed base-devel git curl clang ffmpeg alsa-lib krb5 \
+              pipewire freetype2 fontconfig
             useradd -m builder ;;
           esac
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -75,7 +67,8 @@ jobs:
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain stable
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          # Not through GITHUB_PATH: an image without its own PATH (openSUSE) would then get
+          # only this directory; the build step loads ~/.cargo/env instead.
       - name: craft-fonts
         run: |
           git clone --filter=blob:none https://github.com/storytold/craft-fonts.git /tmp/craft-fonts
@@ -84,7 +77,9 @@ jobs:
         env:
           CRAFT_FONTS_DIR: /tmp/craft-fonts
           CRAFT_FONTS_REQUIRED: "1"
-        run: cargo build --release --locked -p commscraft -p commscraft-cli
+        run: |
+          . "$HOME/.cargo/env"
+          cargo build --release --locked -p commscraft -p commscraft-cli
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
