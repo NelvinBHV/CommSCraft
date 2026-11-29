@@ -173,6 +173,8 @@ pub enum Command {
     /// The user's location ("set your location"), published in the machineState
     /// (`endpointLocation`); empty clears it. Kept before the sign-in too.
     SetUserLocation(String),
+    /// Whether others see the own picture (the picture card's `displayADPhoto`).
+    ShowPicture(bool),
     Typing {
         conversation: ConversationId,
         typing: bool,
@@ -494,6 +496,8 @@ pub enum Event {
     Forwarding(pres::Forwarding),
     /// Our delegates as the server keeps them (PR-21).
     Delegates(Vec<String>),
+    /// The own picture card (whether others see the picture), from the self subscription.
+    OwnPictureCard(pres::SelfPictureCard),
     /// Someone added the user to their contact list and was not acknowledged yet (PR-19).
     NewSubscriber {
         uri: String,
@@ -738,6 +742,7 @@ enum Purpose {
     PublishCalendar(Box<pres::calendar::Calendar>),
     /// The personal note; `true`: a text was published (not a removal).
     PublishNote(bool),
+    PublishPicture,
     ResetStatus,
     PublishRouting(Box<pres::Forwarding>),
     SetDelegate {
@@ -828,6 +833,12 @@ pub struct Engine<R: Random> {
     conflict_retries: [u8; 7],
     /// Versions of the personal note in [`pres::NOTE_CONTAINERS`] (PR-05).
     note_versions: [u32; 3],
+    /// The own picture card from the self subscription.
+    picture_card: Option<pres::SelfPictureCard>,
+    /// The user's choice to show the own picture, to publish once the card is known.
+    picture_wanted: Option<bool>,
+    /// The first self document arrived (whether a picture card exists is known).
+    self_seen: bool,
     /// The note last asked for (published again after a version conflict).
     last_note: Option<String>,
     /// This endpoint's activity as last published in its machine state.
@@ -964,6 +975,9 @@ impl<R: Random> Engine<R> {
             delegates: None,
             conflict_retries: [0; 7],
             note_versions: [0; 3],
+            picture_card: None,
+            picture_wanted: None,
+            self_seen: false,
             last_note: None,
             machine: pres::MachineActivity::Active,
             calendar: pres::calendar::Calendar::default(),
@@ -1431,6 +1445,39 @@ impl<R: Random> Engine<R> {
         self.send_request(m, Purpose::ResetStatus, now, out);
     }
 
+    /// Publishes the picture choice when it differs from the picture card (no card: shown). Waits
+    /// for the first self document, which says whether a card exists and at which versions.
+    fn apply_picture(&mut self, now: u64, out: &mut Vec<Output>) {
+        let Some(want) = self.picture_wanted else {
+            return;
+        };
+        if !self.registered || !self.self_seen {
+            return;
+        }
+        let shown = self
+            .picture_card
+            .as_ref()
+            .is_none_or(|c| c.shown != Some(false));
+        if shown == want {
+            return;
+        }
+        let versions = self
+            .picture_card
+            .as_ref()
+            .map(|c| c.versions.clone())
+            .unwrap_or_default();
+        let Ok(body) = pres::publish_picture_body(&self.cfg.aor, want, &versions) else {
+            return;
+        };
+        // Published once per choice; the self document then reports the new card.
+        self.picture_wanted = None;
+        let aor = self.cfg.aor.clone();
+        let mut m = self.request("SERVICE", &aor, &aor);
+        m.push_header("Content-Type", "application/msrtc-category-publish+xml");
+        m.body = body.into_bytes();
+        self.send_request(m, Purpose::PublishPicture, now, out);
+    }
+
     fn publish_note(&mut self, note: Option<&str>, now: u64, out: &mut Vec<Output>) {
         let Ok(body) = pres::publish_note_body(&self.cfg.aor, note, self.note_versions) else {
             return;
@@ -1591,6 +1638,14 @@ impl<R: Random> Engine<R> {
                 if let Ok(Some(d)) = pres::parse_delegates(body) {
                     self.on_delegates(d, out);
                 }
+                if let Ok(Some(card)) = pres::parse_self_picture_card(body) {
+                    if self.picture_card.as_ref() != Some(&card) {
+                        out.push(Output::Event(Event::OwnPictureCard(card.clone())));
+                        self.picture_card = Some(card);
+                    }
+                }
+                self.self_seen = true;
+                self.apply_picture(now, out);
                 if let Ok(Some(c)) = pres::parse_containers(body) {
                     self.on_containers(c);
                 } else if self.containers.is_none() {
@@ -2156,6 +2211,11 @@ impl<R: Random> Engine<R> {
             self.machine = *a;
             return out;
         }
+        // The picture choice is kept too and published once the own picture card is known.
+        if let (false, Command::ShowPicture(b)) = (self.registered, &cmd) {
+            self.picture_wanted = Some(*b);
+            return out;
+        }
         if let (false, Command::SetUserLocation(l)) = (self.registered, &cmd) {
             self.user_location = pres::location_text(l);
             return out;
@@ -2173,6 +2233,10 @@ impl<R: Random> Engine<R> {
             Command::SetStatus(s) => self.publish_status(s, now, &mut out),
             Command::ResetStatus => self.reset_status(now, &mut out),
             Command::SetNote(n) => self.publish_note(n.as_deref(), now, &mut out),
+            Command::ShowPicture(b) => {
+                self.picture_wanted = Some(b);
+                self.apply_picture(now, &mut out);
+            }
             Command::SetUserLocation(l) => {
                 let l = pres::location_text(&l);
                 if l != self.user_location {
@@ -2921,6 +2985,8 @@ impl<R: Random> Engine<R> {
                 self.status_versions = [0; 2];
                 out.push(Output::Event(Event::OwnStatus(pres::UserStatus::Online)));
             }
+            // The self subscription reports the new card and its versions.
+            Purpose::PublishPicture => {}
             Purpose::PublishNote(present) => {
                 self.note_versions = if present {
                     self.note_versions.map(|v| v + 1)
@@ -3066,6 +3132,9 @@ impl<R: Random> Engine<R> {
             }
             Purpose::PublishNote(_) => out.push(Output::Event(Event::Notice(format!(
                 "note not published ({code})"
+            )))),
+            Purpose::PublishPicture => out.push(Output::Event(Event::Notice(format!(
+                "picture setting not published ({code})"
             )))),
             Purpose::PublishCalendar(_) => out.push(Output::Event(Event::Notice(format!(
                 "calendar state not published ({code})"

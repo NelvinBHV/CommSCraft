@@ -246,7 +246,7 @@ texts! {
     opt_location: "Standort", "Location";
     opt_logging: "Protokollierung", "Logging";
     opt_logging_body: "Ein SIP-Kurzprotokoll (nur Methode/Status und CSeq) gibt es mit der Umgebungsvariablen COMMSCRAFT_VERBOSE=1.", "A short SIP trace (method/status and CSeq only) is available with COMMSCRAFT_VERBOSE=1.";
-    opt_meeting_audio: "Besprechungsaudio automatisch beitreten", "Join meeting audio automatically";
+    opt_meeting_audio: "Beim Beitritt zu einer Besprechung:", "When joining a meeting:";
     opt_meeting_participants: "Beim Beitritt die Teilnehmerliste zeigen", "Show the participant list when joining";
     opt_meetings: "Besprechungen", "Meetings";
     opt_message_alerts: "Hinweis bei neuen Nachrichten in nicht geöffneten Unterhaltungen", "Notify about new messages in conversations that are not open";
@@ -257,12 +257,15 @@ texts! {
     opt_play_sounds: "Töne abspielen (Klingeln, Hinweistöne)", "Play sounds (ringing, alerts)";
     opt_quiet_busy: "Bei „Beschäftigt“ nur das Nötigste", "Keep sounds to a minimum when Busy";
     opt_quiet_dnd: "Keine Hinweise bei neuen Nachrichten", "No notifications for new messages";
-    opt_record: "Aufzeichnen", "Record";
     opt_recording: "Aufzeichnung", "Recording";
     opt_reopen_conversations: "Unterhaltungen beim Anmelden wieder öffnen", "Reopen conversations when signing in";
-    opt_save_files: "Empfangene Dateien speichern unter", "Save received files to";
-    opt_share_location: "Standort für andere Programme freigeben", "Share my location with other programs";
     opt_show_my_picture: "Mein Bild zeigen", "Show my picture";
+    opt_hide_my_picture: "Mein Bild nicht zeigen", "Do not show my picture";
+    opt_picture_body: "Das Bild selbst kommt aus dem Verzeichnis oder aus Exchange; hier wird nur festgelegt, ob andere es sehen.", "The picture itself comes from the directory or Exchange; this only sets whether others see it.";
+    opt_block_strangers_body: "Unterhaltungen von Personen außerhalb der eigenen Domäne, die nicht in der Kontaktliste stehen, werden abgelehnt.", "Conversations from people outside the own domain who are not in the contact list are declined.";
+    opt_files_body: "Dateiübertragung bietet CommSCraft nicht an: Dafür gibt es keine öffentliche Spezifikation.", "CommSCraft offers no file transfer: there is no public specification for it.";
+    opt_recording_body: "Aufzeichnungen von Besprechungen werden im Ordner „Videos/CommSCraft“ gespeichert.", "Meeting recordings are saved in the folder “Videos/CommSCraft”.";
+    opt_meeting_audio_ask: "Fragen, wie ich beitreten möchte", "Ask me how to join";
     opt_show_pictures: "Bilder von Kontakten zeigen", "Show pictures of contacts";
     opt_sounds: "Töne", "Sounds";
     opt_sounds_body: "Klingeln, Hinweistöne und Wartemusik können zusätzlich mit COMMSCRAFT_RING, COMMSCRAFT_NOTIFY und COMMSCRAFT_HOLD_MUSIC durch eigene Dateien ersetzt werden.", "Ringing, alert sounds and music on hold can also be replaced by own files with COMMSCRAFT_RING, COMMSCRAFT_NOTIFY and COMMSCRAFT_HOLD_MUSIC.";
@@ -277,14 +280,12 @@ texts! {
     opt_save_history: "IM-Unterhaltungen im Exchange-Ordner „Unterhaltungsverlauf“ speichern", "Save IM conversations in the Exchange Conversation History folder";
     opt_inactive_after: "Als inaktiv anzeigen nach", "Show me as inactive after";
     opt_away_after: "Als abwesend anzeigen nach weiteren", "Show me as away after a further";
-    opt_tabs: "Unterhaltungen als Reiter in einem Fenster", "Conversations as tabs in one window";
     opt_text_size: "Schriftgröße im Chat", "Chat text size";
     opt_two_lines: "Name und Status (zweizeilig)", "Name and status (two lines)";
     opt_video: "Videogerät", "Video device";
     phone_label: "Telefon", "Phone";
     poll_new: "Umfrage erstellen", "Create a poll";
     present: "Präsentieren", "Present";
-    present_slides: "Folien präsentieren", "Present slides";
     quit: "Beenden", "Quit";
     reset_status: "Status automatisch", "Automatic status";
     send_im: "Chatnachricht senden", "Send a message";
@@ -748,6 +749,13 @@ impl Texts {
                     "Im aktuellen Stand nicht implementiert."
                 } else {
                     "Not implemented at this stage."
+                }
+            }
+            Reason::NotSpecified => {
+                if de {
+                    "Nicht öffentlich spezifiziert; ohne Beleg wird es nicht nachgebaut."
+                } else {
+                    "Not publicly specified; it is not rebuilt without evidence."
                 }
             }
             Reason::CliOnly => {

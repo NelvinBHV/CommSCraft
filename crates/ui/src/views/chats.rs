@@ -359,7 +359,7 @@ fn message_body(app: &CommsUi, ui: &mut Ui, m: &Message, pal: &Palette, max_w: f
         &m.runs
     };
     let has_emoticon = runs.iter().any(|r| {
-        crate::emoticons::pieces(&r.text)
+        emoticon_pieces(app, &r.text)
             .iter()
             .any(|p| matches!(p, Piece::Emoticon(_)))
     });
@@ -403,7 +403,7 @@ fn message_body(app: &CommsUi, ui: &mut Ui, m: &Message, pal: &Palette, max_w: f
                 }
                 rt
             };
-            for p in crate::emoticons::pieces(&r.text) {
+            for p in emoticon_pieces(app, &r.text) {
                 match p {
                     Piece::Text(t) => {
                         for (i, line) in t.split('\n').enumerate() {
@@ -446,7 +446,7 @@ pub(crate) fn emoticon_line(
 ) {
     use crate::emoticons::Piece;
     let line = text.replace('\n', " ");
-    let pieces = crate::emoticons::pieces(&line);
+    let pieces = emoticon_pieces(app, &line);
     if !pieces.iter().any(|p| matches!(p, Piece::Emoticon(_))) {
         widgets::ellipsis(ui, RichText::new(line).size(size).color(colour));
         return;
@@ -1049,6 +1049,15 @@ pub fn normalise_address(text: &str) -> Option<String> {
         && !domain.starts_with('.')
         && !domain.ends_with('.');
     (ok_user && ok_domain).then(|| format!("sip:{}@{}", user, domain.to_ascii_lowercase()))
+}
+
+/// The text in pieces, with emoticons as pictures only when the options say so.
+fn emoticon_pieces(app: &CommsUi, text: &str) -> Vec<crate::emoticons::Piece<'static>> {
+    if app.prefs.show_emoticons {
+        crate::emoticons::pieces(text)
+    } else {
+        vec![crate::emoticons::Piece::Text(text.to_string())]
+    }
 }
 
 #[cfg(test)]

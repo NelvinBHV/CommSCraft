@@ -132,6 +132,9 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 if page == 8 {
                     audio_test(app, ui, pal);
                 }
+                if page == 11 && ui.button(t.manage_recordings).clicked() {
+                    app.emit(UiIntent::OpenRecordings);
+                }
                 if page == 1 {
                     group(ui, pal, t.opt_keyring, |ui| {
                         if app.stored_password_for.is_some() {
@@ -159,13 +162,6 @@ fn group(ui: &mut Ui, pal: &Palette, title: &str, add: impl FnOnce(&mut Ui)) {
             add(ui);
         });
     ui.add_space(10.0);
-}
-
-/// A setting the client does not have yet: disabled, with the reason.
-fn missing(ui: &mut Ui, t: &Texts, label: &str, why: Reason) {
-    let mut off = false;
-    ui.add_enabled(false, egui::Checkbox::new(&mut off, label))
-        .on_disabled_hover_text(t.reason(why));
 }
 
 fn note(ui: &mut Ui, pal: &Palette, text: &str) {
@@ -224,7 +220,6 @@ fn page_ui(
     cameras: &[(String, String)],
     preview: Option<&egui::TextureHandle>,
 ) {
-    let ni = Reason::NotImplemented;
     match page {
         0 => {
             group(ui, pal, t.opt_conversation_window, |ui| {
@@ -262,9 +257,6 @@ fn page_ui(
             group(ui, pal, t.opt_exchange, |ui| {
                 note(ui, pal, t.opt_exchange_body)
             });
-            group(ui, pal, t.opt_location, |ui| {
-                missing(ui, t, t.opt_share_location, ni)
-            });
             group(ui, pal, t.opt_pictures, |ui| {
                 ui.checkbox(&mut p.show_pictures, t.opt_show_pictures);
             });
@@ -301,11 +293,13 @@ fn page_ui(
                         .suffix(" min"),
                 );
             });
-            missing(ui, t, t.opt_dnd_sharing, ni);
+            ui.checkbox(&mut p.dnd_while_sharing, t.opt_dnd_sharing);
             note(ui, pal, t.opt_status_body);
         }),
         4 => group(ui, pal, t.opt_picture, |ui| {
-            missing(ui, t, t.opt_show_my_picture, ni)
+            ui.radio_value(&mut p.show_my_picture, true, t.opt_show_my_picture);
+            ui.radio_value(&mut p.show_my_picture, false, t.opt_hide_my_picture);
+            note(ui, pal, t.opt_picture_body);
         }),
         5 => {
             group(ui, pal, t.opt_alerts_general, |ui| {
@@ -315,7 +309,8 @@ fn page_ui(
                 ui.checkbox(&mut p.quiet_when_dnd, t.opt_quiet_dnd);
             });
             group(ui, pal, t.opt_alerts_strangers, |ui| {
-                missing(ui, t, t.opt_block_strangers, ni)
+                ui.checkbox(&mut p.block_strangers, t.opt_block_strangers);
+                note(ui, pal, t.opt_block_strangers_body);
             });
         }
         6 => group(ui, pal, t.opt_im, |ui| {
@@ -347,8 +342,7 @@ fn page_ui(
             ui.checkbox(&mut p.save_history, t.opt_save_history);
             ui.checkbox(&mut p.tabbed_conversations, t.opt_tabbed);
             ui.checkbox(&mut p.spell_check, t.opt_spelling);
-            missing(ui, t, t.opt_emoticons, ni);
-            missing(ui, t, t.opt_tabs, ni);
+            ui.checkbox(&mut p.show_emoticons, t.opt_emoticons);
         }),
         7 => group(ui, pal, t.opt_sounds, |ui| {
             ui.checkbox(&mut p.sounds, t.opt_play_sounds);
@@ -445,15 +439,26 @@ fn page_ui(
                 );
             }
         }),
-        10 => group(ui, pal, t.opt_files, |ui| {
-            missing(ui, t, t.opt_save_files, ni)
-        }),
+        10 => group(ui, pal, t.opt_files, |ui| note(ui, pal, t.opt_files_body)),
         11 => group(ui, pal, t.opt_recording, |ui| {
-            missing(ui, t, t.opt_record, ni)
+            note(ui, pal, t.opt_recording_body)
         }),
         _ => group(ui, pal, t.opt_meetings, |ui| {
             ui.checkbox(&mut p.meeting_participants, t.opt_meeting_participants);
-            missing(ui, t, t.opt_meeting_audio, ni);
+            ui.add_space(4.0);
+            ui.label(t.opt_meeting_audio);
+            let mut how = match (p.meeting_audio_ask, p.meeting_audio_join) {
+                (true, _) => 0u8,
+                (false, true) => 1,
+                (false, false) => 2,
+            };
+            ui.radio_value(&mut how, 0, t.opt_meeting_audio_ask);
+            ui.radio_value(&mut how, 1, t.audio_computer);
+            ui.radio_value(&mut how, 2, t.audio_none);
+            p.meeting_audio_ask = how == 0;
+            if how != 0 {
+                p.meeting_audio_join = how == 1;
+            }
         }),
     }
 }

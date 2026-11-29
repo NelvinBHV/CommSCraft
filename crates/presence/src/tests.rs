@@ -1100,11 +1100,33 @@ fn photo_note_shows_form_only() {
     let p = parse_categories(xml).unwrap();
     assert_eq!(
         p.photo_note.as_deref(),
-        Some("default: https URL at photos.contoso.com, exchange: embedded EWS at mail.contoso.com, other: no uri, displayADPhoto true")
+        Some("default: https URL at photos.contoso.com, exchange: embedded EWS at mail.contoso.com, other: no uri, displayADPhoto true (instance 0)")
     );
     let none = xml.replace("<photo", "<x").replace("</photo>", "</x>");
     assert_eq!(
         parse_categories(&none).unwrap().photo_note.as_deref(),
-        Some("displayADPhoto true")
+        Some("displayADPhoto true (instance 0)")
     );
+}
+
+/// The picture card (observed instance 6, containers 100–400 and 32000): read from the self
+/// document and published with `displayADPhoto`.
+#[test]
+fn picture_card() {
+    let doc = r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:alice@contoso.com"><category name="contactCard" instance="6" container="100" version="3" expireType="static"><contactCard xmlns="http://schemas.microsoft.com/2006/09/sip/contactcard"><displayADPhoto>false</displayADPhoto></contactCard></category><category name="contactCard" instance="0" container="100" version="9"><contactCard xmlns="http://schemas.microsoft.com/2006/09/sip/contactcard"/></category></categories></roamingData>"#;
+    let c = parse_self_picture_card(doc).unwrap().unwrap();
+    assert_eq!(c.shown, Some(false));
+    assert_eq!(c.versions.into_iter().collect::<Vec<_>>(), [(100, 3)]);
+    let none = r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:alice@contoso.com"/></roamingData>"#;
+    assert_eq!(parse_self_picture_card(none).unwrap(), None);
+    let mut v = std::collections::BTreeMap::new();
+    v.insert(100, 3);
+    let b = publish_picture_body("sip:alice@contoso.com", true, &v).unwrap();
+    assert!(b.contains("instance=\"6\" container=\"100\" version=\"3\""));
+    assert!(b.contains("instance=\"6\" container=\"32000\" version=\"0\""));
+    assert_eq!(
+        b.matches("<displayADPhoto>true</displayADPhoto>").count(),
+        5
+    );
+    assert!(publish_picture_body("not an address", true, &v).is_err());
 }

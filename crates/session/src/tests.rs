@@ -3031,6 +3031,60 @@ fn announcements_command() {
     );
 }
 
+/// The own picture choice (the Windows client's My Picture option): kept until the first self
+/// document says whether a picture card exists; published in the observed instance and
+/// containers at the card's versions; nothing when the card already says so.
+#[test]
+fn own_picture_choice() {
+    let (mut e, mut server, out) = signed_in();
+    let self_sub = sends(&out)
+        .into_iter()
+        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-roaming-self"))
+        .expect("self SUBSCRIBE");
+    // Before the self document: kept, nothing sent.
+    assert!(sends(&e.command(Command::ShowPicture(false), NOW)).is_empty());
+    let card = |shown: bool, version: u32| {
+        let cats: String = pres::PICTURE_CARD_CONTAINERS
+            .iter()
+            .map(|c| format!("<category name=\"contactCard\" instance=\"6\" container=\"{c}\" version=\"{version}\" expireType=\"static\"><contactCard xmlns=\"http://schemas.microsoft.com/2006/09/sip/contactcard\"><displayADPhoto>{shown}</displayADPhoto></contactCard></category>"))
+            .collect();
+        format!("<roamingData xmlns=\"http://schemas.microsoft.com/2006/09/sip/roaming-self\"><categories xmlns=\"http://schemas.microsoft.com/2006/09/sip/categories\" uri=\"sip:alice@contoso.com\">{cats}</categories></roamingData>")
+    };
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &self_sub,
+            200,
+            Some("application/vnd-microsoft-roaming-self+xml"),
+            &card(true, 5),
+            &[("Expires", "600")],
+        ),
+        NOW,
+    );
+    assert!(events(&out)
+        .iter()
+        .any(|ev| matches!(ev, Event::OwnPictureCard(c) if c.shown == Some(true) && c.versions.get(&32000) == Some(&5))));
+    let publish = sends(&out)
+        .into_iter()
+        .find(|m| m.method() == Some("SERVICE"))
+        .expect("the picture choice is published");
+    let body = String::from_utf8_lossy(&publish.body).to_string();
+    assert_eq!(
+        body.matches("categoryName=\"contactCard\" instance=\"6\"")
+            .count(),
+        5
+    );
+    assert!(body.contains("container=\"32000\" version=\"5\""), "{body}");
+    assert!(
+        body.contains("<displayADPhoto>false</displayADPhoto>"),
+        "{body}"
+    );
+    // The card already says what is wanted: nothing more.
+    assert!(sends(&e.command(Command::ShowPicture(true), NOW))
+        .iter()
+        .all(|m| m.method() != Some("SERVICE")));
+}
+
 /// PR-13 / O-RE-3: after sign-in the client subscribes to itself; the routing category of the
 /// answer becomes the user's known rules and the versions of the next publication; rules with
 /// e911active (an emergency call in progress) are not taken as the user's.

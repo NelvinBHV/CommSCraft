@@ -156,6 +156,10 @@ pub enum ToWorker {
         ring_device: String,
         /// The user's location (published with the presence).
         location: String,
+        /// Decline conversations from people outside the own domain who are not contacts.
+        block_strangers: bool,
+        /// The own picture shown to others.
+        show_my_picture: bool,
     },
     /// Tones in a call (DTMF, RFC 4733).
     Dtmf {
@@ -711,6 +715,8 @@ struct Session {
     sounds: bool,
     /// The user's choice to keep IM conversations in Exchange.
     save_history: bool,
+    /// Conversations from strangers are declined (the options).
+    block_strangers: bool,
     /// The ALSA device for calls (empty: the default).
     audio_device: String,
     /// The microphone's ALSA device when it is another one (empty: the same).
@@ -1280,6 +1286,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         v: Videos::new(video_tx, rdp_tx),
         sounds: true,
         save_history: true,
+        block_strangers: false,
         audio_device: String::new(),
         mic_device: String::new(),
         transcripts: BTreeMap::new(),
@@ -2153,6 +2160,22 @@ impl Session {
     }
 
     /// A contact's name from the contact list, if it has one.
+    /// Outside the own SIP domain and not in the contact list.
+    fn is_stranger(&self, uri: &str) -> bool {
+        let own = self
+            .engine
+            .aor()
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let known = self
+            .contact_list
+            .as_ref()
+            .is_some_and(|l| l.contacts.iter().any(|c| c.uri.eq_ignore_ascii_case(uri)));
+        !same_organisation(uri, &own) && !known
+    }
+
     fn contact_name(&self, uri: &str) -> Option<String> {
         self.contact_list
             .as_ref()?
@@ -2859,8 +2882,11 @@ impl Session {
                 ring_device,
                 message_style,
                 location,
+                block_strangers,
+                show_my_picture,
             } => {
                 self.save_history = save_history;
+                self.block_strangers = block_strangers;
                 self.cues.set_device(ring_device);
                 self.audio_device = audio_device;
                 self.mic_device = mic_device;
@@ -2878,6 +2904,7 @@ impl Session {
                     .engine
                     .command(C::SetMessageStyle(message_style), now());
                 o.extend(self.engine.command(C::SetUserLocation(location), now()));
+                o.extend(self.engine.command(C::ShowPicture(show_my_picture), now()));
                 o
             }
             ToWorker::SetLocation(l) => self.engine.command(C::SetUserLocation(l), now()),
@@ -3464,6 +3491,21 @@ impl Session {
                 peer,
                 incoming,
             } => {
+                // The options: a stranger – outside the own domain and not a contact – is not
+                // taken; the conversation ends before it is shown.
+                if incoming
+                    && self.block_strangers
+                    && !self.groups.contains(&conversation)
+                    && !is_conference_uri(&peer)
+                    && self.is_stranger(&peer)
+                {
+                    trace_line("a conversation from a stranger was declined (options)");
+                    more.extend(
+                        self.engine
+                            .command(C::EndConversation { conversation }, now()),
+                    );
+                    return None;
+                }
                 let name = self.contact_name(&peer);
                 history_participant(
                     self.transcripts.entry(conversation).or_default(),
