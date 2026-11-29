@@ -77,6 +77,7 @@ texts! {
     status_degraded: "Eingeschränkt", "Degraded";
     status_connecting: "Verbindung wird aufgebaut …", "Connecting …";
     status_disconnected: "Verbindung getrennt", "Disconnected";
+    status_reconnecting: "Verbindung wird wiederhergestellt …", "Reconnecting …";
     status_failed: "Anmeldung fehlgeschlagen", "Sign-in failed";
     status_signed_out: "Nicht angemeldet", "Not signed in";
     messages_title: "Nachrichten", "Messages";
@@ -810,6 +811,13 @@ impl Texts {
                     "Disconnected"
                 }
             }
+            Connection::Reconnecting { .. } => {
+                if de {
+                    "Verbinde neu …"
+                } else {
+                    "Reconnecting …"
+                }
+            }
             Connection::Failed(_) => {
                 if de {
                     "Fehler"
@@ -910,6 +918,20 @@ impl Texts {
     }
 
     /// The trust question for an Exchange address that contacts published in their presence.
+    /// The connection's state while reconnecting: the next attempt and why it was lost.
+    pub fn reconnecting_status(&self, why: &str, in_secs: u64) -> String {
+        match self.lang {
+            Lang::De => format!(
+                "{} (nächster Versuch in {in_secs} s) – {why}",
+                self.status_reconnecting
+            ),
+            Lang::En => format!(
+                "{} (next attempt in {in_secs} s) – {why}",
+                self.status_reconnecting
+            ),
+        }
+    }
+
     pub fn trust_body_presence(&self, host: &str, user_domain: &str, domain: &str) -> String {
         match self.lang {
             Lang::De => format!("Ihre Kontakte nennen in ihrer Präsenz den Exchange-Server {host} für Fotos. Er gehört nicht zu Ihrer SIP-Domäne {user_domain}. Wenn Sie Servern in {domain} vertrauen, geht Ihre Windows-Anmeldung dorthin, um Fotos, Kalender und Verlauf zu holen; die Entscheidung wird gespeichert."),

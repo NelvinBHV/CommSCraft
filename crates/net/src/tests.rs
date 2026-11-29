@@ -35,3 +35,13 @@ fn os_random_works() {
     r.fill(&mut b);
     assert_ne!(a, b);
 }
+
+/// The route lookup names the address the system sends from (loopback to loopback).
+#[test]
+fn route_source_of_loopback() {
+    let peer: std::net::SocketAddr = "127.0.0.1:5061".parse().unwrap();
+    assert_eq!(
+        crate::route_source(peer),
+        Some("127.0.0.1".parse::<std::net::IpAddr>().unwrap())
+    );
+}

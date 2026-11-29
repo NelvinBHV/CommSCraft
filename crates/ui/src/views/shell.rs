@@ -33,6 +33,9 @@ pub fn statusbar(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                         Connection::Disconnected(why) => {
                             (pal.error, format!("{} – {why}", app.t.status_disconnected))
                         }
+                        Connection::Reconnecting { why, in_secs, .. } => {
+                            (pal.warning, app.t.reconnecting_status(why, *in_secs))
+                        }
                         Connection::Failed(why) => {
                             (pal.error, format!("{} – {why}", app.t.status_failed))
                         }

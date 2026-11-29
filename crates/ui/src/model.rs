@@ -85,6 +85,13 @@ pub enum Connection {
     /// Signed in, but something does not work (a service, the keep-alive, …).
     Degraded(String),
     Disconnected(String),
+    /// The connection was lost; signing in again by itself (the reason, the attempt, the
+    /// seconds until it).
+    Reconnecting {
+        why: String,
+        attempt: u32,
+        in_secs: u64,
+    },
     Failed(String),
 }
 
