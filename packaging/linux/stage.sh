@@ -12,6 +12,8 @@ id=io.github.NelvinBHV.CommSCraft
 
 install -Dm755 "$root/target/release/commscraft" "$stage/usr/bin/commscraft"
 install -Dm755 "$root/target/release/commscraft-cli" "$stage/usr/bin/commscraft-cli"
+# Symbols and debug data stay out of the packages.
+strip --strip-unneeded "$stage/usr/bin/commscraft" "$stage/usr/bin/commscraft-cli"
 install -Dm644 "$root/packaging/flatpak/$id.desktop" "$stage/usr/share/applications/$id.desktop"
 install -Dm644 "$root/packaging/flatpak/$id.metainfo.xml" "$stage/usr/share/metainfo/$id.metainfo.xml"
 for s in 16 32 64 128 256 512; do
