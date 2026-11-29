@@ -1,12 +1,14 @@
 //! The desktop's own places: starting with the session (XDG Autostart: a desktop entry in
 //! `$XDG_CONFIG_HOME/autostart`, Desktop Application Autostart Specification 0.5) and the
-//! sound devices ALSA names (`/proc/asound/pcm`).
+//! sound devices: PipeWire's, by the names the desktop shows (`audio-devices`), else those ALSA
+//! names (`/proc/asound/pcm`).
 //!
 //! Security by design: the autostart entry is written only when the user turns it on, with
 //! the path of this program quoted per the Desktop Entry Specification (1.5, "The Exec key");
 //! a path that cannot be quoted safely is refused. The device list is bounded and only
 //! numbers from it become device names.
 
+use commscraft_ui::app::AudioDevice;
 use commscraft_ui::model::{AppEvent, NoticeKind};
 use std::path::PathBuf;
 
@@ -72,13 +74,38 @@ fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), S
     std::fs::write(file, text).map_err(|e| e.to_string())
 }
 
-/// The sound devices: (ALSA device name, label). `plughw` converts the sample rate.
-pub fn sound_devices() -> Vec<(String, String)> {
-    let text = std::fs::read_to_string("/proc/asound/pcm").unwrap_or_default();
-    parse_pcm(&text)
+/// The sound devices for the options: PipeWire's devices by the names the desktop shows, each
+/// reached as `pipewire:NODE=…` (only CommSCraft's stream goes there); without PipeWire the
+/// devices ALSA names.
+pub fn sound_devices() -> Vec<AudioDevice> {
+    use commscraft_audio_devices::Kind;
+    match commscraft_audio_devices::list() {
+        Ok(list) if !list.is_empty() => list
+            .into_iter()
+            .map(|d| AudioDevice {
+                name: d.alsa_name(),
+                label: d.label.clone(),
+                playback: d.kind == Kind::Playback,
+                capture: d.kind == Kind::Capture,
+            })
+            .collect(),
+        _ => {
+            let text = std::fs::read_to_string("/proc/asound/pcm").unwrap_or_default();
+            parse_pcm(&text)
+                .into_iter()
+                .map(|(name, label)| AudioDevice {
+                    playback: label.contains("playback"),
+                    capture: label.contains("capture"),
+                    name,
+                    label,
+                })
+                .collect()
+        }
+    }
 }
 
-/// `CC-DD: id : name : playback 1 : capture 1` lines → `plughw:C,D`.
+/// `CC-DD: id : name : playback 1 : capture 1` lines → `plughw:C,D`. `plughw` converts the
+/// sample rate.
 fn parse_pcm(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|l| {

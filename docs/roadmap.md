@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (a click on a notification brings the window to the front)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (sound devices by their real names, for CommSCraft only)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).

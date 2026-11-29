@@ -150,6 +150,7 @@ pub fn parse(text: &str) -> Prefs {
             // A device name as the audio adapter accepts it.
             "audio_device" if valid_device(v) => p.audio_device = v.to_string(),
             "mic_device" if valid_device(v) => p.mic_device = v.to_string(),
+            "ring_device" if valid_device(v) => p.ring_device = v.to_string(),
             // A device file only: printable, absolute, bounded.
             "camera"
                 if v.starts_with("/dev/") && v.len() <= 200 && !v.chars().any(char::is_control) =>
@@ -273,6 +274,9 @@ pub fn format(p: &Prefs) -> String {
     }
     if valid_device(&p.mic_device) {
         out.push_str(&format!("mic_device={}\n", p.mic_device));
+    }
+    if valid_device(&p.ring_device) {
+        out.push_str(&format!("ring_device={}\n", p.ring_device));
     }
     out.push_str(&format!("away_minutes={}\n", p.away_minutes));
     if commscraft_ui::normalise_address(&p.last_address).as_deref() == Some(p.last_address.as_str())
@@ -402,6 +406,7 @@ mod tests {
             save_history: false,
             audio_device: "plughw:1,0".into(),
             mic_device: "plughw:0,0".into(),
+            ring_device: "pipewire:NODE=alsa_output.usb-headset.analog-stereo".into(),
             ..Default::default()
         };
         p.favorites

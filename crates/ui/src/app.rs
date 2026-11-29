@@ -362,6 +362,8 @@ pub struct Prefs {
     pub audio_device: String,
     /// The microphone when it is another device (empty: the same as `audio_device`).
     pub mic_device: String,
+    /// The device that rings and plays the alerts (empty: the system's default).
+    pub ring_device: String,
     /// Start with the desktop session (an XDG autostart entry).
     pub autostart: bool,
     /// The open conversations as tabs of one window.
@@ -420,6 +422,7 @@ impl Default for Prefs {
             always_close_all_tabs: false,
             audio_device: String::new(),
             mic_device: String::new(),
+            ring_device: String::new(),
             autostart: false,
             inactive_minutes: 5,
             away_minutes: 5,
@@ -497,6 +500,16 @@ pub struct NewChat {
     pub purpose: AddressFor,
 }
 
+/// A sound device offered in the options: the ALSA name CommSCraft opens, the name the desktop
+/// shows, and what it can do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    pub name: String,
+    pub label: String,
+    pub playback: bool,
+    pub capture: bool,
+}
+
 /// The whole interface: state from the adapter plus the interface's own state.
 pub struct CommsUi {
     pub state: AppState,
@@ -562,7 +575,7 @@ pub struct CommsUi {
     /// The conversations to reopen were reopened (once per run).
     reopened: bool,
     /// The sound devices the desktop offers: (ALSA name, label).
-    pub audio_devices: Vec<(String, String)>,
+    pub audio_devices: Vec<AudioDevice>,
     /// The schedule dialog: the meeting changed (its ID) or a new one, subject, minutes, access.
     pub(crate) meeting_dialog: Option<MeetingDialog>,
     /// Distribution groups whose members were asked for.

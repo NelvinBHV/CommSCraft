@@ -534,6 +534,7 @@ impl DesktopApp {
                     save_history: p.save_history,
                     audio_device: p.audio_device.clone(),
                     mic_device: p.mic_device.clone(),
+                    ring_device: p.ring_device.clone(),
                     location: if p.show_location {
                         p.location.clone()
                     } else {
@@ -738,6 +739,7 @@ impl DesktopApp {
                     save_history: p.save_history,
                     audio_device: p.audio_device.clone(),
                     mic_device: p.mic_device.clone(),
+                    ring_device: p.ring_device.clone(),
                     location: if p.show_location {
                         p.location.clone()
                     } else {
@@ -1234,6 +1236,16 @@ fn main() {
     let mut first = Some(move |cc: &eframe::CreationContext<'_>| -> DesktopApp {
         let mut ui = CommsUi::new(lang, offset);
         ui.audio_devices = desktop::sound_devices();
+        if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+            for d in &ui.audio_devices {
+                let what = match (d.playback, d.capture) {
+                    (true, true) => "playback, capture",
+                    (true, false) => "playback",
+                    _ => "capture",
+                };
+                eprintln!("audio device: {} ({what}) – {}", d.label, d.name);
+            }
+        }
         ui.set_emoticon_images(emoticon_pictures());
         ui.set_view(args.view);
         // Screenshots use the defaults, not the user's preferences.

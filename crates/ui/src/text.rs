@@ -215,7 +215,9 @@ texts! {
     opt_audio_device: "Gerät für Anrufe", "Device for calls";
     opt_speaker: "Lautsprecher", "Speaker";
     opt_microphone: "Mikrofon", "Microphone";
-    audio_default: "Systemvorgabe (PipeWire/ALSA „default“)", "System default (PipeWire/ALSA “default”)";
+    opt_ringer: "Klingeln", "Ringer";
+    audio_next_call: "Die Auswahl gilt nur für CommSCraft und ab dem nächsten Anruf; die Standardgeräte des Systems bleiben unverändert.", "The choice applies to CommSCraft only, from the next call on; the system's default devices stay as they are.";
+    audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
     opt_autostart: "Beim Anmelden am Computer starten", "Start when I log on to the computer";
     opt_away_group: "Abwesende, Offline- und unbekannte Kontakte gesondert gruppieren", "Group away, offline and unknown contacts separately";
@@ -441,7 +443,7 @@ texts! {
     participants: "Teilnehmer", "Participants";
     connection_state: "Verbindungsstatus", "Connection state";
     audio_devices: "Audiogeräte", "Audio devices";
-    audio_devices_body: "Mikrofon und Lautsprecher über ALSA bzw. PipeWire (Standardgerät des Systems).", "Microphone and speaker through ALSA or PipeWire (the system's default device).";
+    audio_devices_body: "Lautsprecher, Mikrofon und Klingeln: das Standardgerät des Systems oder ein Gerät unter dem Namen, den der Desktop zeigt.", "Speaker, microphone and ringer: the system's default device or a device by the name the desktop shows.";
     privacy: "Datenschutz", "Privacy";
     privacy_body: "Signalisierung über TLS, Medien über SRTP. Das ist keine Ende-zu-Ende-Verschlüsselung.", "Signalling over TLS, media over SRTP. This is not end-to-end encryption.";
     meetings_sub: "Besprechungen und Einladungen", "Meetings and invitations";
