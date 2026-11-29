@@ -26,7 +26,7 @@ pre=${pre#-}
 arch=$(uname -m)
 summary="Open-source client for on-premises Skype for Business Server"
 stage="$work/stage"
-"$root/packaging/linux/stage.sh" "$stage"
+sh "$root/packaging/linux/stage.sh" "$stage"
 
 case "$format" in
 deb)

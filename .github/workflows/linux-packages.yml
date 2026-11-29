@@ -51,13 +51,16 @@ jobs:
               clang-devel rpm-build alsa-lib-devel ffmpeg-free-devel krb5-devel pipewire-devel \
               freetype-devel fontconfig-devel ;;
           zypper)
-            zypper --non-interactive install ca-certificates curl git gcc gcc-c++ make tar gzip \
+            zypper --non-interactive install bash bash-sh ca-certificates curl git gcc gcc-c++ make tar gzip \
               pkg-config clang clang-devel rpm-build alsa-devel ffmpeg-7-libavcodec-devel \
               ffmpeg-7-libavformat-devel ffmpeg-7-libavdevice-devel ffmpeg-7-libavutil-devel \
               ffmpeg-7-libswscale-devel krb5-devel pipewire-devel freetype2-devel fontconfig-devel ;;
           pacman)
-            pacman -Syu --noconfirm --needed base-devel git curl clang ffmpeg alsa-lib krb5 \
-              pipewire freetype2 fontconfig
+            pacman -Syu --noconfirm --needed base-devel git curl clang ffmpeg ffnvcodec-headers \
+              alsa-lib krb5 pipewire freetype2 fontconfig
+            # Arch's FFmpeg is built with CUDA: its hwcontext_cuda.h needs the CUDA types, which
+            # the nv-codec headers declare (for bindgen only; nothing links CUDA).
+            echo "BINDGEN_EXTRA_CLANG_ARGS=-include /usr/include/ffnvcodec/dynlink_cuda.h" >> "$GITHUB_ENV"
             useradd -m builder ;;
           esac
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
