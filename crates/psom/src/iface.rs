@@ -379,12 +379,24 @@ pub const INTERFACES: &[Interface] = &[
     Interface {
         kind: Kind::AnnotationContainer,
         name: "Microsoft.Rtc.Server.DataMCU.Meeting.AnnotationContainer",
-        versions: &[v(
-            1,
-            -5_714_708_003_270_970_775,
-            2_571_074_477_103_256_610,
-            ANNOTATIONS,
-        )],
+        versions: &[Version {
+            version: 1,
+            server_hash: -5_714_708_003_270_970_775,
+            client_hash: 2_571_074_477_103_256_610,
+            client: ANNOTATIONS,
+            // Both overloads of sChangePropertyForGroup keep the later indices in place.
+            server: &[
+                "sAddAnnotation",
+                "sChangeProperties",
+                "sChangePropertyForGroup",
+                "sChangePropertyForGroup",
+                "sChangeText",
+                "sClearAnnotations",
+                "sRemoveAnnotation",
+                "sRemoveAnnotations",
+                "sSetTelepointer",
+            ],
+        }],
     },
     Interface {
         kind: Kind::Whiteboard,

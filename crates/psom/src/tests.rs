@@ -502,6 +502,195 @@ mod client_flow {
         );
     }
 
+    /// A whiteboard: content, extension, annotation container; annotations added with their
+    /// properties, changed, their text edited by deltas, removed; our own requests encoded.
+    #[test]
+    fn whiteboard_annotations() {
+        use crate::annotation::{Shape, ShapeKind};
+        use crate::client::TextDelta;
+        let mut c = connected();
+        // As in meeting_content_and_poll: cSetUrlBase, ContentUserManager, ContentManager.
+        let mut s = hex("04 00 00 00 02");
+        s.extend(hex("16 00 00 00 26 00 04 00 22 d6 bb 94 81 38 3c 0b 50 3e 36 05 09 e6 fe 82 de a1 b2 df 62 7d 4d 52 20 24 02 16 ea ff 84 8d fd ef da"));
+        s.extend(hex("16 00 00 00 1f 84 00 00 12 ad b0 9e 75 77 4d 40 10 25 02 0a c4 fb c5 dd aa bb 9d 87 49 d5 9c 18 ed 9d 9e 0c"));
+        s.extend(rpc(&Op::Connect {
+            parent: 0,
+            part: "contentManager".into(),
+            hash: -7_533_840_286_919_557_416,
+        }));
+        c.on_bytes(&s, 0).unwrap();
+        let mut p = Vec::new();
+        encode_generic_int(1, &mut p);
+        encode_string("Content.Whiteboard", &mut p).unwrap();
+        c.on_bytes(&call(2, 2, p), 0).unwrap();
+        c.take_output();
+        // Content: cConnectCompleted → we connect the extension (WhiteboardContent, our +2).
+        c.on_bytes(&call(-1, 1, Vec::new()), 0).unwrap();
+        c.take_output();
+        // The server connects the whiteboard's annotation container (§3.1.4.1.13.2): its third
+        // connect, our −3, which it addresses as +3.
+        let open = rpc(&Op::Connect {
+            parent: -2,
+            part: "annotationContainer".into(),
+            hash: -5_714_708_003_270_970_775,
+        });
+        assert!(c.on_bytes(&open, 0).unwrap().is_empty());
+        // cAddAnnotationBatch (method 1) with the pen stroke observed in the lab.
+        let anchor = "<AnnotationLocation xmlns=\"http://schemas.microsoft.com/2008/08/annotation-location\"><Type>Whiteboard</Type><WhiteboardAnnotationLocation X=\"61\" Y=\"83\" Page=\"0\"/></AnnotationLocation>";
+        let props = [
+            ("ZORDER", "1"),
+            ("ANCHOR", anchor),
+            ("DATA", "2,2 14,10 25,17"),
+            ("DRAWINGTYPE", "1"),
+            ("STROKE", "65535"),
+            ("STROKETHICKNESS", "2"),
+        ];
+        let text_props = [("ANCHOR", anchor), ("TEXT", "N"), ("FONTSIZE", "12")];
+        let mut p = Vec::new();
+        for list in [[1i64, 3], [0, 0], [0, 1], [1, 1], [1, 1], [6, 3]] {
+            encode_generic_int(2, &mut p);
+            for v in list {
+                encode_generic_int(v, &mut p);
+            }
+        }
+        encode_generic_int(9, &mut p);
+        for (k, _) in props.iter().chain(text_props.iter()) {
+            encode_string(k, &mut p).unwrap();
+        }
+        encode_generic_int(9, &mut p);
+        for (_, v) in props.iter().chain(text_props.iter()) {
+            encode_string(v, &mut p).unwrap();
+        }
+        let ev = c.on_bytes(&call(3, 1, p), 0).unwrap();
+        let Event::AnnotationsAdded { content: 1, added } = &ev[0] else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(
+            ev[1],
+            Event::Annotations {
+                content: 1,
+                count: 2
+            }
+        );
+        let pen = Shape::of(&added[0]).unwrap();
+        assert_eq!(pen.kind, ShapeKind::Pen);
+        assert_eq!(pen.points, [(63, 85), (75, 93), (86, 100)]);
+        assert_eq!(pen.color, [255, 255, 0], "65535 is yellow (0x00BBGGRR)");
+        assert_eq!(pen.thickness, 2);
+        // cChangeTextBatch (method 3): "eu" at 1..1, then a backspace 2..3 → "Ne".
+        let mut p = Vec::new();
+        for list in [[3i64], [1], [1], [3], [2]] {
+            encode_generic_int(1, &mut p);
+            encode_generic_int(list[0], &mut p);
+        }
+        for list in [[1i64, 2], [1, 3]] {
+            encode_generic_int(2, &mut p);
+            for v in list {
+                encode_generic_int(v, &mut p);
+            }
+        }
+        encode_generic_int(2, &mut p);
+        encode_string("eu", &mut p).unwrap();
+        encode_string("", &mut p).unwrap();
+        let ev = c.on_bytes(&call(3, 3, p), 0).unwrap();
+        let Event::AnnotationsUpdated { updated, .. } = &ev[0] else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(updated[0].get("TEXT"), Some("Ne"));
+        assert_eq!(updated[0].get("TEXTVERSION"), Some("3"));
+        // cChangePropertiesBatch (method 2): the stroke moves.
+        let mut p = Vec::new();
+        for v in [1i64, 2, 1, 1] {
+            encode_generic_int(1, &mut p);
+            encode_generic_int(v, &mut p);
+        }
+        encode_generic_int(1, &mut p);
+        encode_string("ANCHOR", &mut p).unwrap();
+        encode_generic_int(1, &mut p);
+        encode_string(&anchor.replace("X=\"61\"", "X=\"100\""), &mut p).unwrap();
+        let ev = c.on_bytes(&call(3, 2, p), 0).unwrap();
+        let Event::AnnotationsUpdated { updated, .. } = &ev[0] else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(Shape::of(&updated[0]).unwrap().points[0], (102, 85));
+        // cRemoveAnnotations (method 14): ids, removerId, cookie.
+        let mut p = Vec::new();
+        encode_generic_int(1, &mut p);
+        encode_generic_int(1, &mut p);
+        encode_generic_int(1, &mut p);
+        encode_generic_int(0, &mut p);
+        let ev = c.on_bytes(&call(3, 14, p), 0).unwrap();
+        assert_eq!(
+            ev,
+            [
+                Event::AnnotationsRemoved {
+                    content: 1,
+                    ids: vec![1],
+                    all: false
+                },
+                Event::Annotations {
+                    content: 1,
+                    count: 1
+                }
+            ]
+        );
+        // Our requests go to the container (our −3): sAddAnnotation is 1, sChangeText 5,
+        // sClearAnnotations 6, sRemoveAnnotations 8.
+        c.add_annotation(1, 0, &[("DRAWINGTYPE".into(), "1".into())])
+            .unwrap();
+        let mut want = vec![0, 1, 2];
+        encode_string("DRAWINGTYPE", &mut want).unwrap();
+        encode_string("1", &mut want).unwrap();
+        assert_eq!(
+            ops(&c.take_output()),
+            [Op::Call {
+                proxy: -3,
+                method: 1,
+                params: want
+            }]
+        );
+        c.change_text(
+            1,
+            3,
+            1,
+            3,
+            &[TextDelta {
+                begin: 2,
+                end: 2,
+                characters: "u".into(),
+            }],
+        )
+        .unwrap();
+        assert!(matches!(
+            &ops(&c.take_output())[..],
+            [Op::Call {
+                proxy: -3,
+                method: 5,
+                ..
+            }]
+        ));
+        c.remove_annotations(1, &[3]).unwrap();
+        assert_eq!(
+            ops(&c.take_output()),
+            [Op::Call {
+                proxy: -3,
+                method: 8,
+                params: vec![1, 3, 0]
+            }]
+        );
+        c.clear_annotations(1).unwrap();
+        assert!(matches!(
+            &ops(&c.take_output())[..],
+            [Op::Call {
+                proxy: -3,
+                method: 6,
+                ..
+            }]
+        ));
+        assert!(c.add_annotation(2, 0, &[]).is_err(), "no such whiteboard");
+        assert!(c.add_annotation(1, 3, &[]).is_err(), "no telepointer");
+    }
+
     /// Hostile or unexpected input ends the connection.
     #[test]
     fn hostile_input_ends_the_connection() {
@@ -631,4 +820,55 @@ fn method_indices() {
     );
     let poll = &interface(Kind::Poll).unwrap().versions[0];
     assert_eq!(server_index(Kind::Poll, poll, "sVote"), Some(5));
+}
+
+/// The value formats observed in the lab, read and written.
+mod annotations {
+    use crate::annotation::*;
+    use crate::client::{apply_text, TextDelta};
+
+    #[test]
+    fn colours_points_and_anchors() {
+        assert_eq!(color_of("65535"), [255, 255, 0]);
+        assert_eq!(color_value([255, 255, 0]), "65535");
+        assert_eq!(color_value([0, 0, 255]), "16711680");
+        assert_eq!(color_of("junk"), [0, 0, 0]);
+        assert_eq!(parse_points("2,2 14,10 x,1 3"), [(2, 2), (14, 10)]);
+        assert!(
+            parse_points("1,999999999").is_empty(),
+            "far coordinates dropped"
+        );
+        assert_eq!(parse_anchor(&anchor_xml(61, 83)), Some((61, 83, 0)));
+        assert_eq!(parse_anchor("<Other X=\"1\" Y=\"2\"/>"), None);
+    }
+
+    /// The pen stroke and the line the lab showed, rebuilt from their absolute points.
+    #[test]
+    fn drawings_as_the_windows_client_sends_them() {
+        let pts = [(63, 85), (75, 93), (295, 235)];
+        let p = drawing_properties(ShapeKind::Pen, &pts, [0, 0, 0], 2, "{L}").unwrap();
+        let get = |k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("ANCHOR"), Some(anchor_xml(61, 83).as_str()));
+        assert_eq!(get("DATA"), Some("2,2 14,10 234,152"));
+        assert_eq!(get("EXTENT"), Some("248,166"));
+        assert_eq!(get("DRAWINGTYPE"), Some("1"));
+        assert_eq!(get("STROKE"), Some("0"));
+        assert!(drawing_properties(ShapeKind::Text, &pts, [0; 3], 2, "x").is_none());
+        assert!(drawing_properties(ShapeKind::Line, &[], [0; 3], 2, "x").is_none());
+        let t = text_properties(5, 6, "Hallo", [0; 3], "{L}");
+        assert!(t.contains(&("FONTFACE".into(), "Verdana".into())));
+    }
+
+    #[test]
+    fn text_deltas() {
+        let d = |b, e, c: &str| TextDelta {
+            begin: b,
+            end: e,
+            characters: c.into(),
+        };
+        assert_eq!(apply_text("N", &[d(1, 1, "eu")]), "Neu");
+        assert_eq!(apply_text("Neu", &[d(2, 3, "")]), "Ne");
+        assert_eq!(apply_text("ab", &[d(-5, 99, "x")]), "x", "clamped");
+        assert_eq!(apply_text("a😀b", &[d(1, 3, "")]), "ab", "UTF-16 units");
+    }
 }

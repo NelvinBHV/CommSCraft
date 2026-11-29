@@ -12,3 +12,4 @@ pub mod options;
 pub mod search;
 pub mod shell;
 pub mod signin;
+pub mod whiteboard;

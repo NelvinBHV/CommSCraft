@@ -8,6 +8,93 @@ use crate::model::{clean, label, MAX_TEXT};
 pub const MAX_CONTENT_ITEMS: usize = 200;
 /// Choices of a poll kept (the server fills seven places).
 pub const MAX_CHOICES: usize = 16;
+/// Shapes kept per whiteboard (as the PSOM client keeps annotations).
+pub const MAX_SHAPES: usize = 2048;
+/// Points kept per shape.
+pub const MAX_SHAPE_POINTS: usize = 4096;
+
+/// What a whiteboard shape is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    Pen,
+    Highlighter,
+    Line,
+    Text,
+    /// A drawing type or an image we do not draw in its own way (its points are drawn).
+    Other,
+}
+
+/// A whiteboard shape in whiteboard units (the Windows client's pixels at 100 %).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shape {
+    pub id: i64,
+    pub z: i64,
+    pub kind: ShapeKind,
+    /// The top left corner (the text's position).
+    pub at: (i32, i32),
+    pub points: Vec<(i32, i32)>,
+    pub color: [u8; 3],
+    pub width: i32,
+    pub text: String,
+    /// The font size in points.
+    pub size: i32,
+}
+
+impl Shape {
+    /// Whether `p` is within `slack` of the shape (the eraser).
+    pub fn hit(&self, p: (f32, f32), slack: f32) -> bool {
+        let f = |q: (i32, i32)| (q.0 as f32, q.1 as f32);
+        let (width, size, at) = (self.width as f32, self.size as f32, f(self.at));
+        let near = |a: (f32, f32), b: (f32, f32)| {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+            ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt() <= slack + width / 2.0
+        };
+        match self.kind {
+            ShapeKind::Text => {
+                let w = self.text.chars().count() as f32 * size * 0.8;
+                let h = size * 1.6;
+                p.0 >= at.0 - slack
+                    && p.0 <= at.0 + w.max(8.0) + slack
+                    && p.1 >= at.1 - slack
+                    && p.1 <= at.1 + h + slack
+            }
+            _ => match self.points.as_slice() {
+                [] => false,
+                [one] => near(f(*one), f(*one)),
+                pts => pts
+                    .iter()
+                    .zip(pts.iter().skip(1))
+                    .any(|(a, b)| near(f(*a), f(*b))),
+            },
+        }
+    }
+}
+
+/// What the user draws on a whiteboard, in whiteboard units.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Draw {
+    /// A pen or highlighter stroke, or a straight line (two points).
+    Stroke {
+        kind: ShapeKind,
+        points: Vec<(i32, i32)>,
+        color: [u8; 3],
+        width: i32,
+    },
+    Text {
+        at: (i32, i32),
+        text: String,
+        color: [u8; 3],
+    },
+    Erase(Vec<i64>),
+    Clear,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MeetingContent {
@@ -67,6 +154,8 @@ pub struct ContentItem {
     /// Where the presentation is ("slide 3" or the server's words, cut short).
     pub slide_at: String,
     pub annotations: usize,
+    /// The whiteboard's shapes (whiteboards only).
+    pub shapes: Vec<Shape>,
     /// File name and size in bytes.
     pub file: Option<(String, i64)>,
 }
@@ -130,6 +219,17 @@ pub enum ContentChange {
         id: i64,
         at: String,
     },
+    /// Shapes added or changed (replaced by their id).
+    Shapes {
+        id: i64,
+        shapes: Vec<Shape>,
+    },
+    /// Shapes removed; `all` clears the whiteboard.
+    ShapesRemoved {
+        id: i64,
+        ids: Vec<i64>,
+        all: bool,
+    },
 }
 
 impl MeetingContent {
@@ -156,6 +256,7 @@ impl MeetingContent {
                         slides: None,
                         slide_at: String::new(),
                         annotations: 0,
+                        shapes: Vec::new(),
                         file: None,
                     });
                 }
@@ -218,6 +319,29 @@ impl MeetingContent {
                     i.slide_at = label(&at);
                 }
             }
+            ContentChange::Shapes { id, shapes } => {
+                if let Some(i) = self.item(id) {
+                    for mut sh in shapes {
+                        sh.points.truncate(MAX_SHAPE_POINTS);
+                        sh.text = clean(&sh.text, MAX_TEXT, true);
+                        if let Some(old) = i.shapes.iter_mut().find(|o| o.id == sh.id) {
+                            *old = sh;
+                        } else if i.shapes.len() < MAX_SHAPES {
+                            i.shapes.push(sh);
+                        }
+                    }
+                    i.shapes.sort_by_key(|s| (s.z, s.id));
+                }
+            }
+            ContentChange::ShapesRemoved { id, ids, all } => {
+                if let Some(i) = self.item(id) {
+                    if all {
+                        i.shapes.clear();
+                    } else {
+                        i.shapes.retain(|s| !ids.contains(&s.id));
+                    }
+                }
+            }
         }
     }
 }
@@ -274,5 +398,58 @@ mod tests {
         assert_eq!(ContentKind::of("Content.Poll"), ContentKind::Poll);
         assert_eq!(ContentKind::of("Content.NativeFileOnly"), ContentKind::File);
         assert_eq!(ContentKind::of("Content.Something"), ContentKind::Other);
+    }
+
+    #[test]
+    fn whiteboard_shapes_are_replaced_removed_and_hit() {
+        let shape = |id, z, text: &str| Shape {
+            id,
+            z,
+            kind: if text.is_empty() {
+                ShapeKind::Line
+            } else {
+                ShapeKind::Text
+            },
+            at: (10, 10),
+            points: vec![(10, 10), (110, 10)],
+            color: [0; 3],
+            width: 2,
+            text: text.into(),
+            size: 12,
+        };
+        let mut m = MeetingContent::default();
+        m.apply(ContentChange::Added {
+            id: 1,
+            kind: ContentKind::Whiteboard,
+        });
+        m.apply(ContentChange::Shapes {
+            id: 1,
+            shapes: vec![shape(5, 2, ""), shape(6, 1, "a\u{202E}b")],
+        });
+        // Ordered by z; the text is cleaned.
+        assert_eq!(m.items[0].shapes[0].id, 6);
+        assert_eq!(m.items[0].shapes[0].text, "ab");
+        // Replaced by id.
+        m.apply(ContentChange::Shapes {
+            id: 1,
+            shapes: vec![shape(5, 3, "neu")],
+        });
+        assert_eq!(m.items[0].shapes.len(), 2);
+        assert_eq!(m.items[0].shapes[1].text, "neu");
+        let line = shape(9, 0, "");
+        assert!(line.hit((60.0, 13.0), 2.0));
+        assert!(!line.hit((60.0, 30.0), 2.0));
+        m.apply(ContentChange::ShapesRemoved {
+            id: 1,
+            ids: vec![6],
+            all: false,
+        });
+        assert_eq!(m.items[0].shapes.len(), 1);
+        m.apply(ContentChange::ShapesRemoved {
+            id: 1,
+            ids: Vec::new(),
+            all: true,
+        });
+        assert!(m.items[0].shapes.is_empty());
     }
 }

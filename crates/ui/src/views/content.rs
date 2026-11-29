@@ -136,6 +136,13 @@ fn entry(
             }
         ));
     }
+    if item.kind == ContentKind::Whiteboard
+        && crate::views::whiteboard::board_of(app, key) != Some(item.id)
+        && ui.button(t.board_show).clicked()
+    {
+        app.board_open.insert(key, item.id);
+        app.board_closed.remove(&key);
+    }
     if let Some((name, size)) = &item.file {
         facts.push(format!("{name} ({})", crate::format::bytes(*size)));
     }

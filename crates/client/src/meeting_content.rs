@@ -10,7 +10,23 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub enum ToContent {
-    Vote { content: i64, choice: i64 },
+    Vote {
+        content: i64,
+        choice: i64,
+    },
+    /// A new annotation on a whiteboard: 0 drawing, 1 text; its properties.
+    AddAnnotation {
+        content: i64,
+        kind: i64,
+        properties: Vec<(String, String)>,
+    },
+    RemoveAnnotations {
+        content: i64,
+        ids: Vec<i64>,
+    },
+    ClearAnnotations {
+        content: i64,
+    },
     Stop,
 }
 
@@ -210,6 +226,62 @@ impl Shown {
             Event::Annotations { content, count } => {
                 format!("{}: {count} annotations", self.name(content))
             }
+            // Diagnosis: the annotations' properties as the server sends them (the value formats
+            // are not in MS-PSOM; observed in the lab).
+            Event::AnnotationsAdded { content, added } => {
+                std::env::var_os("COMMSCRAFT_VERBOSE")?;
+                let list: Vec<String> = added
+                    .iter()
+                    .map(|a| {
+                        let props: Vec<String> = a
+                            .properties
+                            .iter()
+                            .map(|(k, v)| {
+                                let v: String =
+                                    v.chars().filter(|c| !c.is_control()).take(400).collect();
+                                format!("{k}={v:?}")
+                            })
+                            .collect();
+                        format!(
+                            "#{} type {} owner {}: {}",
+                            a.id,
+                            a.kind,
+                            a.owner,
+                            props.join(" ")
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{}: annotations added: {}",
+                    self.name(content),
+                    list.join(" | ")
+                )
+            }
+            Event::AnnotationsUpdated { content, updated } => {
+                std::env::var_os("COMMSCRAFT_VERBOSE")?;
+                let list: Vec<String> = updated
+                    .iter()
+                    .map(|a| format!("#{} {:?}", a.id, a.properties))
+                    .collect();
+                format!(
+                    "{}: annotations changed: {}",
+                    self.name(content),
+                    list.join(" | ")
+                )
+            }
+            Event::AnnotationRefused { content, what } => {
+                format!(
+                    "{}: the server refused the drawing ({what})",
+                    self.name(content)
+                )
+            }
+            Event::AnnotationsRemoved { content, ids, all } => {
+                std::env::var_os("COMMSCRAFT_VERBOSE")?;
+                format!(
+                    "{}: annotations removed: {ids:?} all={all}",
+                    self.name(content)
+                )
+            }
             Event::Slides { content, count } => {
                 format!("{}: {count} slides", self.name(content))
             }
@@ -284,6 +356,24 @@ fn run(
                         format!("no vote possible ({e:?})"),
                     ));
                 }
+            }
+            Ok(ToContent::AddAnnotation {
+                content,
+                kind,
+                properties,
+            }) => {
+                if let Err(e) = client.add_annotation(content, kind, &properties) {
+                    let _ = out.send(FromContent::Line(
+                        conversation,
+                        format!("nothing drawn ({e:?})"),
+                    ));
+                }
+            }
+            Ok(ToContent::RemoveAnnotations { content, ids }) => {
+                let _ = client.remove_annotations(content, &ids);
+            }
+            Ok(ToContent::ClearAnnotations { content }) => {
+                let _ = client.clear_annotations(content);
             }
             Ok(ToContent::Stop) | Err(TryRecvError::Disconnected) => {
                 let _ = client.close();

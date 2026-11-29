@@ -464,7 +464,34 @@ pub fn handle(state: &mut AppState, intent: &UiIntent, now: u64, lang: Lang) {
                     id: 1,
                     title: if de { "Ideen" } else { "Ideas" }.into(),
                 },
-                Ch::Annotations { id: 1, count: 4 },
+                Ch::Annotations { id: 1, count: 2 },
+                Ch::Shapes {
+                    id: 1,
+                    shapes: vec![
+                        crate::content::Shape {
+                            id: 1,
+                            z: 1,
+                            kind: crate::content::ShapeKind::Pen,
+                            at: (60, 80),
+                            points: vec![(62, 82), (120, 140), (200, 120), (260, 180)],
+                            color: [30, 80, 220],
+                            width: 2,
+                            text: String::new(),
+                            size: 0,
+                        },
+                        crate::content::Shape {
+                            id: 2,
+                            z: 2,
+                            kind: crate::content::ShapeKind::Text,
+                            at: (80, 220),
+                            points: Vec::new(),
+                            color: [0, 0, 0],
+                            width: 0,
+                            text: if de { "Ideen sammeln" } else { "Collect ideas" }.into(),
+                            size: 12,
+                        },
+                    ],
+                },
                 Ch::Added {
                     id: 2,
                     kind: ContentKind::Poll,
@@ -498,6 +525,11 @@ pub fn handle(state: &mut AppState, intent: &UiIntent, now: u64, lang: Lang) {
                 c.content = None;
             }
         }
+        UiIntent::Draw { .. } => notice(
+            state,
+            "Demo: Die Zeichnung wird nicht gesendet",
+            "Demo: the drawing is not sent",
+        ),
         UiIntent::Vote { .. } => notice(
             state,
             "Demo: Die Stimme wird nicht gesendet",

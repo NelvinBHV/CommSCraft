@@ -12,6 +12,16 @@ pub const MAX_REOPEN: usize = 20;
 
 /// What the user asks of the adapter. The interface changes its own state (selection, filters,
 /// drafts) itself; everything that needs the session goes out as an intent.
+/// A whiteboard tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardTool {
+    Pen,
+    Highlighter,
+    Line,
+    Text,
+    Eraser,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiIntent {
     StartDemo,
@@ -249,6 +259,12 @@ pub enum UiIntent {
         key: ConvKey,
         content: i64,
         choice: i64,
+    },
+    /// Drawing on a whiteboard of the meeting content.
+    Draw {
+        key: ConvKey,
+        content: i64,
+        draw: crate::content::Draw,
     },
     /// Persistent chat: connect to the chat server, list our rooms and join them.
     LoadRooms,
@@ -556,6 +572,18 @@ pub struct CommsUi {
     pub(crate) meeting_link: String,
     /// Conversations whose IM area is hidden below the stage.
     pub(crate) im_hidden: BTreeSet<ConvKey>,
+    /// Whiteboards the user opened per conversation.
+    pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
+    /// Conversations whose presented whiteboard the user closed.
+    pub(crate) board_closed: BTreeSet<ConvKey>,
+    pub(crate) board_tool: BoardTool,
+    pub(crate) board_color: [u8; 3],
+    /// The stroke being drawn, in whiteboard units.
+    pub(crate) board_draft: Vec<(f32, f32)>,
+    /// Shapes erased during the current drag (each is asked for once).
+    pub(crate) board_erased: BTreeSet<i64>,
+    /// A text being typed: the whiteboard, where, what.
+    pub(crate) board_typing: Option<(i64, (f32, f32), String)>,
     /// Calls whose IM pane got its first state (hidden unless there were messages).
     pub(crate) im_call_seen: BTreeSet<u32>,
     /// Conversation windows grown by the IM pane (they shrink again when it closes).
@@ -657,6 +685,13 @@ impl CommsUi {
             group_dialog: None,
             meeting_link: String::new(),
             im_hidden: BTreeSet::new(),
+            board_open: std::collections::BTreeMap::new(),
+            board_closed: BTreeSet::new(),
+            board_tool: BoardTool::Pen,
+            board_color: [0, 0, 0],
+            board_draft: Vec::new(),
+            board_erased: BTreeSet::new(),
+            board_typing: None,
             im_call_seen: BTreeSet::new(),
             im_widened: BTreeSet::new(),
             close_tabs_question: false,

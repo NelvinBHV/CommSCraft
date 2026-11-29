@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (reconnecting by itself)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (whiteboard shown and drawn on)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **19** (16 closed or no evidence problem) / **29** (24 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **811 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **817 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | The whiteboard of a meeting in the desktop client: on the conversation's stage beside the IM as in the Windows client (above a smaller video stage in a call), ink, highlighter, lines and text drawn as the server keeps them – added, changed, text edited by deltas, erased, cleared –, and drawn on with pen, highlighter, line, text and eraser, five colours and clearing. The PSOM client keeps the annotations with their properties (bounded) and sends sAddAnnotation, sChangeText, sRemoveAnnotations and sClearAnnotations; `psom::annotation` reads and writes the value formats, which MS-PSOM does not give and which were observed in the lab (the anchor as XML, points relative to it, colours as 0x00BBGGRR, the drawing types, whiteboard units as pixels). The CLI draws with `/draw`. `tested-in-lab` (both ways with the Windows client). PowerPoint slides stay without pictures: shown through the Office Online Server, whose interface MS-PSOM does not give, or as encrypted files without the cipher mode. Version 0.90.38-alpha. |
 | 2026-11-29 | Reconnecting by itself as the Windows client: a connection lost after the sign-in is built anew at growing intervals (5, 15, 30 s, then every minute) with discovery anew – so a client whose VPN goes away signs in again from outside through the Edge – until it works or the user signs out; never after the server rejected the credentials (the account could be locked) or the client version. A network change is noticed within seconds (the route to the server no longer leaves from the connection's address), not only when a keep-alive fails minutes later. "Reconnecting …" with the next attempt is shown meanwhile. A contact list the server hands over while Exchange is not reachable raises no notice. `tested-in-lab` (VPN loss simulated: signed in again through the Access Edge within about 50 s; behind NAT on both sides). Version 0.90.37-alpha. |
 | 2026-11-29 | The options' video page shows the chosen camera live below the choice, as the Windows client does: the preview runs (V4L2, or the Camera portal in the Flatpak, about 15 pictures a second) only while the page is open and starts anew when another camera is chosen. `tested-in-lab`. Version 0.90.36-alpha. |
 | 2026-11-29 | The media relay of the client's own network comes first: inside the company network the intranet relay, outside it the internet relay (Autodiscover's access location). Before, the internet relay always came first; inside, its name can resolve to an internal host that runs no relay, and the allocations failed (calls then went without a relay). `tested-in-lab` (inside: no failed allocation; outside behind NAT on both sides: call with media both ways). Version 0.90.35-alpha. |

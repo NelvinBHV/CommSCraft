@@ -737,6 +737,13 @@ impl DesktopApp {
                 content,
                 choice,
             }),
+            UiIntent::Draw { key, content, draw } => {
+                session_of(key).map(|session| ToWorker::Draw {
+                    session,
+                    content,
+                    draw,
+                })
+            }
             UiIntent::AcceptInvitation { index } => {
                 if index < state.invitations.len() {
                     let inv = state.invitations.remove(index);
