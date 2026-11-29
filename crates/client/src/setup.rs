@@ -217,6 +217,11 @@ pub fn autodiscover(
                     "autodiscover: access location {:?}",
                     o.access_location
                 ));
+                // The media relay to try first follows where the client is (calls::relay_from).
+                crate::calls::OUTSIDE.store(
+                    o.access_location == Some(d::AccessLocation::External),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 outcome = Some(o);
                 break;
             }

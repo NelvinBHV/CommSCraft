@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (cameras by their names; camera access asked at start)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (media relay of the own network)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).

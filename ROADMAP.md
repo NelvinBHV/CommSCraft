@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (cameras by their names; camera access asked at start)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (media relay of the own network)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **19** (16 closed or no evidence problem) / **29** (24 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **807 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **808 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | The media relay of the client's own network comes first: inside the company network the intranet relay, outside it the internet relay (Autodiscover's access location). Before, the internet relay always came first; inside, its name can resolve to an internal host that runs no relay, and the allocations failed (calls then went without a relay). `tested-in-lab` (inside: no failed allocation; outside behind NAT on both sides: call with media both ways). Version 0.90.35-alpha. |
 | 2026-11-29 | Cameras as in the Windows client: the video page offers the cameras by the names their makers gave them (USB interface names from `/sys/class/video4linux`, one entry per camera, infrared cameras left out) instead of a device file; without a choice the first camera; in the Flatpak the chosen camera is opened through the Camera portal (its node found by `object.path`), and the portal is asked once the window first has the focus (GNOME shows its access dialog only for the focused program) so that a video call finds the camera ready. A publication conflict (409) that the session retries with the server's current version no longer shows a notice. `tested-in-lab` (camera list, the portal opening the chosen camera). Version 0.90.34-alpha. |
 | 2026-11-29 | No trust question any more, as with the Windows client in an organisation: servers the user's own Autodiscover names over verified HTTPS are trusted without asking and remembered for the account, so is the Exchange server a colleague of the own SIP domain names in the contact card; an address from an external contact is never used (the sign-in never goes outside the organisation). `tested-offline`. Version 0.90.33-alpha. |
 | 2026-11-29 | Sound devices as in the Windows client: speaker, microphone and ringer each the system's default or one device by the name the desktop shows (PipeWire's `node.description`, new crate `audio-devices`, ALSA list as fallback); a stream reaches the chosen device through the PipeWire ALSA plugin's `NODE` argument, so the choice applies to CommSCraft only and the system's default devices stay; ringtone and alert sounds play on the ringer device. The Flatpak may reach the PipeWire socket for this. `tested-in-lab` (device list, capture and playback on the chosen device, defaults unchanged). Version 0.90.32-alpha. |
