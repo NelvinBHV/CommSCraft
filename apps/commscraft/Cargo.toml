@@ -14,6 +14,8 @@ commscraft-audio-alsa = { path = "../../crates/audio-alsa" }
 commscraft-client = { path = "../../crates/client" }
 # Sharing the own screen: the ScreenCast portal and PipeWire (function 43).
 commscraft-screen-capture = { path = "../../crates/screen-capture" }
+# The computer's cameras by their names (V4L2 devices).
+commscraft-video-ffmpeg = { path = "../../crates/video-ffmpeg" }
 commscraft-conf = { path = "../../crates/conf" }
 commscraft-dlx = { path = "../../crates/dlx" }
 commscraft-gssapi = { path = "../../crates/gssapi" }

@@ -576,6 +576,8 @@ pub struct CommsUi {
     reopened: bool,
     /// The sound devices the desktop offers: (ALSA name, label).
     pub audio_devices: Vec<AudioDevice>,
+    /// The cameras for the options: (V4L2 device, the maker's name).
+    pub cameras: Vec<(String, String)>,
     /// The schedule dialog: the meeting changed (its ID) or a new one, subject, minutes, access.
     pub(crate) meeting_dialog: Option<MeetingDialog>,
     /// Distribution groups whose members were asked for.
@@ -662,6 +664,7 @@ impl CommsUi {
             ask_audio_next: false,
             reopened: false,
             audio_devices: Vec::new(),
+            cameras: Vec::new(),
             meeting_dialog: None,
             expanded_groups: BTreeSet::new(),
             windows: Vec::new(),

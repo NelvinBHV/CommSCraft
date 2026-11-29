@@ -608,3 +608,55 @@ fn camera_yuyv_frame_to_i420() {
     assert_eq!((p.width, p.height), (32, 24));
     assert!(c.convert(63, h, stride, Rgb4::Yuyv, &data).is_err());
 }
+
+/// One entry per camera (index 0), named by the USB interface, else the product, else V4L2;
+/// infrared cameras are left out.
+#[test]
+fn cameras_from_sysfs() {
+    let root = std::env::temp_dir().join(format!("cs-v4l-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let node = |n: u32, index: &str, interface: Option<&str>, product: Option<&str>, name: &str| {
+        let d = root.join(format!("video{n}"));
+        let dev = d.join("device");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(d.join("index"), format!("{index}\n")).unwrap();
+        std::fs::write(d.join("name"), format!("{name}\n")).unwrap();
+        if let Some(i) = interface {
+            std::fs::write(dev.join("interface"), format!("{i}\n")).unwrap();
+        }
+        if let Some(p) = product {
+            std::fs::write(d.join("product"), format!("{p}\n")).unwrap();
+            // `device/../product` resolves to the node directory here.
+        }
+    };
+    node(
+        0,
+        "0",
+        Some("Lenovo Performance RGB Camera"),
+        None,
+        "Lenovo Performance Camera: Leno",
+    );
+    node(1, "1", Some("Lenovo Performance RGB Camera"), None, "meta");
+    node(
+        2,
+        "0",
+        Some("Lenovo Performance IR Camera"),
+        None,
+        "Lenovo Performance Camera: Leno",
+    );
+    node(10, "0", None, None, "Virtual\u{1b}Cam");
+    let list = cameras_in(&root);
+    let got: Vec<(&str, &str)> = list
+        .iter()
+        .map(|c| (c.path.as_str(), c.label.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("/dev/video0", "Lenovo Performance RGB Camera"),
+            ("/dev/video10", "VirtualCam"),
+        ]
+    );
+    assert!(cameras_in(&root.join("missing")).is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}

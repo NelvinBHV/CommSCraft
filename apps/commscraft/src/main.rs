@@ -828,6 +828,7 @@ impl DesktopApp {
         self.ui.logo = logo;
         self.ui.prefs = kept;
         self.ui.audio_devices = desktop::sound_devices();
+        self.ui.cameras = desktop::cameras();
         self.ui.set_emoticon_images(emoticon_pictures());
         self.ui.set_view(view);
         self.worker = None;
@@ -1237,6 +1238,7 @@ fn main() {
     let mut first = Some(move |cc: &eframe::CreationContext<'_>| -> DesktopApp {
         let mut ui = CommsUi::new(lang, offset);
         ui.audio_devices = desktop::sound_devices();
+        ui.cameras = desktop::cameras();
         if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
             for d in &ui.audio_devices {
                 let what = match (d.playback, d.capture) {
@@ -1276,7 +1278,15 @@ fn main() {
             close_at: None,
             frames: 0,
             shot_rx: None,
-            audio_test: std::sync::mpsc::channel(),
+            audio_test: {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = cc.egui_ctx.clone();
+                desktop::request_camera_access(
+                    tx.clone(),
+                    std::sync::Arc::new(move || ctx.request_repaint()),
+                );
+                (tx, rx)
+            },
             shot_since: None,
             worker: None,
             worker_done: false,
