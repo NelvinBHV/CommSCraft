@@ -2747,9 +2747,8 @@ impl<R: Random> Engine<R> {
             let handled = p.purpose == Purpose::Ignore
                 || (code == 481
                     && matches!(p.purpose, Purpose::Subscribe(_) | Purpose::Refresh(_)));
-            if !handled {
-                self.on_diagnostics(&p.request, resp, code, progress, now, out);
-            }
+            // A 409 the session retries with the server's current version (PR-05) is handled
+            // too: only a conflict it gives up on reaches the user.
             if code == 409 {
                 if let Some(retry) = self.on_conflict(&p, resp) {
                     match retry {
@@ -2768,6 +2767,9 @@ impl<R: Random> Engine<R> {
                     }
                     return;
                 }
+            }
+            if !handled {
+                self.on_diagnostics(&p.request, resp, code, progress, now, out);
             }
             // PV-11: an error response of the focus factory may carry the C3P answer with the
             // reason (example §4.3: 404 with conferenceDoesNotExist).
