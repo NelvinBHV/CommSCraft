@@ -203,6 +203,9 @@ async fn signals(conn: &zbus::Connection, ids: &Ids, tx: &Sender<Reply>) {
 #[derive(Clone)]
 pub struct UiState {
     pub last_frame_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// The session of the conversation in front in a focused window (`NO_SESSION`: none). As
+    /// in the Windows client, a new message alerts unless its conversation is that one.
+    pub seen_session: Arc<std::sync::atomic::AtomicU64>,
     pub messages_quiet: Arc<std::sync::atomic::AtomicBool>,
     /// "Notifications off" in the notification area icon's menu: no notifications for
     /// messages and invitations (calls still ring and show).
@@ -211,6 +214,16 @@ pub struct UiState {
 
 /// A window that drew no frame for this long is taken as not seen (design).
 const UNSEEN_MS: u64 = 3000;
+
+/// No conversation in front in a focused window.
+pub const NO_SESSION: u64 = u64::MAX;
+
+/// Whether the user sees this session's conversation: the window drew a frame lately and the
+/// conversation is the one in front in a focused window. Frames alone do not tell: presence
+/// updates repaint the windows all the time while they lie behind others (many contacts).
+fn conversation_seen(last_frame_ms: u64, now_ms: u64, seen_session: u64, session: u32) -> bool {
+    now_ms.saturating_sub(last_frame_ms) < UNSEEN_MS && seen_session == u64::from(session)
+}
 
 /// What a notification of the worker is about.
 #[derive(Clone)]
@@ -271,12 +284,14 @@ impl WorkerNotes {
         }
     }
 
-    fn ui_seen(&self) -> bool {
-        let last = self
-            .ui
-            .last_frame_ms
-            .load(std::sync::atomic::Ordering::Relaxed);
-        now_ms().saturating_sub(last) < UNSEEN_MS
+    fn seen(&self, session: u32) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        conversation_seen(
+            self.ui.last_frame_ms.load(Relaxed),
+            now_ms(),
+            self.ui.seen_session.load(Relaxed),
+            session,
+        )
     }
 
     fn show(
@@ -368,7 +383,7 @@ impl WorkerNotes {
                 sender: Some(sender),
                 text,
                 ..
-            } if !self.ui_seen()
+            } if !self.seen(*session)
                 && !self
                     .ui
                     .messages_quiet
@@ -468,3 +483,27 @@ pub fn now_ms() -> u64 {
 
 /// The action of clicking a notification itself (Desktop Notifications Specification).
 pub const DEFAULT_ACTION: &str = "default";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A message alert shows unless its conversation is in front in a focused window that
+    /// drew lately.
+    #[test]
+    fn seen_needs_the_conversation_in_front() {
+        assert!(conversation_seen(10_000, 11_000, 7, 7));
+        assert!(
+            !conversation_seen(10_000, 11_000, 8, 7),
+            "another conversation in front"
+        );
+        assert!(
+            !conversation_seen(10_000, 11_000, NO_SESSION, 7),
+            "no window focused"
+        );
+        assert!(
+            !conversation_seen(10_000, 20_000, 7, 7),
+            "no frame for long: hidden"
+        );
+    }
+}

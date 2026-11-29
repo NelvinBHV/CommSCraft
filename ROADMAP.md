@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (title bar on GNOME/Wayland)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (message notifications)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | Desktop notifications for new messages as in the Windows client: a message alerts unless its conversation is the one in front in a focused window (also the tab in front of the tabbed window). Before, a window that had drawn a frame in the last three seconds counted as seen – with many contacts presence updates repaint it all the time, so behind other windows no message alerted. `tested-offline`. Version 0.90.30-alpha. |
 | 2026-11-28 | The window's title bar on Wayland desktops without server-side decorations (GNOME): winit's Adwaita-style client-side decorations instead of its plain fallback frame (the winit feature was left out with eframe's default features); the title in the system's fonts (FreeType, Fontconfig). Seen by the owner. Version 0.90.29-alpha. |
 | 2026-11-28 | Contact photos outside the company network: Exchange Autodiscover follows an HTTP 302 to an HTTPS location and asks the `_autodiscover._tcp` SRV records last (MS-OXDSCLI, MS-OXWSADISC, MS-OXDISCO); the Exchange address contacts publish in their contactCard photo (MS-PRES, Microsoft Support KB4484501) is used when Autodiscover finds none – outside the SIP domain only after the user trusts it in a dialog; an unreachable address is left out for ten minutes; the UCWA photo is asked once more without a size. Diagnosis switches `COMMSCRAFT_PHOTOS_NO_UCWA`, `COMMSCRAFT_UCWA_MIN_VERSION` and a log line per contactCard photo. `tested-offline`, `tested-in-lab` (lab with an external Exchange reverse proxy). Version 0.90.28-alpha. |
 | 2026-11-28 | Sharing the own screen or a window in meetings: an INVITE to the conference's application sharing MCU in the sharer role with the screen video line (MS-CONFAS CS-01 … CS-03, video-based as in 1:1); in the desktop client from the Present menu, as a call of its own with "stop presenting". `tested-offline` (the lab run needs the owner at the desktop's screen dialog). Version 0.90.27-alpha. |

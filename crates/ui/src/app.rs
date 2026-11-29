@@ -707,6 +707,41 @@ impl CommsUi {
         self.selected_conv
     }
 
+    /// The session of the conversation the user is looking at: the one shown in a window that
+    /// has the focus and is not minimized (the tab in front in the tabbed window). `None` while
+    /// no conversation window has the focus – a new message then gets a desktop notification,
+    /// as also for every conversation not in front.
+    pub fn seen_session(&self, ctx: &egui::Context) -> Option<u32> {
+        let focused = |id: egui::ViewportId| {
+            ctx.input_for(id, |i| {
+                i.viewport().focused == Some(true) && i.viewport().minimized != Some(true)
+            })
+        };
+        let session = |k: ConvKey| self.state.conversation(k).and_then(|c| c.session);
+        let convs = || {
+            self.windows.iter().filter_map(|w| match w {
+                Win::Conv(k) => Some(*k),
+                _ => None,
+            })
+        };
+        if ctx.embed_viewports() {
+            return focused(egui::ViewportId::ROOT)
+                .then_some(self.selected_conv)
+                .flatten()
+                .and_then(session);
+        }
+        if self.prefs.tabbed_conversations {
+            return focused(egui::ViewportId::from_hash_of("conversations"))
+                .then_some(self.selected_conv)
+                .flatten()
+                .filter(|k| convs().any(|c| c == *k))
+                .and_then(session);
+        }
+        convs()
+            .find(|k| focused(egui::ViewportId::from_hash_of(("conv", k.0))))
+            .and_then(session)
+    }
+
     /// Opens (or brings forward) the window of a conversation.
     pub fn select_conversation(&mut self, key: ConvKey) {
         self.view = View::Chats;
