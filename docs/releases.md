@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-11-21 · **Change:** major (release procedure and version scheme)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-11-29 · **Change:** major (beta, native packages)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -12,7 +12,7 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 - parity = sum ÷ counted functions, in whole percent;
 - version **0.‹parity›.‹patch›** – the patch number counts releases at the same parity;
 - **1.0.0** is reserved for full parity verified on authorized servers;
-- the suffix **-alpha** stays while nothing is `verified-interoperable`.
+- the suffix says the stage: **-alpha** up to 0.91.0, **-beta** since 0.91.1 (the owner's choice: real releases, no longer marked as pre-releases on GitHub); 1.0.0 needs verification on authorized servers.
 
 `python3 scripts/parity.py` prints the measurement, `--version` the version core.
 
@@ -21,8 +21,29 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    `packaging/flatpak/io.github.NelvinBHV.CommSCraft.metainfo.xml`) in a pull request.
 2. Tag `v‹version›` on `main`; the `flatpak` workflow (read-only, free runner) builds
    `CommSCraft.flatpak` as an artifact.
-3. Create the GitHub release (pre-release while `-alpha`) with the notes and attach the bundle
-   and `components.txt` (the runtime, FFmpeg extension and bundled native builds of this release).
+3. The `linux-packages` workflow (read-only, the free `ubuntu-latest` runner with the
+   distributions as containers) builds the native packages as artifacts.
+4. Create the GitHub release (a regular release since the beta; pre-releases up to 0.91.0) with the
+   notes and attach the Flatpak bundle, the native packages, `components.txt` and
+   `SHA256SUMS.txt`.
+
+## Native packages (x86_64)
+Each is built in the distribution's own container against its own libraries, because the binaries
+link FFmpeg, ALSA, PipeWire, Kerberos, FreeType and Fontconfig, whose versions differ between
+distributions ([`packaging/linux/`](../packaging/linux/)):
+
+| File | For | Install |
+|---|---|---|
+| `commscraft-‹version›-debian13-x86_64.deb` | Debian 13 | `sudo apt install ./commscraft-….deb` |
+| `commscraft-‹version›-ubuntu24.04-x86_64.deb`, `…-ubuntu26.04-…` | Ubuntu 24.04 LTS, 26.04 LTS | `sudo apt install ./commscraft-….deb` |
+| `commscraft-‹version›-fedora‹N›-x86_64.rpm` | Fedora (current release) | `sudo dnf install ./commscraft-….rpm` |
+| `commscraft-‹version›-opensuse-tumbleweed-x86_64.rpm` | openSUSE Tumbleweed | `sudo zypper install ./commscraft-….rpm` |
+| `commscraft-‹version›-arch-x86_64.pkg.tar.zst` | Arch Linux | `sudo pacman -U commscraft-….pkg.tar.zst` |
+
+The packages contain the desktop client, `commscraft-cli`, the desktop entry, AppStream data and
+icons. They contain no FFmpeg: H.264 comes from the distribution (Fedora's and openSUSE's own
+FFmpeg leave H.264 out; RPM Fusion or Packman provide it). Spell checking uses the distribution's
+Hunspell dictionaries (recommended, not required). Checksums: `sha256sum -c SHA256SUMS.txt`.
 
 ## Flatpak
 - The Rust crates are built offline from checksum-verified sources that

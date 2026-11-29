@@ -1,0 +1,91 @@
+# Native Linux packages for a release, built per distribution in its own container against its
+# own libraries (the binaries link FFmpeg, ALSA, PipeWire, Kerberos, FreeType and Fontconfig,
+# whose sonames differ between distributions). x86_64 only. Free GitHub-hosted runner only
+# (ubuntu-latest with containers). Read-only: the packages are workflow artifacts that the
+# maintainer attaches to the GitHub release together with SHA256SUMS.txt (issue #92).
+name: linux-packages
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/linux/**", ".github/workflows/linux-packages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-packages-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # The craft-fonts faces are required in a release (apps/commscraft/build.rs); the same pinned
+  # commit as the Flatpak manifest.
+  CRAFT_FONTS_COMMIT: 26a79230872f9b2acd3dd68500677e294350ab94
+jobs:
+  package:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:13", format: deb, family: apt }
+          - { image: "ubuntu:24.04", format: deb, family: apt }
+          - { image: "ubuntu:26.04", format: deb, family: apt }
+          - { image: "fedora:latest", format: rpm, family: dnf }
+          - { image: "opensuse/tumbleweed", format: rpm, family: zypper }
+          - { image: "archlinux:latest", format: arch, family: pacman }
+    container: ${{ matrix.image }}
+    steps:
+      - name: Build tools and libraries
+        run: |
+          case "${{ matrix.family }}" in
+          apt)
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -q
+            apt-get install -y -q --no-install-recommends ca-certificates curl git build-essential \
+              pkg-config clang libclang-dev dpkg-dev libasound2-dev libavcodec-dev libavformat-dev \
+              libavdevice-dev libavutil-dev libswscale-dev libkrb5-dev libpipewire-0.3-dev \
+              libfreetype-dev libfontconfig-dev ;;
+          dnf)
+            dnf -y install ca-certificates curl git gcc gcc-c++ make pkgconf-pkg-config clang \
+              clang-devel rpm-build alsa-lib-devel ffmpeg-free-devel krb5-devel pipewire-devel \
+              freetype-devel fontconfig-devel ;;
+          zypper)
+            zypper --non-interactive install ca-certificates curl git gcc gcc-c++ make tar gzip \
+              pkg-config clang clang-devel rpm-build alsa-devel ffmpeg-7-libavcodec-devel \
+              ffmpeg-7-libavformat-devel ffmpeg-7-libavdevice-devel ffmpeg-7-libavutil-devel \
+              ffmpeg-7-libswscale-devel krb5-devel pipewire-devel freetype2-devel fontconfig-devel ;;
+          pacman)
+            pacman -Syu --noconfirm --needed base-devel git curl clang ffmpeg alsa-lib krb5 \
+              pipewire freetype2 fontconfig
+            useradd -m builder ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Rust (stable, as the CI)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain stable
+          # Not through GITHUB_PATH: an image without its own PATH (openSUSE) would then get
+          # only this directory; the build step loads ~/.cargo/env instead.
+      - name: craft-fonts
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-fonts.git /tmp/craft-fonts
+          git -C /tmp/craft-fonts checkout --detach "$CRAFT_FONTS_COMMIT"
+      - name: Build
+        env:
+          CRAFT_FONTS_DIR: /tmp/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: |
+          . "$HOME/.cargo/env"
+          cargo build --release --locked -p commscraft -p commscraft-cli
+      - name: Package
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          sh packaging/linux/package.sh "${{ matrix.format }}" "$version" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-package-${{ strategy.job-index }}
+          path: dist/*
+          if-no-files-found: error
