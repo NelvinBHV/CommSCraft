@@ -203,6 +203,9 @@ async fn signals(conn: &zbus::Connection, ids: &Ids, tx: &Sender<Reply>) {
 #[derive(Clone)]
 pub struct UiState {
     pub last_frame_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// The session of the conversation in front in a focused window (`NO_SESSION`: none). As
+    /// in the Windows client, a new message alerts unless its conversation is that one.
+    pub seen_session: Arc<std::sync::atomic::AtomicU64>,
     pub messages_quiet: Arc<std::sync::atomic::AtomicBool>,
     /// "Notifications off" in the notification area icon's menu: no notifications for
     /// messages and invitations (calls still ring and show).
@@ -211,6 +214,19 @@ pub struct UiState {
 
 /// A window that drew no frame for this long is taken as not seen (design).
 const UNSEEN_MS: u64 = 3000;
+
+/// Most 1:1 conversations whose peer is kept for message notifications (design).
+const MAX_PEERS: usize = 1000;
+
+/// No conversation in front in a focused window.
+pub const NO_SESSION: u64 = u64::MAX;
+
+/// Whether the user sees this session's conversation: the window drew a frame lately and the
+/// conversation is the one in front in a focused window. Frames alone do not tell: presence
+/// updates repaint the windows all the time while they lie behind others (many contacts).
+fn conversation_seen(last_frame_ms: u64, now_ms: u64, seen_session: u64, session: u32) -> bool {
+    now_ms.saturating_sub(last_frame_ms) < UNSEEN_MS && seen_session == u64::from(session)
+}
 
 /// What a notification of the worker is about.
 #[derive(Clone)]
@@ -244,6 +260,8 @@ pub struct WorkerNotes {
     kinds: HashMap<u32, (bool, bool)>,
     /// The callers of ringing calls.
     callers: HashMap<u32, String>,
+    /// The peers of 1:1 conversations (their messages carry no sender of their own).
+    peers: HashMap<u32, String>,
 }
 
 fn short(uri: &str) -> String {
@@ -268,15 +286,18 @@ impl WorkerNotes {
             next: 1,
             kinds: HashMap::new(),
             callers: HashMap::new(),
+            peers: HashMap::new(),
         }
     }
 
-    fn ui_seen(&self) -> bool {
-        let last = self
-            .ui
-            .last_frame_ms
-            .load(std::sync::atomic::Ordering::Relaxed);
-        now_ms().saturating_sub(last) < UNSEEN_MS
+    fn seen(&self, session: u32) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        conversation_seen(
+            self.ui.last_frame_ms.load(Relaxed),
+            now_ms(),
+            self.ui.seen_session.load(Relaxed),
+            session,
+        )
     }
 
     fn show(
@@ -363,23 +384,53 @@ impl WorkerNotes {
                     false,
                 );
             }
+            AppEvent::ConversationStarted { session, peer, .. } => {
+                if self.peers.len() < MAX_PEERS {
+                    self.peers.insert(*session, peer.clone());
+                }
+            }
+            AppEvent::ConversationEnded { session } => {
+                self.peers.remove(session);
+            }
             AppEvent::Text {
                 session,
-                sender: Some(sender),
+                sender,
                 text,
                 ..
-            } if !self.ui_seen()
-                && !self
+            } => {
+                // 1:1 messages carry no sender of their own: the conversation's peer sent it.
+                let Some(who) = sender.clone().or_else(|| self.peers.get(session).cloned()) else {
+                    return;
+                };
+                let verbose = std::env::var_os("COMMSCRAFT_VERBOSE").is_some();
+                let quiet = self
                     .ui
                     .messages_quiet
-                    .load(std::sync::atomic::Ordering::Relaxed) =>
-            {
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if self.seen(*session) || quiet {
+                    if verbose {
+                        // Diagnosis: why a message raised no notification.
+                        let why = if quiet {
+                            "message alerts are off or quiet"
+                        } else {
+                            "its conversation is in front in a focused window"
+                        };
+                        eprintln!(
+                            "notification: none for the message from {} ({why})",
+                            short(&who)
+                        );
+                    }
+                    return;
+                }
+                if verbose {
+                    eprintln!("notification: message from {}", short(&who));
+                }
                 let session = *session;
                 // One notification per conversation: the newest message replaces the last.
                 self.close_where(|a| matches!(a, About::Text(s) if *s == session));
                 self.show(
                     About::Text(session),
-                    short(sender),
+                    short(&who),
                     text.clone(),
                     vec![(DEFAULT_ACTION, t.open)],
                     false,
@@ -468,3 +519,27 @@ pub fn now_ms() -> u64 {
 
 /// The action of clicking a notification itself (Desktop Notifications Specification).
 pub const DEFAULT_ACTION: &str = "default";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A message alert shows unless its conversation is in front in a focused window that
+    /// drew lately.
+    #[test]
+    fn seen_needs_the_conversation_in_front() {
+        assert!(conversation_seen(10_000, 11_000, 7, 7));
+        assert!(
+            !conversation_seen(10_000, 11_000, 8, 7),
+            "another conversation in front"
+        );
+        assert!(
+            !conversation_seen(10_000, 11_000, NO_SESSION, 7),
+            "no window focused"
+        );
+        assert!(
+            !conversation_seen(10_000, 20_000, 7, 7),
+            "no frame for long: hidden"
+        );
+    }
+}

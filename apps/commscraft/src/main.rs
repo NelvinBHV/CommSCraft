@@ -1056,6 +1056,13 @@ impl eframe::App for DesktopApp {
             self.ctx = Some(ctx.clone());
         }
         self.pump_session();
+        let seen = self
+            .ui
+            .seen_session(&ctx)
+            .map_or(notify::NO_SESSION, u64::from);
+        self.notes_ui
+            .seen_session
+            .store(seen, std::sync::atomic::Ordering::Relaxed);
         self.notes_tick();
         self.spell_tick();
         self.idle_tick();
@@ -1263,6 +1270,9 @@ fn main() {
             tray_control: tray_control.clone(),
             notes_ui: notify::UiState {
                 last_frame_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                seen_session: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
+                    notify::NO_SESSION,
+                )),
                 messages_quiet: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 muted: tray_control.muted.clone(),
             },
