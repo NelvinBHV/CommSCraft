@@ -18,6 +18,9 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=pulseaudio
+  # PipeWire for the sound devices by their real names and for sending a call's sound to the
+  # chosen device only (the PipeWire ALSA plugin's NODE argument); the defaults stay.
+  - --filesystem=xdg-run/pipewire-0
   # GPU only (VA-API); the camera comes through the Camera portal and PipeWire (issue #257).
   - --device=dri
   # Keyring (Secret Service), idle time for the status automation.

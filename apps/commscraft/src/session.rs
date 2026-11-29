@@ -149,6 +149,8 @@ pub enum ToWorker {
         message_style: commscraft_im::html::Style,
         /// The microphone when it is another device (empty: the same).
         mic_device: String,
+        /// The device that rings and plays the alerts (empty: the default).
+        ring_device: String,
         /// The user's location (published with the presence).
         location: String,
     },
@@ -2720,10 +2722,12 @@ impl Session {
                 save_history,
                 audio_device,
                 mic_device,
+                ring_device,
                 message_style,
                 location,
             } => {
                 self.save_history = save_history;
+                self.cues.set_device(ring_device);
                 self.audio_device = audio_device;
                 self.mic_device = mic_device;
                 self.v.camera = if camera.is_empty() {

@@ -207,7 +207,7 @@ fn page_ui(
     p: &mut Prefs,
     me: &str,
     caps: &crate::model::Capabilities,
-    devices: &[(String, String)],
+    devices: &[crate::app::AudioDevice],
 ) {
     let ni = Reason::NotImplemented;
     match page {
@@ -344,46 +344,44 @@ fn page_ui(
         }),
         8 => group(ui, pal, t.opt_audio, |ui| {
             note(ui, pal, t.audio_devices_body);
-            // Speaker and microphone, each the system's default (PipeWire) or a device ALSA
-            // names, as on the Windows client's audio device page.
-            let pick = |ui: &mut Ui, label: &str, value: &mut String, kind: &str, id: &str| {
+            // Speaker, microphone and ringer as on the Windows client's audio device page:
+            // each the system's default or one device by the name the desktop shows; the
+            // choice applies to CommSCraft only (the system's defaults stay).
+            let pick = |ui: &mut Ui, label: &str, value: &mut String, capture: bool, id: &str| {
                 let current = if value.is_empty() {
                     t.audio_default.to_string()
                 } else {
                     devices
                         .iter()
-                        .find(|(n, _)| n == value)
-                        .map_or(value.clone(), |(_, l)| l.clone())
+                        .find(|d| d.name == *value)
+                        .map_or(value.clone(), |d| d.label.clone())
                 };
-                ui.horizontal(|ui| {
-                    let name = ui.label(label);
-                    egui::ComboBox::from_id_salt(id)
-                        .selected_text(current)
-                        .width(320.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(value, String::new(), t.audio_default);
-                            for (name, l) in devices.iter().filter(|(_, l)| l.contains(kind)) {
-                                ui.selectable_value(value, name.clone(), l);
-                            }
-                        })
-                        .response
-                        .labelled_by(name.id);
-                });
+                let name = ui.label(label);
+                egui::ComboBox::from_id_salt(id)
+                    .selected_text(current)
+                    .width(360.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(value, String::new(), t.audio_default);
+                        for d in devices
+                            .iter()
+                            .filter(|d| if capture { d.capture } else { d.playback })
+                        {
+                            ui.selectable_value(value, d.name.clone(), &d.label);
+                        }
+                    })
+                    .response
+                    .labelled_by(name.id);
+                ui.end_row();
             };
-            pick(
-                ui,
-                t.opt_speaker,
-                &mut p.audio_device,
-                "playback",
-                "speaker",
-            );
-            pick(
-                ui,
-                t.opt_microphone,
-                &mut p.mic_device,
-                "capture",
-                "microphone",
-            );
+            egui::Grid::new("audio-devices")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    pick(ui, t.opt_speaker, &mut p.audio_device, false, "speaker");
+                    pick(ui, t.opt_microphone, &mut p.mic_device, true, "microphone");
+                    pick(ui, t.opt_ringer, &mut p.ring_device, false, "ringer");
+                });
+            note(ui, pal, t.audio_next_call);
         }),
         9 => group(ui, pal, t.opt_video, |ui| {
             ui.label(t.opt_camera);

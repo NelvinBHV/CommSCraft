@@ -115,11 +115,17 @@ fn read_wav(path: &str) -> Result<tones::Pcm, String> {
     tones::parse_wav(&data).map_err(|e| e.to_string())
 }
 
-/// A playback stream for an alert: at the masters' rate if the device has it.
-fn open_alert() -> Option<(alsa::Playback, u32)> {
+/// A playback stream for an alert on `device` (empty: the system's default): at the masters'
+/// rate if the device has it.
+fn open_alert(device: &str) -> Option<(alsa::Playback, u32)> {
     ALERT_RATES.iter().find_map(|&rate| {
         alsa::Playback::open(&alsa::Config {
             rate,
+            device: if device.is_empty() {
+                alsa::Config::default().device
+            } else {
+                device.to_string()
+            },
             ..alsa::Config::default()
         })
         .ok()
@@ -133,6 +139,9 @@ pub struct Cues {
     hold: Option<Sound>,
     last_notify: Option<u64>,
     ringing: BTreeMap<u32, Arc<AtomicBool>>,
+    /// The device that rings and plays the alerts (empty: the system's default), as the
+    /// Windows client's "Ringer".
+    device: String,
 }
 
 impl Cues {
@@ -162,8 +171,14 @@ impl Cues {
             ),
             last_notify: None,
             ringing: BTreeMap::new(),
+            device: String::new(),
         };
         (cues, notices)
+    }
+
+    /// The device that rings and plays the alerts (an ALSA name; empty: the default).
+    pub fn set_device(&mut self, device: String) {
+        self.device = device;
     }
 
     /// Music on hold for a call we put on hold – none in a meeting: it would play into the
@@ -183,8 +198,9 @@ impl Cues {
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.ringing.insert(call, stop.clone());
+        let device = self.device.clone();
         std::thread::spawn(move || {
-            let Some((mut out, rate)) = open_alert() else {
+            let Some((mut out, rate)) = open_alert(&device) else {
                 return;
             };
             let frame = out.frame_samples();
@@ -220,8 +236,9 @@ impl Cues {
             return;
         }
         self.last_notify = Some(now_ms);
+        let device = self.device.clone();
         std::thread::spawn(move || {
-            let Some((mut out, rate)) = open_alert() else {
+            let Some((mut out, rate)) = open_alert(&device) else {
                 return;
             };
             let samples = sound.once_at(rate);
@@ -299,6 +316,7 @@ mod tests {
             hold: Some(test_sound(false, 100)),
             last_notify: None,
             ringing: BTreeMap::new(),
+            device: String::new(),
         }
     }
 
