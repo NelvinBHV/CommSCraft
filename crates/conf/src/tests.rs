@@ -809,7 +809,6 @@ fn meeting_extras() {
         admission: Admission::ClosedAuthenticated,
         extras: Extras {
             autopromote: Some(0),
-            pstn_lobby_bypass: Some(true),
             locked: Some(true),
             users: vec![
                 ("sip:bob@contoso.com".into(), true),
@@ -819,7 +818,7 @@ fn meeting_extras() {
         },
     };
     let x = schedule_conference(1, "sip:alice@contoso.com", ff, &spec).unwrap();
-    assert!(x.contains("<msci:admission-policy>closedAuthenticated</msci:admission-policy><cis:separator xmlns:cis=\"urn:ietf:params:xml:ns:conference-info-separator\"/><cis:separator xmlns:cis=\"urn:ietf:params:xml:ns:conference-info-separator\"/><msci:autopromote>0</msci:autopromote><msci:pstn-lobby-bypass>true</msci:pstn-lobby-bypass></ci:conference-description><ci:conference-state><ci:locked>true</ci:locked></ci:conference-state><ci:users><ci:user entity=\"sip:bob@contoso.com\"><ci:roles><ci:entry>presenter</ci:entry></ci:roles></ci:user><ci:user entity=\"sip:carol@contoso.com\"><ci:roles><ci:entry>attendee</ci:entry></ci:roles></ci:user></ci:users><msci:conference-view>"), "{x}");
+    assert!(x.contains("<msci:admission-policy>closedAuthenticated</msci:admission-policy><cis:separator xmlns:cis=\"urn:ietf:params:xml:ns:conference-info-separator\"/><cis:separator xmlns:cis=\"urn:ietf:params:xml:ns:conference-info-separator\"/><msci:autopromote>0</msci:autopromote></ci:conference-description><ci:conference-state><ci:locked>true</ci:locked></ci:conference-state><ci:users><ci:user entity=\"sip:bob@contoso.com\"><ci:roles><ci:entry>presenter</ci:entry></ci:roles></ci:user><ci:user entity=\"sip:carol@contoso.com\"><ci:roles><ci:entry>attendee</ci:entry></ci:roles></ci:user></ci:users><msci:conference-view>"), "{x}");
     assert!(commscraft_xml::parse(&x, &commscraft_xml::Limits::default()).is_ok());
     spec.extras
         .users
@@ -890,46 +889,13 @@ fn language_tags() {
     }
 }
 
-/// CA-21 ([MS-CONFAV] §2.2.3.4, example §4.4, p. 59) and CA-23 ([MS-CONFBAS] §2.2.3.15;
-/// [MS-CONFAV] §2.2.3.1): the announcements command and the audio dial-out of a phone number;
-/// only phone URIs are dialled out.
+/// CA-21 ([MS-CONFAV] §2.2.3.4, example §4.4, p. 59): the announcements command.
 #[test]
-fn announcements_and_phone_dial_out() {
+fn announcements() {
     let focus = "sip:bob@fabrikam.com;gruu;opaque=app:conf:focus:id:YAZ75GMP";
     let av = "sip:bob@fabrikam.com;gruu;opaque=app:conf:audio-video:id:YAZ75GMP";
     let a = modify_conference_announcements(7, "sip:bob@fabrikam.com", focus, av, true).unwrap();
     assert!(a.contains(&format!("<modifyConferenceAnnouncements mscp:mcuUri=\"{av}\"><conferenceKeys confEntity=\"{focus}\"/><enabled>true</enabled></modifyConferenceAnnouncements>")));
-    let d = add_user_dial_out_audio(
-        8,
-        "sip:bob@fabrikam.com",
-        focus,
-        av,
-        "sip:+4940123456@fabrikam.com;user=phone",
-        "{G}",
-    )
-    .unwrap();
-    assert!(d.contains("entity=\"sip:+4940123456@fabrikam.com;user=phone\"") && d.contains("<ci:joining-method>dialed-out</ci:joining-method><ci:media id=\"1\"><ci:type>audio</ci:type>"));
-    assert!(commscraft_xml::parse(&d, &commscraft_xml::Limits::default()).is_ok());
-    assert!(add_user_dial_out_audio(
-        8,
-        "sip:bob@fabrikam.com",
-        focus,
-        av,
-        "tel:+4940123456",
-        "{G}"
-    )
-    .is_ok());
-    for bad in [
-        "sip:carol@fabrikam.com",
-        "tel:",
-        "tel:12a",
-        "sip:+49\"/>@x;user=phone",
-    ] {
-        assert!(
-            add_user_dial_out_audio(8, "sip:bob@fabrikam.com", focus, av, bad, "{G}").is_err(),
-            "{bad}"
-        );
-    }
 }
 
 /// CA-21 ([MS-CONFAV] §2.2.1.1.4, p. 16): announcements state from the A/V MCU's entity-view;
@@ -1141,24 +1107,11 @@ mod capabilities_tests {
 </response>"#;
         let (r, c) = parse_capabilities(answer).unwrap();
         assert_eq!(r.code, Code::Success);
-        assert!(c.pstn_enabled);
-        assert_eq!(c.default_region.as_deref(), Some("Redmond"));
-        assert_eq!(c.regions.len(), 1);
-        let n = &c.regions[0].numbers;
-        assert_eq!(n[0].number, "425-707-0001");
-        assert_eq!(n[0].languages, ["en-US", "de-DE"]);
-        assert!(n[0].toll_free && !n[1].toll_free);
-        assert_eq!(
-            c.external_url.as_deref(),
-            Some("https://lslm84.meet.microsoft.com:443/Dialin")
-        );
+        // The dial-in part is skipped (no telephony); the scheduling defaults are read.
         assert_eq!(c.default_admission, Some(Admission::Anonymous));
         assert_eq!(c.default_autopromote, Some(32768));
         assert_eq!(c.schedule_locked, Some(true));
         assert_eq!(c.default_entry_exit_announcements, Some(false));
-        // A link that is not https is left out.
-        let plain = answer.replace("https://lslm84", "http://lslm84");
-        assert_eq!(parse_capabilities(&plain).unwrap().1.external_url, None);
     }
 }
 

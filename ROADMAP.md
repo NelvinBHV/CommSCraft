@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (media relay inside the company network)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** minor (telephony is no goal)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -16,11 +16,11 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | --- | --- | --- |
 | Client functions identified | **52** | measured (analysis) |
 | Evidence status | **B 24 · B\* 17 · T 9 · N 2** | measured (analysis, see legend) |
-| Implementation status of the 52 functions | **38** tested-offline as a whole, **9** in parts, **0** not started, 5 not planned/needs captures/deferred; **42** also `tested-in-lab`; parity **90 %** | measured ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
-| Conflicts / gaps / open points in the generated list | **59** / **19** (16 closed or no evidence problem) / **29** (24 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
+| Implementation status of the 52 functions | **35** tested-offline as a whole, **7** in parts, **0** not started, 10 not planned/not a goal/deferred (telephony with phone numbers is no goal); **39** also `tested-in-lab`; parity **91 %** | measured ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
+| Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **817 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **50 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **787 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -35,10 +35,10 @@ transfer can come later from interop captures.
 
 1. **M3 – audio 1:1** (built): the owner's first calls (IT-23 … IT-29); remaining optional
    parts in [`docs/gaps.md`](docs/gaps.md).
-2. **M4 – conferences and telephony** (closed 2026-11-01): meetings (scheduling, options, lobby, audio, presenter commands, announcements, dial-out), PSTN calling, transfer, forwarding, team/delegate ringing, delegates, call park, E911, QoE; optional remainders in [`docs/gaps.md`](docs/gaps.md).
+2. **M4 – conferences and telephony** (closed 2026-11-01): meetings (scheduling, options, lobby, audio, presenter commands, announcements), transfer, forwarding, team/delegate ringing, delegates, QoE (PSTN calling, phone dial-out, call park and E911 were removed on 2026-11-29: telephony with phone numbers is no goal); optional remainders in [`docs/gaps.md`](docs/gaps.md).
 3. **M5 – video** (closed 2026-11-09): 1:1 and meeting video with H.264 UC, simulcast, FEC, rate adaptation, picture control, bandwidth management, GPU encoding and decoding, the received video in a sandboxed process; optional remainders in [`docs/gaps.md`](docs/gaps.md).
 4. **M6 – viewing shared screens** (closed 2026-11-16): screens shared by video and windows shared over RDP, 1:1, in meetings and in our own ad-hoc conferences; sharing one's own screen comes later.
-5. **M7 – Exchange integration and extras** (closed 2026-11-16): calendar and out-of-office state, conversation history, voicemail, response group agent, meeting content (whiteboard, polls, slides), persistent chat rooms (offline only); the graphical
+5. **M7 – Exchange integration and extras** (closed 2026-11-16): calendar and out-of-office state, conversation history, meeting content (whiteboard, polls, slides), (voicemail and the response group agent were removed on 2026-11-29) persistent chat rooms (offline only); the graphical
    interface (egui) comes after the milestones.
 6. **Desktop interface (egui)** (in progress): phase 1 – the shell and the screens for chats,
    contacts, calls and meetings with demo data, honest capability gates – and phase 2 – the
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | Telephony with phone numbers is no goal any more and was removed: dialling phone numbers (dial plan, location profile), emergency calls with location (crate `lis`), voicemail (calling and the list in Exchange), call park (crate `park`), the response group agent (crate `rgs`), phone dial-in numbers and dial-out of meetings, forwarding and simultaneous ring to phone numbers or voicemail – code, CLI commands and documentation (functions 33, 37, 38, 39, 47 are "not a goal"; PowerPoint slide pictures likewise). Calls and video calls between users, hold, tones in a call, forwarding to SIP addresses, team and delegate calls stay; a call coming in from the phone network is shown with its number and answered like any other. The lobby setting for phone callers is no longer offered; the meeting options request sends the server's value back unchanged, as its schema needs it. Parity 91 % (measured), 50 crates, 787 tests. Version 0.91.0-alpha. |
 | 2026-11-29 | Inside the company network calls use the intranet media relay again in every case: only the sign-in's discovery decides where the client is; the lookups for contact photos and UCWA, which may go the external way inside too, no longer move calls to the internet relay (its name resolves to an internal host without a relay there). The relays MRAS hands out and the one used are logged with `COMMSCRAFT_VERBOSE`. `tested-in-lab` (internal call: the Edge's internal address used). Version 0.90.39-alpha. |
 | 2026-11-29 | The whiteboard of a meeting in the desktop client: on the conversation's stage beside the IM as in the Windows client (above a smaller video stage in a call), ink, highlighter, lines and text drawn as the server keeps them – added, changed, text edited by deltas, erased, cleared –, and drawn on with pen, highlighter, line, text and eraser, five colours and clearing. The PSOM client keeps the annotations with their properties (bounded) and sends sAddAnnotation, sChangeText, sRemoveAnnotations and sClearAnnotations; `psom::annotation` reads and writes the value formats, which MS-PSOM does not give and which were observed in the lab (the anchor as XML, points relative to it, colours as 0x00BBGGRR, the drawing types, whiteboard units as pixels). The CLI draws with `/draw`. `tested-in-lab` (both ways with the Windows client). PowerPoint slides stay without pictures: shown through the Office Online Server, whose interface MS-PSOM does not give, or as encrypted files without the cipher mode. Version 0.90.38-alpha. |
 | 2026-11-29 | Reconnecting by itself as the Windows client: a connection lost after the sign-in is built anew at growing intervals (5, 15, 30 s, then every minute) with discovery anew – so a client whose VPN goes away signs in again from outside through the Edge – until it works or the user signs out; never after the server rejected the credentials (the account could be locked) or the client version. A network change is noticed within seconds (the route to the server no longer leaves from the connection's address), not only when a keep-alive fails minutes later. "Reconnecting …" with the next attempt is shown meanwhile. A contact list the server hands over while Exchange is not reachable raises no notice. `tested-in-lab` (VPN loss simulated: signed in again through the Access Edge within about 50 s; behind NAT on both sides). Version 0.90.37-alpha. |

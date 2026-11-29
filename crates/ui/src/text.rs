@@ -237,7 +237,7 @@ texts! {
     opt_dnd_sharing: "„Nicht stören“ während einer Freigabe", "Do Not Disturb while sharing";
     opt_emoticons: "Emoticons anzeigen", "Show emoticons";
     opt_exchange: "Exchange", "Exchange";
-    opt_exchange_body: "Termine, Abwesenheitsnotiz und das Speichern von Unterhaltungen nutzen Exchange; Voicemail bietet zurzeit das Kommandozeilenwerkzeug.", "Appointments, the out-of-office note and saving conversations use Exchange; voicemail is offered by the command-line tool for now.";
+    opt_exchange_body: "Termine, Abwesenheitsnotiz und das Speichern von Unterhaltungen nutzen Exchange.", "Appointments, the out-of-office note and saving conversations use Exchange.";
     opt_favorites_group: "Gruppe „Favoriten“ zeigen", "Show the Favourites group";
     opt_files: "Dateispeicherung", "File saving";
     opt_general: "Allgemein", "General";
@@ -477,7 +477,6 @@ texts! {
     copy_all_info: "Alle Infos kopieren", "Copy all info";
     join_meeting_audio_title: "Besprechungsaudio", "Join meeting audio";
     audio_computer: "Computer-Audio verwenden (Audio und Video)", "Use the computer's audio (audio and video)";
-    audio_call_me: "Mich anrufen unter:", "Call me at:";
     audio_none: "Nicht mit Audio teilnehmen", "Don't join audio";
     dont_ask_again: "Nicht mehr fragen", "Don't ask again";
     test_speaker: "Lautsprecher testen", "Test the speaker";
@@ -503,9 +502,6 @@ texts! {
     add_by_address: "Per Adresse …", "By address …";
     display_options: "Anzeigeoptionen", "Display options";
     copy_to_group: "Kontakt kopieren nach", "Copy contact to";
-    dial_in: "Per Telefon teilnehmen", "Join by phone";
-    toll_free: "gebührenfrei", "toll-free";
-    more_dial_in_numbers: "Weitere Einwahlnummern", "Find a local number";
     presenters: "Referenten", "Presenters";
     attendees: "Teilnehmer", "Attendees";
     sharing_mark: "gibt frei", "sharing";
@@ -514,7 +510,6 @@ texts! {
     im_mark: "Chat", "IM";
     meeting_options: "Besprechungsoptionen", "Meeting options";
     meeting_options_dots: "Besprechungsoptionen …", "Meeting options …";
-    phone_bypass: "Anrufer über Telefon umgehen den Wartebereich", "Callers by phone bypass the lobby";
     announce_entries: "Ankündigen, wenn Personen beitreten oder gehen", "Announce when people enter or leave";
     who_presents: "Wer ist Referent?", "Who's a presenter?";
     presenters_organizer: "Nur der Organisator", "Organizer only";

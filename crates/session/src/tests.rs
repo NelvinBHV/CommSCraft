@@ -1065,8 +1065,9 @@ fn schedule_list_show_cancel_meeting() {
         ),
         NOW,
     );
-    assert!(events(&out).iter().any(|ev| matches!(ev,
-        Event::ConferencingCapabilities(c) if c.pstn_enabled && c.regions[0].numbers[0].number == "+49 40 1234")));
+    assert!(events(&out)
+        .iter()
+        .any(|ev| matches!(ev, Event::ConferencingCapabilities(_))));
 
     let out = e.command(
         Command::CancelMeeting {
@@ -2327,89 +2328,6 @@ fn attendees_cannot_control() {
     );
 }
 
-fn provision(e: &mut Engine<Counter>, server: &mut Server, out: &[Output], doc: &str) {
-    let sub = sends(out)
-        .into_iter()
-        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-provisioning-v2"))
-        .unwrap();
-    e.on_message(
-        &answer(
-            server,
-            &sub,
-            200,
-            Some("application/vnd-microsoft-roaming-provisioning-v2+xml"),
-            doc,
-            &[("Event", "vnd-microsoft-provisioning-v2")],
-        ),
-        NOW,
-    );
-}
-
-/// PS-01 / RE-40: dial strings become SIP URIs – global numbers directly, local ones with the
-/// location profile as phone-context (the user's profile wins), `dialstring` without one.
-#[test]
-fn phone_numbers() {
-    let (mut e, mut server, out) = signed_in();
-    assert_eq!(
-        e.phone_uri("+49 (40) 123-456").as_deref(),
-        Some("sip:+4940123456@contoso.com;user=phone")
-    );
-    assert_eq!(
-        e.phone_uri("0401234").as_deref(),
-        Some("sip:0401234;phone-context=dialstring@contoso.com;user=phone")
-    );
-    assert_eq!(
-        e.phone_uri("*55#").as_deref(),
-        Some("sip:*55%23;phone-context=dialstring@contoso.com;user=phone")
-    );
-    for bad in [
-        "",
-        "abc",
-        "+",
-        "+1234567890123456",
-        "12;x",
-        "sip:bob@contoso.com",
-        "+49*1",
-    ] {
-        assert_eq!(e.phone_uri(bad), None, "{bad}");
-    }
-    let doc = r#"<provisionGroupList xmlns="http://schemas.microsoft.com/2006/09/sip/provisiongrouplist-notification"><provisionGroup name="ServerConfiguration"><ucLocationProfile>DefaultProfile</ucLocationProfile></provisionGroup><provisionGroup name="userSetting"><ucUserLocationProfile>Redmond.contoso.com</ucUserLocationProfile></provisionGroup></provisionGroupList>"#;
-    provision(&mut e, &mut server, &out, doc);
-    let uri = e.phone_uri("1234").unwrap();
-    assert_eq!(
-        uri,
-        "sip:1234;phone-context=Redmond.contoso.com@contoso.com;user=phone"
-    );
-    let out = e.command(
-        Command::Call {
-            to: uri.clone(),
-            local: Box::new(media_local(40000, 7)),
-            policy: commscraft_sdp::Encryption::Required,
-        },
-        NOW,
-    );
-    let invite = find(&out, "INVITE");
-    assert_eq!(Engine::<Counter>::request_uri(&invite), Some(uri.as_str()));
-    let body = String::from_utf8_lossy(&invite.body).to_string();
-    assert!(
-        body.contains("Content-ID: <audio-ice19@commscraft>"),
-        "PS-09"
-    );
-}
-
-/// An unsafe profile name from provisioning is rejected, not used.
-#[test]
-fn unsafe_location_profile_rejected() {
-    let doc = r#"<provisionGroupList xmlns="http://schemas.microsoft.com/2006/09/sip/provisiongrouplist-notification"><provisionGroup name="ServerConfiguration"><ucLocationProfile>a@b;c</ucLocationProfile></provisionGroup></provisionGroupList>"#;
-    let p = commscraft_provisioning::parse(doc).unwrap();
-    let c = commscraft_provisioning::ServerConfiguration::from_group(
-        p.group("ServerConfiguration").unwrap(),
-        "contoso.com",
-    );
-    assert_eq!(c.location_profile, None);
-    assert!(c.rejected.contains(&"ucLocationProfile".to_string()));
-}
-
 /// PS-05 (605 for a loop call while ringing), PS-02/PS-04/PS-07 (asserted number, gateway,
 /// anonymous), PS-09 (ms-accepted-content-id names the answered part).
 #[test]
@@ -2451,10 +2369,8 @@ fn pstn_incoming_calls() {
         (who.number.as_deref(), who.gateway, who.anonymous),
         (Some("+4940555"), true, false)
     );
-    assert_eq!(
-        e.callback_uri(1).as_deref(),
-        Some("sip:+4940555@contoso.com;user=phone")
-    );
+    // No telephony: a caller from the phone network is not called back.
+    assert_eq!(e.callback_uri(1), None);
 
     // A loop call while call 1 rings: 605.
     let out = e.on_message(
@@ -2534,116 +2450,6 @@ fn active_call(e: &mut Engine<Counter>, server: &mut Server, to: &str) -> Messag
 
 fn our_tag(m: &Message) -> String {
     m.from().unwrap().unwrap().param("tag").unwrap().to_string()
-}
-
-const CPS: &str = "sip:callparkservice.contoso.com@contoso.com;gruu;opaque=srvr:Microsoft.Rtc.Applications.Cps:4H28w6olDlm9KG3nl5tyBQAA";
-
-/// Provisioning with the call park server (MS-SIPREGE §2.2.2.5.1, CK-01).
-fn provisioned_with_cps(e: &mut Engine<Counter>, server: &mut Server, out: &[Output]) {
-    let sub = sends(out)
-        .into_iter()
-        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-provisioning-v2"))
-        .unwrap();
-    let doc = format!(
-        r#"<provisionGroupList xmlns="http://schemas.microsoft.com/2006/09/sip/provisiongrouplist-notification"><provisionGroup name="ServerConfiguration"><callParkServerUri>{CPS}</callParkServerUri></provisionGroup></provisionGroupList>"#
-    );
-    e.on_message(
-        &answer(
-            server,
-            &sub,
-            200,
-            Some("application/vnd-microsoft-roaming-provisioning-v2+xml"),
-            &doc,
-            &[("Event", "vnd-microsoft-provisioning-v2")],
-        ),
-        NOW,
-    );
-}
-
-/// Function 37 (CK-01 … CK-04; [MS-SIPAPP] §3.1.5.1–3.1.5.5, pp. 15–17, example §4.1.1): park an
-/// active call – INVITE to the CPS with the call's From/To tags and the peer's contact, the orbit
-/// from the 200 OK, session timer refresh of the parker's dialog, unpark notification by INFO,
-/// BYE of the CPS; refusal with 500 (no free orbit).
-#[test]
-fn park_a_call() {
-    let (mut e, mut server, out) = signed_in();
-    // Without a call park server nothing is sent.
-    let out2 = e.command(Command::ParkCall { call: 1 }, NOW);
-    assert!(sends(&out2).is_empty());
-    provisioned_with_cps(&mut e, &mut server, &out);
-    let invite = active_call(&mut e, &mut server, "sip:bob@contoso.com");
-    let out = e.command(Command::ParkCall { call: 1 }, NOW);
-    let park = find(&out, "INVITE");
-    assert_eq!(Engine::<Counter>::request_uri(&park), Some(CPS));
-    assert_eq!(
-        park.single("Content-Type").unwrap(),
-        Some("application/ms-call-park+xml")
-    );
-    let b = String::from_utf8(park.body.clone()).unwrap();
-    assert!(b.contains(&format!(
-        "<call-id>{}</call-id>",
-        invite.call_id().unwrap().unwrap()
-    )));
-    assert!(
-        b.contains(&format!("<from-tag>{}</from-tag>", our_tag(&invite))),
-        "we called: our tag is the From tag"
-    );
-    assert!(b.contains("<to-tag>srv1</to-tag>"));
-    assert!(b.contains("<target>sip:pool.contoso.com:5061;transport=tls</target>"));
-    let response = r#"<?xml version="1.0"?><park-response version="1.0" request-id="1" xmlns="http://schemas.microsoft.com/rtc/2008/12/callpark"><orbit>1504</orbit><ms-parked-call>3e851601;from-tag=76ea4cdd28</ms-parked-call></park-response>"#;
-    let out = e.on_message(
-        &answer(
-            &mut server,
-            &park,
-            200,
-            Some("application/ms-call-park+xml"),
-            response,
-            &[("Session-Expires", "320;refresher=uac")],
-        ),
-        NOW,
-    );
-    assert_eq!(
-        find(&out, "ACK").call_id().unwrap(),
-        park.call_id().unwrap()
-    );
-    assert!(events(&out).contains(&Event::CallParked {
-        call: 1,
-        orbit: "1504".into()
-    }));
-    // RFC 4028: the CPS asked us to refresh (320 s): UPDATE in the parker's dialog.
-    let update = find(&e.on_tick(NOW + 170), "UPDATE");
-    assert_eq!(update.call_id().unwrap(), park.call_id().unwrap());
-    // CK-04: unpark notification after a retrieval (example p. 30).
-    let info = peer_request(
-        &mut server,
-        &park,
-        "INFO",
-        2,
-        Some("application/ms-call-park+xml"),
-        r#"<unpark-notification version="1.0" request-id="1" xmlns="http://schemas.microsoft.com/rtc/2008/12/callpark"><reason>retrieval</reason><target>sip:carol@contoso.com</target></unpark-notification>"#,
-        &[],
-    );
-    let out = e.on_message(&info, NOW);
-    assert_eq!(sends(&out)[0].status_code(), Some(200));
-    assert!(events(&out).contains(&Event::ParkNotification {
-        orbit: "1504".into(),
-        reason: commscraft_park::UnparkReason::Retrieval,
-        target: Some("sip:carol@contoso.com".into()),
-    }));
-    // The CPS ends the dialog; afterwards the dialog is unknown.
-    let bye = peer_request(&mut server, &park, "BYE", 3, None, "", &[]);
-    assert_eq!(sends(&e.on_message(&bye, NOW))[0].status_code(), Some(200));
-    let late = peer_request(&mut server, &park, "INFO", 4, None, "", &[]);
-    assert_eq!(sends(&e.on_message(&late, NOW))[0].status_code(), Some(481));
-
-    // CK-03: no free orbit.
-    active_call(&mut e, &mut server, "sip:carol@contoso.com");
-    let out = e.command(Command::ParkCall { call: 2 }, NOW);
-    let park = find(&out, "INVITE");
-    let out = e.on_message(&answer(&mut server, &park, 500, None, "", &[]), NOW);
-    assert!(events(&out)
-        .iter()
-        .any(|ev| matches!(ev, Event::Notice(n) if n.contains("no free orbit"))));
 }
 
 const QOS: &str = "sip:fe.contoso.com@contoso.com;gruu;opaque=srvr:QoS:jcH1fn2RSB6uyC59R-IH8QAA";
@@ -2757,137 +2563,6 @@ fn quality_report_and_rating() {
         NOW,
     );
     assert!(sends(&bad).is_empty());
-}
-
-/// Function 39 (RE-67, RG-51; [MS-SIPRE] §2.2.23, §3.17.5.1, example §4.14; [MS-SIPREGE]
-/// §2.2.2.5.7): the location policy makes 112 (and its mask 911) an emergency number; the
-/// emergency call publishes a time-bound e911active preamble and sends the INVITE with Priority,
-/// Supported: geolocation, Geolocation and the PIDF-LO as last part of multipart/mixed; without a
-/// location the call still goes out; other numbers never take this path.
-#[test]
-fn emergency_call_with_location() {
-    let (mut e, mut server, out) = signed_in();
-    let sub = sends(&out)
-        .into_iter()
-        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-provisioning-v2"))
-        .unwrap();
-    let doc = r#"<provisionGroupList xmlns="http://schemas.microsoft.com/2006/09/sip/provisiongrouplist-notification"><provisionGroup name="locationPolicy"><propertyEntryList><property name="EnhancedEmergencyServicesEnabled">true</property><property name="LocationPolicyTagID">user-tagid</property><property name="EmergencyNumbers">112-911</property><property name="NotificationUri">sip:security@contoso.com</property><property name="ConferenceMode">oneway</property></propertyEntryList></provisionGroup><provisionGroup name="ServerConfiguration"><locationProfile>Redmond</locationProfile></provisionGroup></provisionGroupList>"#;
-    let out = e.on_message(
-        &answer(
-            &mut server,
-            &sub,
-            200,
-            Some("application/vnd-microsoft-roaming-provisioning-v2+xml"),
-            doc,
-            &[("Event", "vnd-microsoft-provisioning-v2")],
-        ),
-        NOW,
-    );
-    assert!(events(&out)
-        .iter()
-        .any(|ev| matches!(ev, Event::LocationPolicy(p) if p.enabled)));
-    assert_eq!(e.emergency_dial("911").as_deref(), Some("112"));
-    assert_eq!(e.emergency_dial("0401234"), None);
-    // No location yet: the call still goes out, without PIDF-LO.
-    let out = e.command(
-        Command::EmergencyCall {
-            dialled: "112".into(),
-            local: Box::new(media_local(40000, 7)),
-            policy: commscraft_sdp::Encryption::Required,
-        },
-        NOW,
-    );
-    let invite = find(&out, "INVITE");
-    assert_eq!(invite.single("Priority").unwrap(), Some("emergency"));
-    assert!(invite.single("Geolocation").unwrap().is_none());
-    assert!(events(&out)
-        .iter()
-        .any(|ev| matches!(ev, Event::Notice(n) if n.contains("WITHOUT location"))));
-    let first_invite = invite;
-
-    let loc = commscraft_lis::Location {
-        country: "US".into(),
-        a3: "Redmond".into(),
-        rd: "163rd".into(),
-        hno: "3910".into(),
-        nam: "Contoso <Corp>".into(),
-        manual: true,
-        ..Default::default()
-    };
-    let out = e.command(Command::SetLocation(Box::new(loc)), NOW);
-    assert!(events(&out)
-        .iter()
-        .any(|ev| matches!(ev, Event::Location(_))));
-    let out = e.command(
-        Command::EmergencyCall {
-            dialled: "911".into(),
-            local: Box::new(media_local(40000, 7)),
-            policy: commscraft_sdp::Encryption::Required,
-        },
-        NOW,
-    );
-    let publish = sends(&out)
-        .into_iter()
-        .find(|m| m.method() == Some("SERVICE"))
-        .unwrap();
-    let p = String::from_utf8_lossy(&publish.body).to_string();
-    assert!(
-        p.contains("e911active") && p.contains("expireType=\"time\""),
-        "{p}"
-    );
-    let invite = find(&out, "INVITE");
-    let uri = Engine::<Counter>::request_uri(&invite).unwrap();
-    assert!(uri.starts_with("sip:112;phone-context="), "{uri}");
-    assert_eq!(invite.single("Priority").unwrap(), Some("emergency"));
-    assert!(invite
-        .header_values("Supported")
-        .any(|v| v == "geolocation"));
-    assert_eq!(
-        invite.single("Geolocation").unwrap(),
-        Some("<cid:alice@contoso.com>;inserted-by=\"sip:alice@contoso.com\"")
-    );
-    let ct = invite.single("Content-Type").unwrap().unwrap();
-    assert!(ct.starts_with("multipart/mixed"), "{ct}");
-    let body = String::from_utf8_lossy(&invite.body).to_string();
-    let pidf_at = body.find("Content-Type: application/pidf+xml").unwrap();
-    assert!(
-        body.find("application/sdp").unwrap() < pidf_at,
-        "the PIDF-LO is the last part"
-    );
-    assert!(body.contains("Content-ID: <alice@contoso.com>"));
-    assert!(
-        body.contains("<ca:NAM>Contoso &lt;Corp&gt;</ca:NAM>")
-            && body.contains("<gp:method>Manual</gp:method>")
-    );
-    assert!(
-        body.contains(">user-tagid</LocationPolicyTagID>")
-            && body.contains("<ms:ConferenceMode>oneway</ms:ConferenceMode>")
-    );
-    // After the call: nothing was published by the user in this session – a notice, no
-    // publication that could overwrite rules set elsewhere (O-RE-3).
-    e.command(Command::Hangup { call: 2 }, NOW);
-    e.on_message(&answer(&mut server, &invite, 487, None, "", &[]), NOW);
-    // Issue #70: call 1 still exists – the suspension stays while any emergency call does.
-    let out = e.on_tick(NOW + 1);
-    assert!(!sends(&out).iter().any(|m| m.method() == Some("SERVICE")));
-    assert!(events(&out).is_empty());
-    e.command(Command::Hangup { call: 1 }, NOW);
-    e.on_message(&answer(&mut server, &first_invite, 487, None, "", &[]), NOW);
-    let out = e.on_tick(NOW + 1);
-    assert!(!sends(&out).iter().any(|m| m.method() == Some("SERVICE")));
-    assert!(events(&out)
-        .iter()
-        .any(|ev| matches!(ev, Event::Notice(n) if n.contains("check your forwarding"))));
-    // A number that is no emergency number never takes this path.
-    let out = e.command(
-        Command::EmergencyCall {
-            dialled: "0401234".into(),
-            local: Box::new(media_local(40000, 7)),
-            policy: commscraft_sdp::Encryption::Required,
-        },
-        NOW,
-    );
-    assert!(sends(&out).is_empty());
 }
 
 /// RFC 3515 / RFC 5589 §6, OB-25: unattended transfer – REFER with Refer-To and Referred-By;
@@ -3139,7 +2814,7 @@ fn transfer_target_replaces() {
 fn forwarding_publication() {
     let (mut e, mut server, _) = signed_in();
     let rules = pres::Forwarding {
-        forward_to: e.phone_uri("+4940123456"),
+        forward_to: Some("sip:bob@contoso.com".into()),
         immediate: false,
         simultaneous_ring: None,
         ring_seconds: Some(15),
@@ -3155,7 +2830,7 @@ fn forwarding_publication() {
         "{body}"
     );
     assert!(
-        body.contains("<target uri=\"sip:+4940123456@contoso.com;user=phone\"/>")
+        body.contains("<target uri=\"sip:bob@contoso.com\"/>")
             && body.contains("value=\"enablecf\"")
             && body.contains("seconds=\"15\"")
     );
@@ -3332,10 +3007,9 @@ fn meeting_options_follow_the_focus() {
     );
 }
 
-/// CA-21 / CA-23: announcements and the dial-out of a phone number go to the focus as INFO for
-/// the A/V MCU; a number that is no phone number is refused locally.
+/// CA-21: the announcements command goes to the focus as INFO for the A/V MCU.
 #[test]
-fn announcements_and_dial_out_commands() {
+fn announcements_command() {
     let (mut e, _, focus_invite, conversation) = joined_meeting(PRESENTER_ROSTER);
     let send = |e: &mut Engine<Counter>, action| {
         e.command(
@@ -3354,28 +3028,6 @@ fn announcements_and_dial_out_commands() {
         b.contains("<modifyConferenceAnnouncements")
             && b.contains(AVMCU)
             && b.contains("<enabled>false</enabled>")
-    );
-    let out = send(
-        &mut e,
-        ConferenceAction::DialOut {
-            number: "+49 40 123456".into(),
-        },
-    );
-    let b = String::from_utf8(find(&out, "INFO").body.clone()).unwrap();
-    assert!(
-        b.contains("+4940123456") && b.contains("user=phone") && b.contains("dialed-out"),
-        "{b}"
-    );
-    let out = send(
-        &mut e,
-        ConferenceAction::DialOut {
-            number: "not a number".into(),
-        },
-    );
-    assert!(sends(&out).is_empty());
-    assert_eq!(
-        events(&out),
-        vec![Event::Notice("not a usable phone number".into())]
     );
 }
 
@@ -3560,70 +3212,6 @@ fn delegate_calls_and_referee() {
         find(&out, "REFER").single("Referred-By").unwrap(),
         Some("<sip:alice@contoso.com>;ms-referee-uri=\"sip:alice@contoso.com\"")
     );
-}
-
-/// Issue #67, finding 1: an emergency call is placed even with the maximum of calls in progress
-/// (one more is allowed); the e911active routing goes out before the INVITE, and only if the
-/// call exists – a call that cannot start leaves the forwarding untouched.
-#[test]
-fn emergency_call_at_the_call_limit() {
-    let (mut e, mut server, out) = signed_in();
-    let sub = sends(&out)
-        .into_iter()
-        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-provisioning-v2"))
-        .unwrap();
-    let doc = r#"<provisionGroupList xmlns="http://schemas.microsoft.com/2006/09/sip/provisiongrouplist-notification"><provisionGroup name="locationPolicy"><propertyEntryList><property name="EnhancedEmergencyServicesEnabled">true</property><property name="EmergencyNumbers">112</property></propertyEntryList></provisionGroup></provisionGroupList>"#;
-    e.on_message(
-        &answer(
-            &mut server,
-            &sub,
-            200,
-            Some("application/vnd-microsoft-roaming-provisioning-v2+xml"),
-            doc,
-            &[("Event", "vnd-microsoft-provisioning-v2")],
-        ),
-        NOW,
-    );
-    for i in 0..crate::call::MAX_CALLS {
-        e.command(
-            Command::Call {
-                to: format!("sip:peer{i}@contoso.com"),
-                local: Box::new(media_local(40000, 7)),
-                policy: commscraft_sdp::Encryption::Required,
-            },
-            NOW,
-        );
-    }
-    let emergency = |e: &mut Engine<Counter>| {
-        e.command(
-            Command::EmergencyCall {
-                dialled: "112".into(),
-                local: Box::new(media_local(40000, 7)),
-                policy: commscraft_sdp::Encryption::Required,
-            },
-            NOW,
-        )
-    };
-    let out = emergency(&mut e);
-    let methods: Vec<_> = sends(&out)
-        .iter()
-        .filter_map(|m| m.method().map(str::to_string))
-        .collect();
-    let service = methods
-        .iter()
-        .position(|m| m == "SERVICE")
-        .expect("e911active published");
-    let invite = methods
-        .iter()
-        .position(|m| m == "INVITE")
-        .expect("emergency INVITE");
-    assert!(service < invite, "§3.17.5.1: routing before the INVITE");
-    // Beyond the one extra call nothing is published for a call that does not exist.
-    let out = emergency(&mut e);
-    assert!(sends(&out).is_empty());
-    assert!(events(&out)
-        .iter()
-        .any(|ev| matches!(ev, Event::Notice(n) if n.contains("COULD NOT BE STARTED"))));
 }
 
 /// Issue #67, finding 4: a server that keeps answering 409 with new versions gets a bounded
@@ -4059,60 +3647,6 @@ fn new_subscribers_are_reported_once() {
     let mut out = Vec::new();
     e.on_subscribers(list(&refs), NOW, &mut out);
     assert!(events(&out).len() <= 256);
-}
-
-/// Issue #70, finding 2: signing out during an emergency call publishes the user's rules again
-/// before the REGISTER that ends the registration.
-#[test]
-fn sign_out_restores_routing_after_emergency() {
-    let (mut e, mut server, out) = signed_in();
-    let sub = sends(&out)
-        .into_iter()
-        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-provisioning-v2"))
-        .unwrap();
-    let doc = r#"<provisionGroupList xmlns="http://schemas.microsoft.com/2006/09/sip/provisiongrouplist-notification"><provisionGroup name="locationPolicy"><propertyEntryList><property name="EnhancedEmergencyServicesEnabled">true</property><property name="EmergencyNumbers">112</property></propertyEntryList></provisionGroup></provisionGroupList>"#;
-    e.on_message(
-        &answer(
-            &mut server,
-            &sub,
-            200,
-            Some("application/vnd-microsoft-roaming-provisioning-v2+xml"),
-            doc,
-            &[("Event", "vnd-microsoft-provisioning-v2")],
-        ),
-        NOW,
-    );
-    // The user's rules are known (published in this session).
-    let out = e.command(Command::SetForwarding(pres::Forwarding::default()), NOW);
-    let publish = sends(&out).pop().unwrap();
-    e.on_message(&answer(&mut server, &publish, 200, None, "", &[]), NOW);
-    e.command(
-        Command::EmergencyCall {
-            dialled: "112".into(),
-            local: Box::new(media_local(40000, 7)),
-            policy: commscraft_sdp::Encryption::Required,
-        },
-        NOW,
-    );
-    let out = e.command(Command::SignOut, NOW);
-    let methods: Vec<_> = sends(&out)
-        .iter()
-        .filter_map(|m| m.method().map(str::to_string))
-        .collect();
-    let service = methods
-        .iter()
-        .position(|m| m == "SERVICE")
-        .expect("rules restored");
-    let register = methods
-        .iter()
-        .position(|m| m == "REGISTER")
-        .expect("unregister");
-    assert!(service < register, "{methods:?}");
-    let restored = sends(&out)
-        .into_iter()
-        .find(|m| m.method() == Some("SERVICE"))
-        .unwrap();
-    assert!(!String::from_utf8_lossy(&restored.body).contains("e911active"));
 }
 
 /// Issue #70, finding 3 (RFC 3261 §17.1.3): a response with the right Call-ID and CSeq but
@@ -4901,52 +4435,6 @@ fn calendar_state_publication() {
     assert_eq!(body.matches("<publication ").count(), 2, "{body}");
     assert_eq!(body.matches("version=\"1\"").count(), 2);
     assert_eq!(body.matches("expires=\"0\"").count(), 2);
-}
-
-/// Function 38 (UM-01): listening to voicemail calls the own voicemail GRUU with skip-pin.
-#[test]
-fn voicemail_call() {
-    let (mut e, _server, _) = signed_in();
-    let out = e.command(
-        Command::CallVoicemail {
-            local: Box::new(media_local(40000, 7)),
-            policy: commscraft_sdp::Encryption::Required,
-        },
-        NOW,
-    );
-    let invite = find(&out, "INVITE");
-    assert!(matches!(
-        &invite.start,
-        commscraft_sip_msg::StartLine::Request { uri, .. } if uri == "sip:alice@contoso.com;opaque=app:voicemail"
-    ));
-    assert_eq!(
-        invite.single("Ms-Exchange-Command").unwrap(),
-        Some("skip-pin")
-    );
-}
-
-/// Function 38 (UM-02): Exchange UM calling to play a message – From = To = us with
-/// private-no-diversion; the same header from someone else is no playback call.
-#[test]
-fn voicemail_playback_call() {
-    let (mut e, mut server, _) = signed_in();
-    let invite = |call_id: &str, from: &str| {
-        let mut m = Message::request("INVITE", "sip:alice@contoso.com;opaque=user:epid:x;gruu");
-        m.push_header("Via", "SIP/2.0/TLS 192.0.2.10:5061;branch=z9hG4bKum");
-        m.push_header("From", &format!("<{from}>;tag=um1"));
-        m.push_header("To", "<sip:alice@contoso.com>");
-        m.push_header("Call-ID", call_id);
-        m.push_header("CSeq", "1 INVITE");
-        m.push_header("Contact", "<sip:um.contoso.com;transport=tls>");
-        m.push_header("Ms-Sensitivity", "private-no-diversion");
-        m.push_header("Content-Type", "application/sdp");
-        m.body = peer_sdp(9, "RTP/AVP").into_bytes();
-        m
-    };
-    e.on_message(&server.sign(invite("um1", "sip:alice@contoso.com")), NOW);
-    assert!(e.caller(1).unwrap().voicemail_playback);
-    e.on_message(&server.sign(invite("um2", "sip:bob@contoso.com")), NOW);
-    assert!(!e.caller(2).unwrap().voicemail_playback);
 }
 
 /// Function 43: the sharer's INVITE in the shape of the Windows client (multipart/alternative,

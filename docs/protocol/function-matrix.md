@@ -36,13 +36,13 @@ Status: **B** = fully documented (implementable on the protocol side from the so
 | 30 | DTMF, redundancy | MS-DTMF, MS-RTPRADEX | PL-20, PL-30 | B | |
 | 31 | Picture control (freeze/refresh) | MS-XMLMC | PL-50, IE-07 | B | Content-Type documented (IE-07) |
 | 32 | Bandwidth management (CAC) | MS-ICE2BWM, MS-TURNBWM | BW-01…16 | B | XOR ✓; O-BW-1 closed (OB-10) |
-| 33 | PSTN telephony | MS-OCPSTN, MS-SIPRE | PS-01…09, RE-40…42 | B | |
+| 33 | PSTN telephony | MS-OCPSTN, MS-SIPRE | PS-01…09, RE-40…42 | B | not a goal since 2026-11-29 (telephony) |
 | 34 | Forwarding, simultaneous ring, team and delegate calls | MS-SIPRE, MS-PRES | RE-50…54, PR-21 | B | |
 | 35 | Hold, music on hold | MS-SDPEXT, MS-SIPRE | SD-06/07, RE-68 | B | |
 | 36 | Call transfer | MS-SIPAE, MS-SIPRE | AE-14/37, RE-62/64 | B\* | attended/supervised/unattended officially documented (OB-25, UCMA Lync 2013); SfB headers by interop |
-| 37 | Call park | MS-SIPAPP | CK-01…06 | B\* | K-CK-1 |
-| 38 | Voicemail | MS-OCEXUM, MS-EUMSDP | UM-01…04 | T | message classes documented (OB-23); list retrieval by the client not documented (L-15) |
-| 39 | Emergency calls with location | MS-E911WS, MS-SIPRE | E9-01…06, RE-67 | B\* | K-E9-1, L-14 |
+| 37 | Call park | MS-SIPAPP | CK-01…06 | B\* | K-CK-1 – not a goal since 2026-11-29 (telephony) |
+| 38 | Voicemail | MS-OCEXUM, MS-EUMSDP | UM-01…04 | T | message classes documented (OB-23); list retrieval by the client not documented (L-15) – not a goal since 2026-11-29 (telephony) |
+| 39 | Emergency calls with location | MS-E911WS, MS-SIPRE | E9-01…06, RE-67 | B\* | K-E9-1, L-14 – not a goal since 2026-11-29 (telephony) |
 | 40 | Schedule meetings | MS-CONFPRO | PV-01…11 | B\* | K-PV-1…3; O-PV-3 closed (OB-24: conference-key deprecated) |
 | 41 | Join meetings, lobby, roles | MS-CONFBAS | CB-01…41 | B\* | K-CB-1/2; joining from Linux via the meet URL secondary (OB-33) |
 | 42 | A/V conferences, muting | MS-CONFAV | CA-01…23 | B\* | K-CA-1/2 |
@@ -50,7 +50,7 @@ Status: **B** = fully documented (implementable on the protocol side from the so
 | 44 | Whiteboard, PowerPoint, polls | MS-PSOM | PO-01…08 | T | encoding ✓; rendering L-17 |
 | 45 | Quality reports and call rating | MS-QoE | QE-01…05 | B\* | O-QE-1 partly: ITU P.562/P.800.1 obtained (OB-28) |
 | 46 | Error diagnostics and display | MS-OCER | ER-01…07 | B | |
-| 47 | Response group agent | MS-RGSWS | WS-01 | B | optional |
+| 47 | Response group agent | MS-RGSWS | WS-01 | B | optional – not a goal since 2026-11-29 (telephony) |
 | 48 | UCWA web services | MS-CVWREST, MS-ECREST, MS-OCSMP | WS-02 | B | optional (web/mobile) |
 | 49 | Conversation history in Exchange | MS-OXWSCDATA, MS-OXWSSRCH | EX-07, EX-09 | T | storage location/item type officially documented (OB-22); field contents open (O-EX-3) |
 | 50 | Sign-out | MS-SIPREGE, MS-CONFBAS | RG-29, CB-14, CB-21 | B | |

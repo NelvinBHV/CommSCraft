@@ -456,9 +456,7 @@ impl<R: Random> Engine<R> {
             policy,
             crate::call::Extras {
                 headers: &extra,
-                part: None,
                 video: None,
-                emergency: false,
                 screen: false,
                 rdp: false,
                 share: false,

@@ -1,5 +1,9 @@
 # Evidence: MS-OCPSTN – SIP extensions for telephony (PSTN/PBX)
 
+> **Telephony is not a goal (2026-11-29).** No phone numbers are dialled (PS-01, PS-03 are not
+> implemented any more). What is kept concerns incoming calls and callers only: PS-02 (call back
+> a SIP identity), PS-04 (gateway shown), PS-05, PS-06, PS-07, PS-09.
+
 Source: [MS-OCPSTN] "Session Initiation Protocol (SIP) for PSTN Calls Extensions", edition 20250520, 63 pp. Product list p. 58 up to SfB LTSC 2024. Based on RFC 3261/3263/3325/3515/3891/3892/3966/3262 (obtained, file 38).
 
 | ID | Requirement (client view) | Evidence |

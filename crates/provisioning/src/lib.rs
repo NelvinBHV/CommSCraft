@@ -295,16 +295,9 @@ pub struct ServerConfiguration {
     pub dlx_enabled: Option<bool>,
     pub abwq_internal: Option<ServiceUrl>,
     pub abwq_external: Option<ServiceUrl>,
-    /// The Response Group Service web service ([MS-SIPREGE] §2.2.2.5.1
-    /// `responseGroupServiceInternalURL`/`…ExternalURL`, [MS-RGSWS]; function 47).
-    pub rgs_internal: Option<ServiceUrl>,
-    pub rgs_external: Option<ServiceUrl>,
-    pub lis_internal: Option<ServiceUrl>,
     pub mras_uri: Option<String>,
     pub qos_uri: Option<String>,
     pub focus_factory_uri: Option<String>,
-    pub voice_mail_uri: Option<String>,
-    pub call_park_server_uri: Option<String>,
     pub av_encryption: Option<AvEncryption>,
     pub port_range_enabled: Option<bool>,
     pub media_ports: Option<PortRange>,
@@ -312,9 +305,6 @@ pub struct ServerConfiguration {
     pub video_ports: Option<PortRange>,
     pub app_sharing_ports: Option<PortRange>,
     pub enable_bw_policy_check: Option<bool>,
-    /// The location profile (dial plan) for phone numbers ([MS-SIPREGE] §2.2.2.5.1
-    /// `ucLocationProfile`, overridden by userSetting `ucUserLocationProfile`, §2.2.2.5.5; RE-40).
-    pub location_profile: Option<String>,
     /// Which contact photos the client shows (endpointConfiguration `PhotoUsage`, RG-52).
     pub photo_usage: Option<PhotoUsage>,
     /// Largest photo the client may download, in KiB (endpointConfiguration `MaxPhotoSizeKB`).
@@ -347,17 +337,6 @@ pub struct CalendarPolicy {
     pub disable_meeting_details: bool,
     /// `CalendarStatePublicationInterval`: how often calendar data is published, in seconds.
     pub interval: Option<u32>,
-}
-
-/// A location profile name as it goes into `phone-context` (inference: dial plan names are
-/// tokens; anything else is refused so that it cannot break the SIP URI).
-pub fn profile_name(v: &str) -> Option<String> {
-    let v = v.trim();
-    (!v.is_empty()
-        && v.len() <= 128
-        && v.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
-    .then(|| v.to_string())
 }
 
 /// `PhotoUsage` of endpointConfiguration ([MS-SIPREGE] 20250819 §2.2.2.5.6, p. 38).
@@ -468,17 +447,6 @@ impl ServerConfiguration {
             }
         }
     }
-
-    /// Applies the userSetting group: the user's own location profile wins (inference: the
-    /// user-specific setting is the more specific one).
-    pub fn apply_user_setting(&mut self, g: &Group) {
-        if let Some(v) = g.get("ucUserLocationProfile") {
-            match profile_name(v) {
-                Some(p) => self.location_profile = Some(p),
-                None => self.rejected.push("ucUserLocationProfile".into()),
-            }
-        }
-    }
 }
 
 fn boolean(v: &str) -> Option<bool> {
@@ -507,9 +475,6 @@ impl ServerConfiguration {
         c.dlx_external = url("dlxExternalUrl", &mut rejected);
         c.abwq_internal = url("abwqInternalUrl", &mut rejected);
         c.abwq_external = url("abwqExternalUrl", &mut rejected);
-        c.lis_internal = url("lisInternalUrl", &mut rejected);
-        c.rgs_internal = url("responseGroupServiceInternalURL", &mut rejected);
-        c.rgs_external = url("responseGroupServiceExternalURL", &mut rejected);
         let mut sip = |name: &str| {
             let v = g.get(name)?;
             let u = sip_uri(v);
@@ -521,8 +486,6 @@ impl ServerConfiguration {
         c.mras_uri = sip("mrasUri");
         c.qos_uri = sip("qosUri");
         c.focus_factory_uri = sip("focusFactoryUri");
-        c.voice_mail_uri = sip("voiceMailUri");
-        c.call_park_server_uri = sip("callParkServerUri");
         let mut flag = |name: &str| {
             let v = g.get(name)?;
             let b = boolean(v);
@@ -534,12 +497,6 @@ impl ServerConfiguration {
         c.dlx_enabled = flag("dlxEnabled");
         c.port_range_enabled = flag("ucPortRangeEnabled");
         c.enable_bw_policy_check = flag("enableBWPolicyCheck");
-        if let Some(v) = g.get("ucLocationProfile") {
-            c.location_profile = profile_name(v);
-            if c.location_profile.is_none() {
-                rejected.push("ucLocationProfile".into());
-            }
-        }
         c.av_encryption = match g.get("ucPC2PCAVEncryption") {
             None => None,
             Some(v) if v.eq_ignore_ascii_case("SupportEncryption") => Some(AvEncryption::Support),
@@ -573,152 +530,6 @@ impl ServerConfiguration {
         c.app_sharing_ports = range("AppSharing");
         c.rejected = rejected;
         c
-    }
-}
-
-/// Whether the client asks the user for a location when none is known (§2.2.2.5.7, p. 56).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LocationRequired {
-    #[default]
-    No,
-    Yes,
-    /// Ask, and show the administrator's disclaimer if the user goes on without one.
-    Disclaimer,
-}
-
-/// One emergency dial string and the dial strings that are translated into it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmergencyNumber {
-    pub dial: String,
-    pub masks: Vec<String>,
-}
-
-/// The `locationPolicy` provisioning group (RG-51; [MS-SIPREGE] §2.2.2.5.7, pp. 56–57).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct LocationPolicy {
-    /// EnhancedEmergencyServicesEnabled: send PIDF-LO with emergency calls.
-    pub enabled: bool,
-    /// LocationPolicyTagID: goes into the PIDF-LO of every emergency call.
-    pub tag_id: Option<String>,
-    pub location_required: LocationRequired,
-    /// UseLocationForE911Only.
-    pub e911_only: bool,
-    /// EmergencyNumbers, or EmergencyDialString with EmergencyDialMask when that is absent.
-    pub numbers: Vec<EmergencyNumber>,
-    /// NotificationUri: SIP URIs the server notifies (comma separated).
-    pub notification_uris: Vec<String>,
-    pub conference_uri: Option<String>,
-    /// ConferenceMode: `oneway` or `twoway`.
-    pub conference_mode: Option<String>,
-    pub disclaimer: Option<String>,
-    /// LocationRefreshInterval in hours.
-    pub refresh_hours: Option<u32>,
-}
-
-/// Bound for emergency numbers and masks (design).
-const MAX_EMERGENCY_NUMBERS: usize = 16;
-
-/// A dial string: digits, `*`, `#`, a leading `+`; 1–32 characters (design).
-fn dial_string(v: &str) -> Option<String> {
-    let v = v.trim();
-    let body = v.strip_prefix('+').unwrap_or(v);
-    let ok = (1..=32).contains(&body.len())
-        && body
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == '*' || c == '#');
-    ok.then(|| v.to_string())
-}
-
-impl LocationPolicy {
-    /// Reads the group; invalid entries are dropped (fail closed: no number, no emergency path).
-    pub fn from_group(g: &Group) -> Self {
-        let yes = |n: &str| {
-            g.get(n)
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
-        };
-        let text = |n: &str, max: usize| {
-            g.get(n)
-                .map(|v| {
-                    v.trim()
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(max)
-                        .collect::<String>()
-                })
-                .filter(|v| !v.is_empty())
-        };
-        // EmergencyNumbers takes precedence over EmergencyDialString (§2.2.2.5.7, p. 57).
-        let mut numbers = Vec::new();
-        if let Some(list) = g.get("EmergencyNumbers").filter(|v| !v.trim().is_empty()) {
-            for combo in list.split(';').take(MAX_EMERGENCY_NUMBERS) {
-                let (dial, masks) = combo.split_once('-').unwrap_or((combo, ""));
-                if let Some(dial) = dial_string(dial) {
-                    numbers.push(EmergencyNumber {
-                        dial,
-                        masks: masks
-                            .split(',')
-                            .filter_map(dial_string)
-                            .take(MAX_EMERGENCY_NUMBERS)
-                            .collect(),
-                    });
-                }
-            }
-        } else if let Some(dial) = g.get("EmergencyDialString").and_then(dial_string) {
-            numbers.push(EmergencyNumber {
-                dial,
-                masks: g
-                    .get("EmergencyDialMask")
-                    .unwrap_or("")
-                    .split(';')
-                    .filter_map(dial_string)
-                    .take(MAX_EMERGENCY_NUMBERS)
-                    .collect(),
-            });
-        }
-        LocationPolicy {
-            enabled: yes("EnhancedEmergencyServicesEnabled"),
-            tag_id: text("LocationPolicyTagID", 256),
-            location_required: match g
-                .get("LocationRequired")
-                .map(|v| v.trim().to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("yes") => LocationRequired::Yes,
-                Some("disclaimer") => LocationRequired::Disclaimer,
-                _ => LocationRequired::No,
-            },
-            e911_only: yes("UseLocationForE911Only"),
-            numbers,
-            notification_uris: g
-                .get("NotificationUri")
-                .unwrap_or("")
-                .split(',')
-                .filter_map(|u| sip_uri(u.trim()))
-                .take(MAX_EMERGENCY_NUMBERS)
-                .collect(),
-            conference_uri: g.get("ConferenceUri").and_then(|u| sip_uri(u.trim())),
-            conference_mode: g
-                .get("ConferenceMode")
-                .map(|m| m.trim().to_ascii_lowercase())
-                .filter(|m| m == "oneway" || m == "twoway"),
-            disclaimer: text("EmergencyServiceDisclaimer", 2048),
-            refresh_hours: g
-                .get("LocationRefreshInterval")
-                .and_then(|v| v.trim().parse().ok()),
-        }
-    }
-
-    /// The emergency dial string a dialled number stands for (the number itself or one of its
-    /// masks), only while enhanced emergency services are enabled.
-    pub fn emergency(&self, dialled: &str) -> Option<&str> {
-        if !self.enabled {
-            return None;
-        }
-        let d = dialled.trim();
-        self.numbers
-            .iter()
-            .find(|n| n.dial == d || n.masks.iter().any(|m| m == d))
-            .map(|n| n.dial.as_str())
     }
 }
 

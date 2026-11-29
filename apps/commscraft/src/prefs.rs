@@ -118,13 +118,6 @@ pub fn parse(text: &str) -> Prefs {
             }
             "favorites_group" => p.favorites_group = v != "false",
             "meeting_audio_ask" => p.meeting_audio_ask = v != "false",
-            "call_me_number"
-                if v.len() <= 32
-                    && v.chars()
-                        .all(|c| c.is_ascii_digit() || " +-()/".contains(c)) =>
-            {
-                p.call_me_number = v.to_string();
-            }
             "status_alert"
                 if commscraft_ui::normalise_address(v).as_deref() == Some(v)
                     && p.status_alerts.len() < MAX_FAVORITES =>
@@ -294,14 +287,6 @@ pub fn format(p: &Prefs) -> String {
     {
         out.push_str(&format!("favorite={f}\n"));
     }
-    if p.call_me_number.len() <= 32
-        && p.call_me_number
-            .chars()
-            .all(|c| c.is_ascii_digit() || " +-()/".contains(c))
-        && !p.call_me_number.is_empty()
-    {
-        out.push_str(&format!("call_me_number={}\n", p.call_me_number));
-    }
     for r in p
         .reopen
         .iter()
@@ -416,7 +401,6 @@ mod tests {
         p.reopen_conversations = true;
         p.reopen = vec!["sip:anna@beispiel.invalid".into()];
         p.meeting_audio_ask = false;
-        p.call_me_number = "+49 40 123456".into();
         p.favorites.insert("group:Projekt Nord".into());
         let back = parse(&format(&p));
         assert_eq!(back, p);

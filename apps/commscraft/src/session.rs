@@ -6,8 +6,7 @@
 //! in the user's SIP domain, domains the user trusts for this account in `~/.config/CommSCraft/trusted-domains.d/`,
 //! or an Autodiscover target the user trusts in the dialog (remembered there);
 //! the password goes into the registrar's wiped container at once; both queues are bounded.
-//! Calls go only to SIP addresses chosen in the interface, never to phone numbers, so the
-//! emergency call path of the engine is not touched from here.
+//! Calls go only to SIP addresses chosen in the interface (no telephony).
 
 use commscraft_client::{calls, cues, meeting_content, rdp_call, setup, video_call};
 use commscraft_net::{OsRandom, SipConnection, TlsClient};
@@ -683,8 +682,6 @@ struct Session {
     services: Option<Box<commscraft_provisioning::ServerConfiguration>>,
     /// The offline address book ([MS-ABS]), searched before the web search.
     address_book: Option<Box<commscraft_abs::book::AddressBook>>,
-    /// The conferencing capabilities were asked for in this session.
-    capabilities_asked: bool,
     media_tx: mpsc::Sender<calls::FromMedia>,
     media: BTreeMap<u32, calls::MediaHandle>,
     media_of_call: BTreeMap<u32, u32>,
@@ -1262,7 +1259,6 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         group_titles: BTreeMap::new(),
         services: None,
         address_book: None,
-        capabilities_asked: false,
         media_tx,
         media: BTreeMap::new(),
         media_of_call: BTreeMap::new(),
@@ -2414,7 +2410,6 @@ impl Session {
                         pstn_lobby_bypass: phone_bypass,
                     }),
                     K::Announcements(on) => A::Announcements(on),
-                    K::DialOut(number) => A::DialOut { number },
                     K::End => A::End,
                     K::Record(_) => return Vec::new(),
                 };
@@ -3344,11 +3339,6 @@ impl Session {
                 }
                 self.services = Some(c);
                 self.want_photos();
-                // Dial-in numbers and scheduling defaults, once (getConferencingCapabilities).
-                if !self.capabilities_asked {
-                    self.capabilities_asked = true;
-                    more.extend(self.engine.command(C::ConferencingCapabilities, now()));
-                }
                 if self.signed_in {
                     out.event(AppEvent::Capabilities(online_capabilities(
                         self.engine.has_persistent_chat(),
@@ -3816,39 +3806,8 @@ impl Session {
                     now(),
                 ));
             }
-            E::ConferencingCapabilities(c) => {
-                // The dial-in numbers: the region the server suggests, else the first.
-                let dial = c.pstn_enabled.then(|| {
-                    let chosen = c
-                        .default_region
-                        .as_deref()
-                        .and_then(|d| c.regions.iter().find(|r| r.name == d))
-                        .or(c.regions.first());
-                    commscraft_ui::model::DialIn {
-                        region: chosen.map(|r| r.name.clone()).unwrap_or_default(),
-                        numbers: chosen
-                            .map(|r| {
-                                r.numbers
-                                    .iter()
-                                    .map(|n| (n.number.clone(), n.toll_free))
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
-                        other_regions: c
-                            .regions
-                            .iter()
-                            .map(|r| r.name.clone())
-                            .filter(|n| Some(n) != chosen.map(|r| &r.name))
-                            .collect(),
-                        page: c.external_url.clone().or(c.internal_url.clone()),
-                    }
-                });
-                trace_line(&format!(
-                    "conferencing capabilities: dial-in {}",
-                    dial.as_ref().map_or(0, |d| d.numbers.len())
-                ));
-                out.event(AppEvent::DialIn(dial));
-            }
+            // Only the dial-in numbers were read from it (no telephony).
+            E::ConferencingCapabilities(_) => {}
             E::MeetingDetails(m) => {
                 trace_line(&format!(
                     "meeting details: {} subject {} expiry {} link {}",

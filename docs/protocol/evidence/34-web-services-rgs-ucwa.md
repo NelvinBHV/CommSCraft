@@ -1,5 +1,9 @@
 # Evidence: additional web services – MS-RGSWS, MS-CVWREST, MS-ECREST, MS-OCSMP
 
+> **The response group agent (MS-RGSWS, function 47) is not a goal (2026-11-29, telephony is out
+> of scope)**; its implementation was removed. The UCWA part stays relevant for contact photos
+> (file 40).
+
 Sources (edition 20250520): [MS-RGSWS] "Response Group Service Web Service Protocol" 46 pp.; [MS-CVWREST] "Unified Communications Call Via Work Protocol" 46 pp.; [MS-ECREST] "Unified Communications Event Channel Protocol" 32 pp.; [MS-OCSMP] "Microsoft Online Conference Scheduling and Management Protocol" 93 pp.
 
 | ID | Requirement | Evidence |

@@ -17,7 +17,6 @@ members = [
     "crates/register",
     "crates/gssapi",
     "crates/ocauthws",
-    "crates/rgs",
     "crates/rdp-view",
     "crates/tlsdsk",
     "crates/xml",
@@ -29,9 +28,7 @@ members = [
     "crates/ews",
     "crates/ocer",
     "crates/conf",
-    "crates/park",
     "crates/qoe",
-    "crates/lis",
     "crates/h264uc",
     "crates/g711",
     "crates/g722",
@@ -59,7 +56,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.90.39-alpha"
+version = "0.91.0-alpha"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"
