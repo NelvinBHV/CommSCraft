@@ -748,6 +748,7 @@ dependencies = [
  "commscraft-tlsdsk",
  "commscraft-ui",
  "commscraft-url",
+ "commscraft-wayland-activation",
  "commscraft-xccos",
  "commscraft-xml",
  "eframe",
@@ -1242,6 +1243,16 @@ version = "0.90.30-alpha"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
+name = "commscraft-wayland-activation"
+version = "0.90.30-alpha"
+dependencies = [
+ "raw-window-handle",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
 ]

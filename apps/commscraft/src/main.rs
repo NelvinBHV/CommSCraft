@@ -354,6 +354,21 @@ impl DesktopApp {
         self.notes_tick_seen(true);
     }
 
+    /// A click on one of our notifications hands an activation token (Desktop Notifications
+    /// Specification 1.2); the notification thread brings the main window to the front with it
+    /// at once (xdg-activation on Wayland). Here the conversation windows then open anew in
+    /// front of it.
+    fn activate_from_notification(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        commscraft_wayland_activation::global().track(frame);
+        let Some(Some(n)) = &self.notifier else {
+            return;
+        };
+        if n.take_activated() {
+            self.ui.raise_conversations_at = Some(ctx.input(|i| i.time) + 0.3);
+            ctx.request_repaint();
+        }
+    }
+
     /// As [`Self::notes_tick`]; `seen` false in the background (no window, notifications shown).
     fn notes_tick_seen(&mut self, seen: bool) {
         use std::sync::atomic::Ordering;
@@ -1029,7 +1044,7 @@ impl DesktopApp {
 }
 
 impl eframe::App for DesktopApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         while let Ok(e) = self.audio_test.1.try_recv() {
             if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
@@ -1056,6 +1071,7 @@ impl eframe::App for DesktopApp {
             self.ctx = Some(ctx.clone());
         }
         self.pump_session();
+        self.activate_from_notification(&ctx, frame);
         let seen = self
             .ui
             .seen_session(&ctx)
@@ -1339,6 +1355,12 @@ impl eframe::App for Shell {
         if let Some(app) = self.0.borrow_mut().as_mut() {
             eframe::App::ui(app, ui, frame);
         }
+    }
+
+    /// The window goes (closed into the notification area, or the end): no activation may use
+    /// its surface any more.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        commscraft_wayland_activation::global().forget();
     }
 }
 

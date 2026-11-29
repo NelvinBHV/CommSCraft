@@ -38,6 +38,7 @@ members = [
     "crates/tones",
     "crates/audio-alsa",
     "crates/video-ffmpeg",
+    "crates/wayland-activation",
     "crates/video-wayland",
     "crates/rtp",
     "crates/sdp",
@@ -57,7 +58,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.90.30-alpha"
+version = "0.90.31-alpha"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"

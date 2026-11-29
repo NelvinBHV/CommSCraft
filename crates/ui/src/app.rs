@@ -569,6 +569,10 @@ pub struct CommsUi {
     pub(crate) expanded_groups: BTreeSet<String>,
     pub(crate) windows: Vec<Win>,
     pub(crate) focus_window: Option<Win>,
+    /// Wayland: after the main window came to the front with a notification's activation token,
+    /// the conversation windows are left out until this time (egui seconds) and then made anew –
+    /// a new window of the active program gets the focus, an existing one cannot be raised.
+    pub raise_conversations_at: Option<f64>,
     pub(crate) options_page: usize,
     pub(crate) prefs_draft: Option<Prefs>,
     pub(crate) card: Option<String>,
@@ -649,6 +653,7 @@ impl CommsUi {
             expanded_groups: BTreeSet::new(),
             windows: Vec::new(),
             focus_window: None,
+            raise_conversations_at: None,
             options_page: 0,
             prefs_draft: None,
             card: None,

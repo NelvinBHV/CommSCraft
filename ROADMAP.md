@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (message notifications)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-22 · **Change:** patch (a click on a notification brings the window to the front)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **19** (16 closed or no evidence problem) / **29** (24 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **50 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **756 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **52 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **803 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | A click on a desktop notification brings CommSCraft to the front, also behind a full-screen window: the notification service hands an activation token (Desktop Notifications Specification 1.2, `ActivationToken`), which the new crate `wayland-activation` uses at once on the notification thread with Wayland's xdg-activation-v1 for the main window (winit 0.30 cannot activate an existing window, and a covered window's frame loop stands still); the conversation windows then open anew in front. Second place with `unsafe` code (owner decision). `tested-in-lab` (seen by the owner). Version 0.90.31-alpha. |
 | 2026-11-29 | Desktop notifications for new messages: 1:1 messages alerted never – they carry no sender of their own, the conversation's peer is now taken; a message alerts unless its conversation is the one in front in a focused window (also the tab in front of the tabbed window), where before a window that had drawn a frame in the last three seconds counted as seen (with many contacts presence updates repaint it all the time). `COMMSCRAFT_VERBOSE` logs why a message did or did not alert. `tested-in-lab`. Version 0.90.30-alpha. |
 | 2026-11-28 | The window's title bar on Wayland desktops without server-side decorations (GNOME): winit's Adwaita-style client-side decorations instead of its plain fallback frame (the winit feature was left out with eframe's default features); the title in the system's fonts (FreeType, Fontconfig). Seen by the owner. Version 0.90.29-alpha. |
 | 2026-11-28 | Contact photos outside the company network: Exchange Autodiscover follows an HTTP 302 to an HTTPS location and asks the `_autodiscover._tcp` SRV records last (MS-OXDSCLI, MS-OXWSADISC, MS-OXDISCO); the Exchange address contacts publish in their contactCard photo (MS-PRES, Microsoft Support KB4484501) is used when Autodiscover finds none – outside the SIP domain only after the user trusts it in a dialog; an unreachable address is left out for ten minutes; the UCWA photo is asked once more without a size. Diagnosis switches `COMMSCRAFT_PHOTOS_NO_UCWA`, `COMMSCRAFT_UCWA_MIN_VERSION` and a log line per contactCard photo. `tested-offline`, `tested-in-lab` (lab with an external Exchange reverse proxy). Version 0.90.28-alpha. |

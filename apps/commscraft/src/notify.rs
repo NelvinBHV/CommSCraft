@@ -1,6 +1,6 @@
 //! Desktop notifications over the session bus: the Desktop Notifications Specification 1.2
-//! (`org.freedesktop.Notifications`: `Notify`, `CloseNotification`, the signals `ActionInvoked`
-//! and `NotificationClosed`) – the standard notification service of Linux desktops, which a
+//! (`org.freedesktop.Notifications`: `Notify`, `CloseNotification`, the signals `ActionInvoked`,
+//! `ActivationToken` and `NotificationClosed`) – the standard notification service of Linux desktops, which a
 //! Flatpak reaches with `--talk-name=org.freedesktop.Notifications`. Next to the notification
 //! area icon (`tray`).
 //!
@@ -41,6 +41,9 @@ pub type Reply = (u64, String);
 pub struct Notifier {
     tx: Mutex<Sender<Request>>,
     replies: Mutex<Receiver<Reply>>,
+    /// Set when an action on one of our notifications brought the window to the front with
+    /// its activation token (signal `ActivationToken`, sent before `ActionInvoked`).
+    activated: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The service's IDs of our notifications, and ours for them.
@@ -60,6 +63,8 @@ impl Notifier {
         let ids: Ids = Arc::new(Mutex::new(HashMap::new()));
         let (tx, rx) = mpsc::channel::<Request>();
         let (reply_tx, replies) = mpsc::channel::<Reply>();
+        let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let activated1 = activated.clone();
         let (c1, ids1) = (conn.clone(), ids.clone());
         std::thread::Builder::new()
             .name("notify".into())
@@ -67,11 +72,14 @@ impl Notifier {
             .ok()?;
         std::thread::Builder::new()
             .name("notify-signals".into())
-            .spawn(move || futures_lite::future::block_on(signals(&conn, &ids, &reply_tx)))
+            .spawn(move || {
+                futures_lite::future::block_on(signals(&conn, &ids, &reply_tx, &activated1))
+            })
             .ok()?;
         Some(Notifier {
             tx: Mutex::new(tx),
             replies: Mutex::new(replies),
+            activated,
         })
     }
 
@@ -85,6 +93,12 @@ impl Notifier {
         if let Ok(tx) = self.tx.lock() {
             let _ = tx.send(Request::Close(tag));
         }
+    }
+
+    /// Whether a notification brought the window to the front since the last call.
+    pub fn take_activated(&self) -> bool {
+        self.activated
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// What happened to our notifications since the last call.
@@ -154,7 +168,12 @@ fn requests(conn: &zbus::Connection, ids: &Ids, rx: &Receiver<Request>) {
     }
 }
 
-async fn signals(conn: &zbus::Connection, ids: &Ids, tx: &Sender<Reply>) {
+async fn signals(
+    conn: &zbus::Connection,
+    ids: &Ids,
+    tx: &Sender<Reply>,
+    activated: &std::sync::atomic::AtomicBool,
+) {
     let Ok(rule) = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .interface(DEST)
@@ -180,6 +199,23 @@ async fn signals(conn: &zbus::Connection, ids: &Ids, tx: &Sender<Reply>) {
                 let tag = ids.lock().ok().and_then(|map| map.get(&id).copied());
                 if let Some(tag) = tag {
                     let _ = tx.send((tag, action));
+                }
+            }
+            "ActivationToken" => {
+                let Ok((id, t)) = m.body().deserialize::<(u32, String)>() else {
+                    continue;
+                };
+                let ours = ids.lock().is_ok_and(|map| map.contains_key(&id));
+                if ours && commscraft_wayland_activation::token_ok(&t) {
+                    // At once, here: the window's own frame loop stands still while it is
+                    // covered.
+                    let r = commscraft_wayland_activation::global().activate(&t);
+                    if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                        eprintln!("notification: activation with the token: {r:?}");
+                    }
+                    if r.is_ok() {
+                        activated.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
             }
             "NotificationClosed" => {

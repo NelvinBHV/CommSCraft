@@ -68,16 +68,31 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     app.windows
         .retain(|w| !matches!(w, Win::Conv(k) if app.state.conversation(*k).is_none()));
     let tabbed = app.prefs.tabbed_conversations && !convs.is_empty();
+    // Conversation windows held back for a moment so that they open anew in front (Wayland).
+    let now = ctx.input(|i| i.time);
+    let hold = match app.raise_conversations_at {
+        // The activation may come before the request to open the conversation: held for the
+        // whole time either way.
+        Some(t) if now < t => {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            true
+        }
+        Some(_) => {
+            app.raise_conversations_at = None;
+            false
+        }
+        None => false,
+    };
     // Where the main window is (known on desktops that tell; not under Wayland).
     let main_rect = ctx.input(|i| i.viewport().outer_rect);
     if !wins.contains(&Win::Card) {
         app.card_dock = None;
     }
-    if tabbed {
+    if tabbed && !hold {
         tabbed_window(app, ctx, pal, &convs);
     }
     for (i, w) in wins.into_iter().enumerate() {
-        if tabbed && matches!(w, Win::Conv(_)) {
+        if (tabbed || hold) && matches!(w, Win::Conv(_)) {
             continue;
         }
         let (id, title, size) = match w {

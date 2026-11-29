@@ -48,6 +48,8 @@ eframe = { version = "=0.37.0", default-features = false, features = ["clipboard
 # Fontconfig through crossfont), not with ab_glyph: its ttf-parser is unmaintained
 # (RUSTSEC-2026-0192).
 winit = { version = "=0.30.13", default-features = false, features = ["wayland-csd-adwaita-crossfont"] }
+# Bringing the window to the front with a desktop notification's activation token (Wayland).
+commscraft-wayland-activation = { path = "../../crates/wayland-activation" }
 # Decoding the unchanged brand icon (PNG) for the window and the top bar.
 png = "0.18"
 # JPEG contact photos (pure Rust; already in the lock through IronRDP).
