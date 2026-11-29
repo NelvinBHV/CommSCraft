@@ -35,6 +35,11 @@ jobs:
           - { image: "opensuse/tumbleweed", format: rpm, family: zypper }
           - { image: "archlinux:latest", format: arch, family: pacman }
     container: ${{ matrix.image }}
+    defaults:
+      run:
+        # openSUSE's dependencies can replace /bin/sh by BusyBox alternatives during the install;
+        # bash is in every image.
+        shell: bash
     steps:
       - name: Build tools and libraries
         run: |
