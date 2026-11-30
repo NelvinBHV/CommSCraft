@@ -687,3 +687,44 @@ fn an_incoming_session_uses_the_open_window_with_that_person() {
     });
     assert_eq!(s.conversations.len(), 2);
 }
+
+/// The local search (MCE-06): messages of this session's conversations, newest first, with an
+/// excerpt; no case, no system lines, at least two letters, bounded.
+#[test]
+fn messages_are_searched_locally() {
+    let mut s = online();
+    s.apply(AppEvent::ConversationStarted {
+        session: 4,
+        peer: "sip:anna@beispiel.invalid".into(),
+        incoming: true,
+    });
+    let text = |s: &mut AppState, sender: Option<&str>, text: &str, at: u64| {
+        s.apply(AppEvent::Text {
+            session: 4,
+            sender: sender.map(str::to_string),
+            text: text.into(),
+            runs: Vec::new(),
+            at,
+            urgent: false,
+        });
+    };
+    text(
+        &mut s,
+        Some("sip:anna@beispiel.invalid"),
+        "Das Budget für Q1 steht",
+        10,
+    );
+    text(&mut s, None, "Danke, ich schaue mir das BUDGET an", 20);
+    text(&mut s, Some("sip:anna@beispiel.invalid"), "Mittag?", 30);
+    let long = format!("{}budget{}", "a".repeat(100), "b".repeat(100));
+    text(&mut s, Some("sip:anna@beispiel.invalid"), &long, 40);
+    let hits = s.search_messages("Budget", 10);
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].at, 40);
+    assert!(hits[0].excerpt.starts_with('…') && hits[0].excerpt.ends_with('…'));
+    assert!(hits[0].excerpt.chars().count() <= 6 + 80 + 2);
+    assert_eq!(hits[1].at, 20, "case does not matter");
+    assert_eq!(s.search_messages("budget", 1).len(), 1);
+    assert!(s.search_messages("b", 10).is_empty(), "too short");
+    assert!(s.search_messages("Urlaub", 10).is_empty());
+}

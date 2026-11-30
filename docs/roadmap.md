@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (voice enhancement of the microphone)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (search in messages and the loaded history)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -31,7 +31,8 @@ Next steps in order: all milestones from M1 to M7 are closed apart from the owne
 **Beyond Windows parity (Modern Client Extensions):** a separate track of local-only features
 that are not counted in the parity figures. Done: the connection quality of a running audio call
 (MCE-03) and the voice enhancement of the microphone – echo and noise suppression, gain control
-(MCE-01). Next in order: search in the local history and device switching during a call; video background effects and
+(MCE-01), the search in this session's messages and the loaded history (MCE-06, first part).
+Next in order: shortcuts, push-to-talk and device switching during a call; video background effects and
 local speech models wait for the owner's choice of model, runtime and licence.
 
 ## Milestones

@@ -1,6 +1,7 @@
-//! The global search: only sources that exist – the contact list, the open conversations by
-//! title, and the server's address book search when it is available. Message texts are not
-//! searched (no archive, no index).
+//! The global search: only sources that exist – the contact list, this session's conversations
+//! by title and by their messages, the Exchange history once loaded (subject and participants),
+//! and the server's address book search when it is available. The messages and the history are
+//! searched where they already are (MCE-06): nothing is fetched or kept for the search.
 
 use crate::app::{CommsUi, UiIntent};
 use crate::model::ConvKey;
@@ -10,6 +11,8 @@ use egui::{RichText, Ui};
 
 /// Shortest text that is sent to the address book search.
 const MIN_DIRECTORY: usize = 3;
+/// Most messages and history entries shown (design).
+const MAX_HITS: usize = 50;
 /// How long the search text rests before the server is asked (ms).
 const SETTLE_MS: u64 = 600;
 
@@ -52,6 +55,21 @@ pub fn results(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .take(30)
         .map(|c| (c.key, c.title.clone()))
         .collect();
+    let hits = app.state.search_messages(&needle, MAX_HITS);
+    let history: Option<Vec<crate::model::HistoryEntry>> = match &app.state.history {
+        Some(Ok(list)) => Some(
+            list.iter()
+                .filter(|e| {
+                    needle.chars().count() >= 2
+                        && (e.subject.to_lowercase().contains(&needle)
+                            || e.with.to_lowercase().contains(&needle))
+                })
+                .take(MAX_HITS)
+                .cloned()
+                .collect(),
+        ),
+        _ => None,
+    };
     let gate = app.state.capabilities.directory_search.clone();
     // The server is asked once the text has rested for a moment (not on every key).
     if gate.usable() && needle.chars().count() >= MIN_DIRECTORY && app.last_search != needle {
@@ -111,6 +129,84 @@ pub fn results(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 {
                     app.select_conversation(k);
                     app.search.clear();
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                widgets::section(ui, t.search_messages, pal);
+            });
+            if hits.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(t.nothing_found).color(pal.muted));
+                });
+            }
+            for h in hits {
+                let who = h
+                    .sender
+                    .as_deref()
+                    .map_or(t.me_label.to_string(), |s| app.state.name_of(s));
+                let when = crate::format::clock(h.at, app.utc_offset);
+                let r = ui.add(
+                    egui::Button::new(
+                        RichText::new(format!("{} · {who} · {when}\n{}", h.title, h.excerpt))
+                            .color(pal.ink),
+                    )
+                    .frame(false)
+                    .wrap(),
+                );
+                if r.clicked() {
+                    app.select_conversation(h.conversation);
+                    app.search.clear();
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                widgets::section(ui, t.search_history, pal);
+            });
+            match history {
+                None => {
+                    let online = app.state.connection.is_online();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        if ui
+                            .add_enabled(online, egui::Button::new(t.search_history_load).small())
+                            .clicked()
+                        {
+                            app.emit(UiIntent::LoadHistory);
+                        }
+                    });
+                }
+                Some(list) if list.is_empty() => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(t.nothing_found).color(pal.muted));
+                    });
+                }
+                Some(list) => {
+                    for e in list {
+                        let when =
+                            e.at.map(|a| crate::format::date(a, app.utc_offset))
+                                .unwrap_or_default();
+                        let title = if e.with.is_empty() {
+                            e.subject.clone()
+                        } else {
+                            format!("{} – {}", e.with, e.subject)
+                        };
+                        let r = ui.add(
+                            egui::Button::new(
+                                RichText::new(format!("{title}  ·  {when}")).color(pal.ink),
+                            )
+                            .frame(false)
+                            .wrap(),
+                        );
+                        if r.clicked() {
+                            app.state.history_open = Some((e.id.clone(), None));
+                            app.emit(UiIntent::OpenHistory { id: e.id.clone() });
+                        }
+                    }
                 }
             }
             ui.add_space(8.0);
