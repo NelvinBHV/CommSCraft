@@ -11,7 +11,7 @@ application, a ranked work list, and nothing copied from Microsoft products.
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
 > blocks that pass offline tests and whose main flows also ran in the owner's private lab (50 crates,
-> 799 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> 802 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -53,6 +53,12 @@ functions, 38 are implemented and tested offline as a whole, 9 in parts, 0 not s
 | Call features | call back, anonymous callers, calls from gateways shown with the caller's number, early media, call transfer (blind and with consultation), call forwarding and simultaneous ring to SIP addresses, team and delegate calls | – (telephony with phone numbers is no goal: no dialling of numbers, emergency calls, voicemail, call park or response groups) |
 | Video, screen sharing | video calls and meeting video (H.264), viewing shared screens (1:1 and in meetings) and windows shared over RDP (1:1 and in meetings), sharing one's own screen or a window 1:1 | sharing one's own screen in meetings |
 | Exchange | contact photos, contact list (unified contact store), calendar state and out-of-office note (own and contacts'), conversation history | – |
+
+**Beyond Windows parity** (Modern Client Extensions, local only, not counted in the parity
+figures): the connection quality of a running audio call – loss and jitter both ways, round
+trip, codec, path and encryption, rated good / fair / poor with hints in plain language, measured
+on the device from RTP/RTCP (desktop client: bars in the call window, details on click; CLI
+`/quality`; `tested-in-lab`).
 
 ## Building and running
 

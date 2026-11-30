@@ -44,6 +44,8 @@ pub struct QualitySnapshot {
     pub remote: SocketAddr,
     pub tcp: bool,
     pub encrypted: bool,
+    /// The selected local candidate is a relay (TURN) – the media goes through the A/V Edge.
+    pub relayed: bool,
 }
 
 /// A media path: ICE local candidate index and remote address.
@@ -1623,14 +1625,19 @@ impl CallMedia {
     pub fn quality(&self) -> Option<QualitySnapshot> {
         let audio = self.audio.as_ref()?.quality();
         let cands = self.candidates();
-        let (local, remote, tcp) = match (self.selected, self.direct) {
+        let (local, remote, tcp, relayed) = match (self.selected, self.direct) {
             (Some(((idx, remote), _)), _) => {
                 let (_, c) = cands.get(idx)?;
-                (c.address, remote, c.transport != ice::Transport::Udp)
+                (
+                    c.address,
+                    remote,
+                    c.transport != ice::Transport::Udp,
+                    c.kind == ice::Kind::Relayed,
+                )
             }
             (None, Some((rtp, _))) => {
                 let l = self.local_description();
-                (SocketAddr::new(l.address, l.rtp_port), rtp, false)
+                (SocketAddr::new(l.address, l.rtp_port), rtp, false, false)
             }
             (None, None) => return None,
         };
@@ -1640,6 +1647,7 @@ impl CallMedia {
             remote,
             tcp,
             encrypted: self.remote_key.is_some(),
+            relayed,
         })
     }
 

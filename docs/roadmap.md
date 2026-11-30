@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (IPv6 relays, sharing in meetings)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (connection quality in the call window)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -27,6 +27,12 @@ details are not published.
 | GUI | phases 1–4 done, window structure of the Windows client with an own look (tested-offline, tested-in-lab) | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge, video and screen viewing inside meetings, drawing slides and whiteboard ink |
 
 Next steps in order: all milestones from M1 to M7 are closed apart from the owner's verification; the graphical interface (egui) has its four phases done; the functions still missing in it are listed in gaps row 9; the optional M3 points (some need captures) stay open.
+
+**Beyond Windows parity (Modern Client Extensions):** a separate track of local-only features
+that are not counted in the parity figures. First part done: the connection quality of a running
+audio call (MCE-03). Next in order: local audio enhancement (noise and echo suppression),
+search in the local history and device switching during a call; video background effects and
+local speech models wait for the owner's choice of model, runtime and licence.
 
 ## Milestones
 

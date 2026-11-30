@@ -486,6 +486,12 @@ fn quality_figures() {
     assert_eq!(inb.packets, 19);
     assert_eq!(inb.ssrc, qa.outbound.ssrc);
     assert!(inb.loss_max_ppm.unwrap() > 0 && inb.jitter_avg_ms.is_some());
+    // The live figures (MCE-03) are the latest report's: one report so far, so equal to the
+    // averages.
+    assert_eq!(qa.outbound.rtt_now_ms, qa.outbound.rtt_avg_ms);
+    assert_eq!(qa.outbound.loss_now_ppm, qa.outbound.loss_avg_ppm);
+    assert_eq!(inb.loss_now_ppm, inb.loss_max_ppm);
+    assert_eq!(inb.jitter_now_ms, inb.jitter_avg_ms);
 }
 
 /// A peer that pauses (hold, silence) and resumes: its sequence numbers continue where they

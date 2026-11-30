@@ -1595,6 +1595,120 @@ fn video_texture(app: &CommsUi, ui: &Ui, call: u32) -> Option<egui::TextureHandl
 }
 
 /// The stage: the received video (or the peer's picture), name, state and the call controls.
+/// The quality as three bars (good: three, fair: two, poor: one) and its figures and hints when
+/// clicked (MCE-03; measured locally).
+fn quality_badge(
+    app: &CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    q: &crate::model::CallQuality,
+    off: egui::Color32,
+) {
+    use crate::model::{QualityHint as H, QualityLevel as L};
+    let t = app.t;
+    let (word, bars, colour) = match q.level {
+        L::Good => (t.quality_good, 3, pal.success),
+        L::Fair => (t.quality_fair, 2, pal.warning),
+        L::Poor => (t.quality_poor, 1, pal.error),
+    };
+    let label = format!("{}: {word}", t.quality_title);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(22.0, 18.0), egui::Sense::click());
+    let p = ui.painter();
+    for i in 0..3u8 {
+        let h = 6.0 + 5.0 * f32::from(i);
+        let x = rect.left() + 2.0 + 7.0 * f32::from(i);
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(x, rect.bottom() - h),
+            egui::pos2(x + 4.5, rect.bottom()),
+        );
+        let c = if i < bars {
+            colour
+        } else {
+            off.gamma_multiply(0.35)
+        };
+        p.rect_filled(bar, egui::CornerRadius::same(1), c);
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let resp = resp.on_hover_text(&label);
+    let hint = |h: &H| match h {
+        H::Loss => t.hint_loss,
+        H::Jitter => t.hint_jitter,
+        H::Delay => t.hint_delay,
+        H::NoAudio => t.hint_no_audio,
+        H::TcpRelay => t.hint_tcp_relay,
+        H::Unencrypted => t.hint_unencrypted,
+    };
+    let pct = |v: Option<u32>| {
+        v.map_or("–".to_string(), |p| {
+            format!("{:.1} %", f64::from(p) / 10_000.0)
+        })
+    };
+    let ms = |v: Option<u32>| v.map_or("–".to_string(), |m| format!("{m} ms"));
+    egui::Popup::menu(&resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(300.0);
+            ui.label(
+                RichText::new(&label)
+                    .family(crate::theme::bold())
+                    .color(pal.ink),
+            );
+            for h in &q.hints {
+                ui.label(RichText::new(hint(h)).color(pal.ink));
+            }
+            ui.add_space(4.0);
+            let path = format!(
+                "{}, {}, {}",
+                if q.relayed {
+                    t.quality_relay
+                } else {
+                    t.quality_direct
+                },
+                if q.tcp { "TCP" } else { "UDP" },
+                if q.encrypted {
+                    t.quality_encrypted
+                } else {
+                    t.quality_unencrypted
+                }
+            );
+            let rows = [
+                (
+                    t.quality_loss,
+                    format!("{} / {}", pct(q.loss_in_ppm), pct(q.loss_out_ppm)),
+                ),
+                (
+                    t.quality_jitter,
+                    format!("{} / {}", ms(q.jitter_in_ms), ms(q.jitter_out_ms)),
+                ),
+                (t.quality_rtt, ms(q.rtt_ms)),
+                (
+                    t.quality_codec,
+                    format!("{} · {} kHz", q.codec, q.sample_rate / 1000),
+                ),
+                (t.quality_path, path),
+                (
+                    t.quality_packets,
+                    format!("{} / {} / {}", q.received, q.concealed, q.recovered),
+                ),
+            ];
+            egui::Grid::new("call-quality")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (k, v) in rows {
+                        ui.label(RichText::new(k).size(theme::text::SMALL).color(pal.muted));
+                        ui.label(RichText::new(v).color(pal.ink));
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(t.quality_local)
+                    .size(theme::text::SMALL)
+                    .color(pal.muted),
+            );
+        });
+}
+
 fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str) {
     let t = app.t;
     let caps = app.state.capabilities.clone();
@@ -1638,6 +1752,11 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
                 .size(theme::text::HEADING - 2.0)
                 .color(light),
         );
+        // The connection quality, as in the Windows client after the participants.
+        if let Some(q) = app.state.call_quality.get(&call.id).cloned() {
+            ui.add_space(6.0);
+            quality_badge(app, ui, pal, &q, light);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let gate = app.state.capabilities.group_chat.clone();
             let add = icons::round(
@@ -1658,7 +1777,11 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
                 }
             }
             ui.add_space(8.0);
-            ui.label(RichText::new(&state).size(theme::text::SMALL).color(light));
+            // Cut short when the window is narrow, never over the participants and quality.
+            ui.add(
+                egui::Label::new(RichText::new(&state).size(theme::text::SMALL).color(light))
+                    .truncate(),
+            );
         });
     });
     let controls_h = 46.0;

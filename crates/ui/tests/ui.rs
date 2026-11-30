@@ -1770,3 +1770,63 @@ fn an_unreachable_exchange_calendar_is_named() {
         .query_by_label_contains("Exchange-Kalender nicht erreichbar")
         .is_some());
 }
+
+#[test]
+fn the_call_window_shows_the_connection_quality() {
+    use commscraft_ui::model::{CallQuality, QualityHint, QualityLevel};
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 4,
+        peer: "sip:tim@beispiel.invalid".into(),
+        incoming: false,
+        at: NOW,
+    });
+    ui.state.apply(AppEvent::CallConnected { id: 4, at: NOW });
+    ui.state.apply(AppEvent::CallQuality {
+        id: 4,
+        quality: CallQuality {
+            loss_in_ppm: Some(45_000),
+            loss_out_ppm: Some(0),
+            jitter_in_ms: Some(12),
+            jitter_out_ms: Some(8),
+            rtt_ms: Some(120),
+            codec: "G722".into(),
+            sample_rate: 16000,
+            received: 900,
+            concealed: 40,
+            recovered: 3,
+            relayed: true,
+            tcp: false,
+            encrypted: true,
+            level: QualityLevel::Fair,
+            hints: vec![QualityHint::Loss],
+        },
+    });
+    // A call that is not known gets no figures.
+    ui.state.apply(AppEvent::CallQuality {
+        id: 99,
+        quality: CallQuality::default(),
+    });
+    assert!(!ui.state.call_quality.contains_key(&99));
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    h.get_by_label("Verbindungsqualität: Mittel").click();
+    h.run();
+    assert!(h
+        .query_by_label_contains("Es gehen Pakete verloren")
+        .is_some());
+    assert!(h.query_by_label_contains("4.5 % / 0.0 %").is_some());
+    assert!(h
+        .query_by_label_contains("über das Relay (Edge), UDP, verschlüsselt")
+        .is_some());
+    assert!(h.query_by_label_contains("120 ms").is_some());
+    // The call ends: its figures go.
+    h.state_mut().ui.state.apply(AppEvent::CallEnded {
+        id: 4,
+        status: 0,
+        at: NOW,
+    });
+    h.run();
+    assert!(h.state().ui.state.call_quality.is_empty());
+}

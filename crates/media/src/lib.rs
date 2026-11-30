@@ -112,6 +112,8 @@ struct Acc {
     sum: u64,
     n: u32,
     max: u64,
+    /// The latest value (for the live figures of the call window).
+    last: u64,
 }
 
 impl Acc {
@@ -119,6 +121,11 @@ impl Acc {
         self.sum = self.sum.saturating_add(v);
         self.n = self.n.saturating_add(1);
         self.max = self.max.max(v);
+        self.last = v;
+    }
+
+    fn last(&self) -> Option<u64> {
+        (self.n > 0).then_some(self.last)
     }
 
     fn avg(&self) -> Option<u64> {
@@ -144,6 +151,10 @@ pub struct StreamQuality {
     pub loss_max_ppm: Option<u32>,
     pub rtt_avg_ms: Option<u32>,
     pub rtt_max_ms: Option<u32>,
+    /// The latest report's figures (the live view of the call; MCE-03).
+    pub jitter_now_ms: Option<u32>,
+    pub loss_now_ppm: Option<u32>,
+    pub rtt_now_ms: Option<u32>,
 }
 
 /// Both directions of a call's audio for the quality report.
@@ -360,6 +371,9 @@ impl Audio {
                 loss_max_ppm: frac(self.q_in_loss.max()),
                 rtt_avg_ms: None,
                 rtt_max_ms: None,
+                jitter_now_ms: ms(&self.q_in_jitter, Acc::last),
+                loss_now_ppm: frac(self.q_in_loss.last()),
+                rtt_now_ms: None,
             }),
             outbound: StreamQuality {
                 ssrc: self.sender.ssrc,
@@ -370,6 +384,9 @@ impl Audio {
                 loss_max_ppm: frac(self.q_out_loss.max()),
                 rtt_avg_ms: rtt(self.q_rtt.avg()),
                 rtt_max_ms: rtt(self.q_rtt.max()),
+                jitter_now_ms: ms(&self.q_out_jitter, Acc::last),
+                loss_now_ppm: frac(self.q_out_loss.last()),
+                rtt_now_ms: rtt(self.q_rtt.last()),
             },
             codec: match self.codec {
                 sdp::Codec::G722 => "G722",
