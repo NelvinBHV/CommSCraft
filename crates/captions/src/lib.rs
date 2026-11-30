@@ -160,7 +160,7 @@ impl Transcriber {
             layers: num("decoder_layers")?,
             heads: num("decoder_attention_heads")?,
         };
-        if shape.d_model % shape.heads != 0 {
+        if !shape.d_model.is_multiple_of(shape.heads) {
             return Err(Error::Model("config.json: heads".into()));
         }
         let vocab = Vocabulary::from_json(&read("tokenizer.json", 50_000_000)?)?;
@@ -359,15 +359,10 @@ impl Transcriber {
                 .map_err(model_err)?
                 .into();
             let mut inputs: TVec<TValue> = tvec!(ids.into());
-            for l in 0..layers {
-                for v in [
-                    &own[2 * l],
-                    &own[2 * l + 1],
-                    &cross[2 * l],
-                    &cross[2 * l + 1],
-                ] {
-                    inputs.push(v.clone());
-                }
+            // Per layer: the decoder's key and value, then the encoder's.
+            for (o, c) in own.as_chunks::<2>().0.iter().zip(cross.as_chunks::<2>().0) {
+                inputs.extend(o.iter().cloned());
+                inputs.extend(c.iter().cloned());
             }
             let out = self.step.run(inputs).map_err(model_err)?;
             next = best(logits_at(&out, 0)?, &suppressed);
@@ -416,7 +411,7 @@ fn logits_at(out: &TVec<TValue>, pos: usize) -> Result<Vec<f32>, Error> {
         .ok_or(Error::Model("decoder: no output".into()))?
         .to_plain_array_view::<f32>()
         .map_err(model_err)?;
-    if view.ndim() != 3 || pos >= view.shape()[1] {
+    if view.ndim() != 3 || view.shape().get(1).is_none_or(|n| pos >= *n) {
         return Err(Error::Model("decoder: unexpected logits".into()));
     }
     Ok(view
