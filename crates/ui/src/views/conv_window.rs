@@ -1399,6 +1399,19 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             app.emit(UiIntent::PrefsChanged);
             ui.close();
         }
+        if app.prefs.captions {
+            for (v, label) in [
+                (0u8, t.captions_translate_off),
+                (1, t.captions_translate_en),
+                (2, t.captions_translate_de),
+            ] {
+                if ui.radio(app.prefs.captions_translate == v, label).clicked() {
+                    app.prefs.captions_translate = v;
+                    app.emit(UiIntent::PrefsChanged);
+                    ui.close();
+                }
+            }
+        }
         ui.separator();
     }
     let can_invite = c.is_group() && c.state == ConvState::Open;

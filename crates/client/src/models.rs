@@ -12,12 +12,15 @@ use std::path::{Path, PathBuf};
 
 /// The manifest's version: raised whenever a model or revision changes (the assistant then
 /// offers the change once more).
-pub const MANIFEST_VERSION: u32 = 1;
+pub const MANIFEST_VERSION: u32 = 2;
 
 /// What a model is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Function {
     Captions,
+    /// Translation of the captions, German to English / English to German.
+    TranslationDeEn,
+    TranslationEnDe,
 }
 
 /// One file of a model.
@@ -64,45 +67,125 @@ impl Model {
 /// The models of this release. Revisions and checksums from the repository at the commit
 /// (the large files' SHA-256 as Hugging Face's LFS lists them, the small ones computed;
 /// checked 2026-11-30).
-pub const MODELS: &[Model] = &[Model {
-    name: "whisper",
-    function: Function::Captions,
-    repo: "onnx-community/whisper-small",
-    revision: "36050c46d777d46dc4b5f43f6d90574fc38f8732",
-    licence: "Apache-2.0 (OpenAI Whisper small, ONNX export by onnx-community)",
-    files: &[
-        ModelFile {
-            remote: "config.json",
-            local: "config.json",
-            size: 2227,
-            sha256: "457854d452f17661e197d74aee12b8e74fb75ba30ebfaa7426d0d61ea1e08a18",
-        },
-        ModelFile {
-            remote: "tokenizer.json",
-            local: "tokenizer.json",
-            size: 2_480_466,
-            sha256: "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
-        },
-        ModelFile {
-            remote: "onnx/encoder_model.onnx",
-            local: "encoder_model.onnx",
-            size: 352_825_870,
-            sha256: "b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc766320c7b",
-        },
-        ModelFile {
-            remote: "onnx/decoder_model.onnx",
-            local: "decoder_model.onnx",
-            size: 614_865_004,
-            sha256: "12130ce1e82372a8e54e753d3fb4339f289470cbbe2eceb9c8bf89cb2cc6fe63",
-        },
-        ModelFile {
-            remote: "onnx/decoder_with_past_model.onnx",
-            local: "decoder_with_past_model.onnx",
-            size: 558_117_914,
-            sha256: "8e17aa98d76cd503552b39b6a716bc51d896f61aeab022f8cfbaf9aa6540e72a",
-        },
-    ],
-}];
+pub const MODELS: &[Model] = &[
+    Model {
+        name: "whisper",
+        function: Function::Captions,
+        repo: "onnx-community/whisper-small",
+        revision: "36050c46d777d46dc4b5f43f6d90574fc38f8732",
+        licence: "Apache-2.0 (OpenAI Whisper small, ONNX export by onnx-community)",
+        files: &[
+            ModelFile {
+                remote: "config.json",
+                local: "config.json",
+                size: 2227,
+                sha256: "457854d452f17661e197d74aee12b8e74fb75ba30ebfaa7426d0d61ea1e08a18",
+            },
+            ModelFile {
+                remote: "tokenizer.json",
+                local: "tokenizer.json",
+                size: 2_480_466,
+                sha256: "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+            },
+            ModelFile {
+                remote: "onnx/encoder_model.onnx",
+                local: "encoder_model.onnx",
+                size: 352_825_870,
+                sha256: "b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc766320c7b",
+            },
+            ModelFile {
+                remote: "onnx/decoder_model.onnx",
+                local: "decoder_model.onnx",
+                size: 614_865_004,
+                sha256: "12130ce1e82372a8e54e753d3fb4339f289470cbbe2eceb9c8bf89cb2cc6fe63",
+            },
+            ModelFile {
+                remote: "onnx/decoder_with_past_model.onnx",
+                local: "decoder_with_past_model.onnx",
+                size: 558_117_914,
+                sha256: "8e17aa98d76cd503552b39b6a716bc51d896f61aeab022f8cfbaf9aa6540e72a",
+            },
+        ],
+    },
+    Model {
+        name: "opus-mt-de-en",
+        function: Function::TranslationDeEn,
+        repo: "Xenova/opus-mt-de-en",
+        revision: "399dfd68706739fffd503f876093e455ae268a06",
+        licence: "Apache-2.0 (Helsinki-NLP OPUS-MT de-en, ONNX export by Xenova)",
+        files: &[
+            ModelFile {
+                remote: "config.json",
+                local: "config.json",
+                size: 1376,
+                sha256: "6754743ec4754957d8552dad869d1314f3af6626b67446ec4cebe5e2fbaa0fc4",
+            },
+            ModelFile {
+                remote: "tokenizer.json",
+                local: "tokenizer.json",
+                size: 5_498_450,
+                sha256: "8e0fcf45621ea87fa680c7f9969c37a7f819c1f4c7658a2e6e0879b866a14b17",
+            },
+            ModelFile {
+                remote: "onnx/encoder_model.onnx",
+                local: "encoder_model.onnx",
+                size: 195_807_020,
+                sha256: "53dfa5f4acb6a933396191376b9b7ef4e27c5b7f0d344de8af44444f34b0c2d1",
+            },
+            ModelFile {
+                remote: "onnx/decoder_model.onnx",
+                local: "decoder_model.onnx",
+                size: 221_444_869,
+                sha256: "7cc1879f86337fa4278a8c2139eab7a4917c52d076afe6d52d7c9c26dae358ff",
+            },
+            ModelFile {
+                remote: "onnx/decoder_with_past_model.onnx",
+                local: "decoder_with_past_model.onnx",
+                size: 208_794_360,
+                sha256: "83e23c57592337878ccbb5f7586c5a2d6ae0216f56e11f8f242965fa5f6234a3",
+            },
+        ],
+    },
+    Model {
+        name: "opus-mt-en-de",
+        function: Function::TranslationEnDe,
+        repo: "Xenova/opus-mt-en-de",
+        revision: "1ca130c44c4c5441ef16d48aae521a424ab644f7",
+        licence: "CC-BY-4.0 (Helsinki-NLP OPUS-MT en-de, ONNX export by Xenova)",
+        files: &[
+            ModelFile {
+                remote: "config.json",
+                local: "config.json",
+                size: 1411,
+                sha256: "517955ebf66cd6523f9982851dd41771b74fb2d9c00b4933ba2922ac7a63336f",
+            },
+            ModelFile {
+                remote: "tokenizer.json",
+                local: "tokenizer.json",
+                size: 5_498_450,
+                sha256: "8e0fcf45621ea87fa680c7f9969c37a7f819c1f4c7658a2e6e0879b866a14b17",
+            },
+            ModelFile {
+                remote: "onnx/encoder_model.onnx",
+                local: "encoder_model.onnx",
+                size: 195_807_020,
+                sha256: "21bd75239e95412a523b993467781d902d4b14e86e49422ffabfe48e15ed3ca1",
+            },
+            ModelFile {
+                remote: "onnx/decoder_model.onnx",
+                local: "decoder_model.onnx",
+                size: 221_444_869,
+                sha256: "a642689a46e4b140cee262ab6e775f4c84427b7e3d567b8cbbc32989a771244d",
+            },
+            ModelFile {
+                remote: "onnx/decoder_with_past_model.onnx",
+                local: "decoder_with_past_model.onnx",
+                size: 208_794_360,
+                sha256: "e2feed7ef7ca0ffc6d1ff1c1f102c7e932b1bfc8f51bcbc345da116502a71adf",
+            },
+        ],
+    },
+];
 
 pub fn model(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.name == name)

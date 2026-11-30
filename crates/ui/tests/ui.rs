@@ -2006,6 +2006,16 @@ fn live_captions_are_switched_on_in_the_call_and_shown() {
         .intents
         .iter()
         .any(|i| matches!(i, UiIntent::PrefsChanged)));
+    // With captions on, the menu offers their translation.
+    h.get_all_by_label("Weitere Optionen")
+        .last()
+        .expect("the call's More button")
+        .click();
+    h.run();
+    h.get_by_label("Untertitel ins Englische übersetzen")
+        .click();
+    h.run();
+    assert_eq!(h.state().ui.prefs.captions_translate, 1);
     // On, nothing said yet: the band says so.
     assert!(h.query_by_label_contains("warte auf Sprache").is_some());
     h.state_mut().ui.state.apply(AppEvent::Caption {

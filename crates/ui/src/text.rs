@@ -246,6 +246,11 @@ texts! {
     setup_title: "Einrichtung: Funktionen auf diesem Gerät", "Setup: features on this device";
     setup_intro: "Einige Funktionen rechnen mit einem Modell auf diesem Gerät – nichts davon geht an einen Dienst. Die Modelle werden einmalig von ihrer offiziellen Quelle geladen, jede Datei wird geprüft (SHA-256) und nur auf diesem Gerät abgelegt. Mit einer neuen CommSCraft-Version wird ein Update angeboten.", "Some features compute with a model on this device – none of it goes to a service. The models are downloaded once from their official source, every file is checked (SHA-256) and kept on this device only. A new CommSCraft version offers an update.";
     setup_captions: "Live-Untertitel", "Live captions";
+    setup_translation_de_en: "Untertitel übersetzen: Deutsch nach Englisch", "Translate captions: German to English";
+    setup_translation_en_de: "Untertitel übersetzen: Englisch nach Deutsch", "Translate captions: English to German";
+    captions_translate_off: "Untertitel nicht übersetzen", "Do not translate captions";
+    captions_translate_en: "Untertitel ins Englische übersetzen", "Translate captions into English";
+    captions_translate_de: "Untertitel ins Deutsche übersetzen", "Translate captions into German";
     setup_install: "Herunterladen und einrichten", "Download and set up";
     setup_later: "Später", "Later";
     setup_close: "Schließen", "Close";

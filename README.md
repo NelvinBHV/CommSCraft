@@ -10,8 +10,8 @@ application, a ranked work list, and nothing copied from Microsoft products.
 
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
-> blocks that pass offline tests and whose main flows also ran in the owner's private lab (52 crates,
-> 834 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> blocks that pass offline tests and whose main flows also ran in the owner's private lab (53 crates,
+> 838 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -76,6 +76,9 @@ your confirmation from
 revision this release names (about 1.5 GB), checks every file (SHA-256) and installs it in
 `~/.local/share/CommSCraft/models/` (Flatpak: `~/.var/app/io.github.NelvinBHV.CommSCraft/data/CommSCraft/models/`);
 a new release offers an update. On the command line: `commscraft-cli models list|install|remove`.
+The captions can be translated (German to English, English to German) with OPUS-MT of the
+University of Helsinki, also run by tract and set up by the assistant (about 0.6 GB per pair;
+call window More → translate captions; CLI `/translate off|en|de`; `tested-in-lab`).
 
 ## Building and running
 

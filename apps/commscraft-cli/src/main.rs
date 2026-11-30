@@ -59,7 +59,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
           /follow N | /decline N (a transfer to another domain)
-          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|PICTURE (camera background)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
+          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|PICTURE (camera background)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
@@ -3767,6 +3767,21 @@ fn interactive(
                             );
                         }
                         _ => println!("* /captions on|off [de|en|auto]"),
+                    }
+                    None
+                }
+                "/translate" => {
+                    use commscraft_client::captions as cap;
+                    match arg.trim() {
+                        "off" => {
+                            cap::set_translation(None);
+                            println!("* captions not translated");
+                        }
+                        l @ ("en" | "de") => {
+                            cap::set_translation(Some(l));
+                            println!("* captions translated into {l} (on this device; model opus-mt-…-{l}, `commscraft-cli models install`)");
+                        }
+                        _ => println!("* /translate off|en|de"),
                     }
                     None
                 }

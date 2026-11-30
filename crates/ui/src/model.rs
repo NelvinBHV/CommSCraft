@@ -667,6 +667,8 @@ pub struct VideoFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFunction {
     Captions,
+    TranslationDeEn,
+    TranslationEnDe,
 }
 
 /// Where a local model stands.

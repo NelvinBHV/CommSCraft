@@ -149,6 +149,12 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                             };
                             let what = match m.function {
                                 crate::model::ModelFunction::Captions => t.setup_captions,
+                                crate::model::ModelFunction::TranslationDeEn => {
+                                    t.setup_translation_de_en
+                                }
+                                crate::model::ModelFunction::TranslationEnDe => {
+                                    t.setup_translation_en_de
+                                }
                             };
                             ui.label(format!(
                                 "{what} ({}): {state}",
