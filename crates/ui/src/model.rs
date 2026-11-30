@@ -897,6 +897,8 @@ pub enum AppEvent {
         appointments: Option<Vec<Appointment>>,
         out_of_office: Option<String>,
     },
+    /// The appointments could not be loaded (Exchange not reached); they are asked for again.
+    CalendarUnavailable,
     /// A contact's photo (side × side RGBA).
     ContactPhoto {
         uri: String,
@@ -1019,6 +1021,8 @@ pub struct AppState {
     pub appointments: Option<Vec<Appointment>>,
     /// The user's automatic reply while it is on.
     pub out_of_office: Option<String>,
+    /// Exchange was not reached for the appointments (cleared when they arrive).
+    pub calendar_unavailable: bool,
     next_key: u64,
     /// Calls can be rated (quality service of the server).
     pub quality_rating: bool,
@@ -1062,6 +1066,7 @@ impl Default for AppState {
             rate_call: None,
             appointments: None,
             out_of_office: None,
+            calendar_unavailable: false,
             next_key: 1,
         }
     }
@@ -1996,7 +2001,9 @@ impl AppState {
                 });
                 // Some(""): the replies are on, without a text.
                 self.out_of_office = out_of_office.map(|t| clean(&t, 500, false));
+                self.calendar_unavailable = false;
             }
+            AppEvent::CalendarUnavailable => self.calendar_unavailable = true,
             AppEvent::ContactPhoto { uri, side, rgba } => {
                 let ok = (16..=256).contains(&side) && rgba.len() == side * side * 4;
                 if ok && (self.photos.len() < MAX_PHOTOS || self.photos.contains_key(&uri)) {

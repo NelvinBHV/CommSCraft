@@ -116,88 +116,116 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     ui.add_space(6.0);
                 }
             }
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                widgets::section(ui, t.my_meetings, pal);
-            });
-            // Planned meetings have a subject; ad-hoc conferences (from group conversations)
-            // have none and are only counted.
-            let meetings = app.state.meetings.clone();
-            let untitled = meetings
+            // The server's conferences (scheduled with their validity) – the Windows client's
+            // meeting tab shows the calendar only, so they stay folded below it; expired ones
+            // are left out.
+            let valid = app
+                .state
+                .meetings
                 .iter()
-                .filter(|m| m.subject.trim().is_empty())
+                .filter(|m| m.expires.is_none_or(|e| e >= app.now))
+                .filter(|m| !m.subject.trim().is_empty())
                 .count();
-            if meetings.len() == untitled {
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(t.no_meetings).color(pal.muted));
-                });
-            }
-            if untitled > 0 {
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{untitled} {}", t.untitled_conferences))
-                                .size(theme::text::SMALL)
-                                .color(pal.muted),
-                        )
-                        .wrap(),
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new(
+                RichText::new(format!("{} ({valid})", t.my_meetings))
+                    .size(theme::text::SMALL)
+                    .family(crate::theme::bold())
+                    .color(pal.muted),
+            )
+            .id_salt("my-meetings")
+            .default_open(false)
+            .show(ui, |ui| {
+                // Planned meetings have a subject; ad-hoc conferences (from group conversations)
+                // have none and are only counted.
+                let now = app.now;
+                let meetings: Vec<(usize, crate::model::Meeting)> = app
+                    .state
+                    .meetings
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .filter(|(_, m)| m.expires.is_none_or(|e| e >= now))
+                    .collect();
+                let untitled = meetings
+                    .iter()
+                    .filter(|(_, m)| m.subject.trim().is_empty())
+                    .count();
+                if meetings.len() == untitled {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(t.no_meetings).color(pal.muted));
+                    });
+                }
+                if untitled > 0 {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("{untitled} {}", t.untitled_conferences))
+                                    .size(theme::text::SMALL)
+                                    .color(pal.muted),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+                for (i, m) in &meetings {
+                    let i = *i;
+                    if m.subject.trim().is_empty() {
+                        continue;
+                    }
+                    let selected = app.selected_meeting == Some(i);
+                    let w = ui.available_width();
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
+                    let p = ui.painter();
+                    if selected {
+                        p.rect_filled(rect, CornerRadius::same(10), pal.primary_soft);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, CornerRadius::same(10), pal.surface_subtle);
+                    }
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect.shrink2(Vec2::new(10.0, 12.0)))
+                            .layout(Layout::left_to_right(Align::Center)),
                     );
-                });
-            }
-            for (i, m) in meetings.iter().enumerate() {
-                if m.subject.trim().is_empty() {
-                    continue;
+                    widgets::avatar(&mut child, &m.subject, 40.0, None, pal);
+                    child.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        widgets::ellipsis(
+                            ui,
+                            RichText::new(if m.subject.is_empty() {
+                                t.untitled_meeting
+                            } else {
+                                &m.subject
+                            })
+                            .size(theme::text::NAME)
+                            .family(crate::theme::bold())
+                            .color(pal.ink),
+                        );
+                        let sub = match m.expires {
+                            Some(e) => {
+                                format!("{} {}", t.valid_until, format::date(e, app.utc_offset))
+                            }
+                            None => m.conference_id.clone(),
+                        };
+                        widgets::ellipsis(
+                            ui,
+                            RichText::new(sub).size(theme::text::SMALL).color(pal.muted),
+                        );
+                    });
+                    let info = m.subject.clone();
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &info)
+                    });
+                    if resp.clicked() {
+                        app.selected_meeting = Some(i);
+                    }
+                    if selected {
+                        meeting_actions(app, ui, m);
+                    }
                 }
-                let selected = app.selected_meeting == Some(i);
-                let w = ui.available_width();
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
-                let p = ui.painter();
-                if selected {
-                    p.rect_filled(rect, CornerRadius::same(10), pal.primary_soft);
-                } else if resp.hovered() {
-                    p.rect_filled(rect, CornerRadius::same(10), pal.surface_subtle);
-                }
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(rect.shrink2(Vec2::new(10.0, 12.0)))
-                        .layout(Layout::left_to_right(Align::Center)),
-                );
-                widgets::avatar(&mut child, &m.subject, 40.0, None, pal);
-                child.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    widgets::ellipsis(
-                        ui,
-                        RichText::new(if m.subject.is_empty() {
-                            t.untitled_meeting
-                        } else {
-                            &m.subject
-                        })
-                        .size(theme::text::NAME)
-                        .family(crate::theme::bold())
-                        .color(pal.ink),
-                    );
-                    let sub = match m.expires {
-                        Some(e) => format!("{} {}", t.valid_until, format::date(e, app.utc_offset)),
-                        None => m.conference_id.clone(),
-                    };
-                    widgets::ellipsis(
-                        ui,
-                        RichText::new(sub).size(theme::text::SMALL).color(pal.muted),
-                    );
-                });
-                let info = m.subject.clone();
-                resp.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, true, selected, &info)
-                });
-                if resp.clicked() {
-                    app.selected_meeting = Some(i);
-                }
-                if selected {
-                    meeting_actions(app, ui, m);
-                }
-            }
+            });
         });
 }
 
@@ -330,6 +358,16 @@ fn calendar(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         ui.add_space(8.0);
     }
     let Some(list) = app.state.appointments.clone() else {
+        if app.state.calendar_unavailable {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                widgets::section(ui, t.calendar_title, pal);
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(RichText::new(t.calendar_unavailable).color(pal.muted));
+            });
+        }
         return;
     };
     ui.horizontal(|ui| {
@@ -337,10 +375,8 @@ fn calendar(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         widgets::section(ui, t.calendar_title, pal);
     });
     let today = crate::format::day(app.now, app.utc_offset);
-    let upcoming: Vec<_> = list
-        .iter()
-        .filter(|a| a.end > app.now || crate::format::day(a.start, app.utc_offset) == today)
-        .collect();
+    // From now on: what is running and what comes (the ended ones of today are left out).
+    let upcoming: Vec<_> = list.iter().filter(|a| a.end > app.now).collect();
     if upcoming.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(8.0);

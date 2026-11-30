@@ -745,8 +745,11 @@ struct Session {
     photos: Option<crate::photos::Photos>,
     photo_ntlm: mpsc::Sender<crate::photos::NtlmAsk>,
     photo_done: mpsc::Sender<crate::photos::Done>,
-    /// When the appointments were last asked for.
-    calendar_at: Option<Instant>,
+    /// When the appointments are asked for next (`None`: now) and how often in a row that failed.
+    calendar_next: Option<Instant>,
+    calendar_failures: u32,
+    /// The appointments arrived at least once.
+    calendar_ok: bool,
     /// The contact list's addresses (their photos are asked for once provisioning is known).
     contact_uris: Vec<String>,
     /// EWS endpoints from contactCards already passed to the photo thread (bounded).
@@ -1028,6 +1031,15 @@ pub fn appointment_of(e: &commscraft_ews::calendar::CalendarEvent) -> Appointmen
 }
 
 /// One line of the trace (`COMMSCRAFT_VERBOSE`).
+/// How often the appointments are asked for (design).
+const CALENDAR_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// The wait after `failures` failed attempts in a row: 1, 2, 4, 8 minutes, then 15.
+fn calendar_retry(failures: u32) -> Duration {
+    let minutes = 1u64 << failures.saturating_sub(1).min(4);
+    Duration::from_secs(minutes * 60).min(CALENDAR_EVERY)
+}
+
 fn trace_line(l: &str) {
     if verbose() {
         eprintln!("{l}");
@@ -1309,7 +1321,9 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         photos: None,
         photo_ntlm: ntlm_tx,
         photo_done: thumb_tx,
-        calendar_at: None,
+        calendar_next: None,
+        calendar_failures: 0,
+        calendar_ok: false,
         contact_uris: Vec::new(),
         ews_hints: Vec::new(),
         contact_list: None,
@@ -1425,6 +1439,8 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                     rgba: t.rgba,
                 }),
                 crate::photos::Done::Calendar(Ok((events, oof))) => {
+                    s.calendar_failures = 0;
+                    s.calendar_ok = true;
                     let t = now();
                     trace_line(&format!(
                         "calendar: {} appointments, automatic replies {}",
@@ -1440,7 +1456,17 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                         out_of_office: oof.filter(|o| o.active(t)).map(|o| o.message),
                     })
                 }
-                crate::photos::Done::Calendar(Err(e)) => trace_line(&format!("calendar: {e}")),
+                crate::photos::Done::Calendar(Err(e)) => {
+                    // Asked for again soon: after one minute, then doubling up to the regular
+                    // 15 minutes (design; Exchange may be reached only once its endpoint is known).
+                    s.calendar_failures = s.calendar_failures.saturating_add(1);
+                    let wait = calendar_retry(s.calendar_failures);
+                    trace_line(&format!("calendar: {e} – again in {} s", wait.as_secs()));
+                    s.calendar_next = Some(Instant::now() + wait);
+                    if !s.calendar_ok {
+                        out.event(AppEvent::CalendarUnavailable);
+                    }
+                }
                 crate::photos::Done::AddressBook(r) => match r {
                     Ok((book, how)) => {
                         trace_line(&format!(
@@ -1535,13 +1561,12 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                 }
             }
         }
-        // The appointments: once provisioning is known, then every 15 minutes.
-        if s.calendar_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(15 * 60))
-        {
+        // The appointments: once provisioning is known, then every 15 minutes (sooner after a
+        // failure, see `calendar_retry`).
+        if s.calendar_next.is_none_or(|t| Instant::now() >= t) {
             if let (Some(p), Some(c)) = (&s.photos, s.services.as_deref()) {
                 p.calendar(&c.calendar);
-                s.calendar_at = Some(Instant::now());
+                s.calendar_next = Some(Instant::now() + CALENDAR_EVERY);
             }
         }
         match s.conn.recv() {
@@ -2611,12 +2636,15 @@ impl Session {
                 self.groups.insert(id);
                 self.engine.command(C::JoinConference { focus }, t)
             }
-            ToWorker::RefreshMeetings => self.engine.command(
-                C::ListMeetings {
-                    static_meetings: false,
-                },
-                t,
-            ),
+            ToWorker::RefreshMeetings => {
+                self.calendar_next = None;
+                self.engine.command(
+                    C::ListMeetings {
+                        static_meetings: false,
+                    },
+                    t,
+                )
+            }
             ToWorker::ViewMeetingScreen { session } => {
                 if self.v.sharing.contains(&session) && !self.v.screen_source.contains_key(&session)
                 {
@@ -3514,6 +3542,11 @@ impl Session {
                             if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
                                 self.ews_hints.push(ph.ews_url.clone());
                                 photos.ews_hint(&ph.ews_url);
+                                // Exchange may be reachable through this endpoint: the
+                                // appointments not loaded yet are asked for at once.
+                                if !self.calendar_ok {
+                                    self.calendar_next = None;
+                                }
                             }
                         }
                         Some(h) if verbose() => {
@@ -4292,6 +4325,13 @@ fn getrandom_fill(buf: &mut [u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The appointments are asked for again after 1, 2, 4, 8 and then every 15 minutes.
+    #[test]
+    fn calendar_retries_soon_after_a_failure() {
+        let m = |f| super::calendar_retry(f).as_secs() / 60;
+        assert_eq!((m(1), m(2), m(3), m(4), m(5), m(40)), (1, 2, 4, 8, 15, 15));
+    }
+
     /// Reconnects at growing intervals; never after the credentials or the client were refused.
     #[test]
     fn reconnect_policy() {
