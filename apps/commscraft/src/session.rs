@@ -3325,6 +3325,20 @@ impl Session {
                     }
                 }
             }
+            calls::FromMedia::Caption(id, c) => {
+                if let Some(call) = self
+                    .media_of_call
+                    .iter()
+                    .find(|(_, m)| **m == id)
+                    .map(|(c, _)| *c)
+                {
+                    out.event(match c {
+                        Ok(text) => AppEvent::Caption { id: call, text },
+                        Err(reason) => AppEvent::CaptionsUnavailable { id: call, reason },
+                    });
+                }
+                Vec::new()
+            }
             calls::FromMedia::Live(id, q, held) => {
                 let before = self.live_received.get(&id).copied().filter(|_| !held);
                 let l = commscraft_client::quality::live(&q, before);

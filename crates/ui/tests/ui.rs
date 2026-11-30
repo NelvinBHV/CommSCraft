@@ -1978,3 +1978,58 @@ fn the_camera_background_is_chosen_in_the_options() {
         "options closed"
     );
 }
+
+#[test]
+fn live_captions_are_switched_on_in_the_call_and_shown() {
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 5,
+        peer: "sip:tim@beispiel.invalid".into(),
+        incoming: false,
+        at: NOW,
+    });
+    ui.state.apply(AppEvent::CallConnected { id: 5, at: NOW });
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    assert!(!h.state().ui.prefs.captions, "off by default");
+    h.get_all_by_label("Weitere Optionen")
+        .last()
+        .expect("the call's More button")
+        .click();
+    h.run();
+    h.get_by_label("Live-Untertitel (auf diesem Gerät)").click();
+    h.run();
+    assert!(h.state().ui.prefs.captions);
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::PrefsChanged)));
+    // On, nothing said yet: the band says so.
+    assert!(h.query_by_label_contains("warte auf Sprache").is_some());
+    h.state_mut().ui.state.apply(AppEvent::Caption {
+        id: 5,
+        text: "Guten Morgen, das Budget steht.".into(),
+    });
+    h.run();
+    assert!(h
+        .query_by_label_contains("Guten Morgen, das Budget steht.")
+        .is_some());
+    // The model missing: said instead of captions.
+    h.state_mut().ui.state.apply(AppEvent::CaptionsUnavailable {
+        id: 5,
+        reason: "the model files are not in /x".into(),
+    });
+    h.run();
+    assert!(h
+        .query_by_label_contains("Untertitel nicht verfügbar")
+        .is_some());
+    h.state_mut().ui.state.apply(AppEvent::CallEnded {
+        id: 5,
+        status: 0,
+        at: NOW,
+    });
+    h.run();
+    assert!(h.state().ui.state.captions.is_empty());
+}

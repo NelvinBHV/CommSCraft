@@ -350,6 +350,8 @@ pub struct Prefs {
     /// `video_background` (a PNG or JPEG the user chose).
     pub video_effect: u8,
     pub video_background: String,
+    /// Live captions of the other side in calls (MCE-04, computed on this device).
+    pub captions: bool,
     /// Conversations from people outside the own domain who are not contacts are declined.
     pub block_strangers: bool,
     /// The own picture shown to others (contactCard displayADPhoto).
@@ -435,6 +437,7 @@ impl Default for Prefs {
             auto_gain: false,
             video_effect: 0,
             video_background: String::new(),
+            captions: false,
             block_strangers: false,
             show_my_picture: true,
             reopen_conversations: false,

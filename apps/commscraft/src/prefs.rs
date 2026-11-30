@@ -128,6 +128,7 @@ pub fn parse(text: &str) -> Prefs {
                 }
             }
             "auto_gain" => p.auto_gain = v == "true",
+            "captions" => p.captions = v == "true",
             "video_effect" => {
                 if let Ok(n) = v.parse::<u8>() {
                     p.video_effect = n.min(2);
@@ -251,6 +252,7 @@ pub fn format(p: &Prefs) -> String {
         ("dnd_while_sharing", p.dnd_while_sharing),
         ("echo_cancellation", p.echo_cancellation),
         ("auto_gain", p.auto_gain),
+        ("captions", p.captions),
         ("block_strangers", p.block_strangers),
         ("show_my_picture", p.show_my_picture),
         ("message_alerts", p.message_alerts),
@@ -446,6 +448,7 @@ mod tests {
         p.noise_suppression = 2;
         p.auto_gain = true;
         p.video_effect = 2;
+        p.captions = true;
         p.video_background = "/home/mara/Bilder/Büro hell.jpg".into();
         p.favorites.insert("group:Projekt Nord".into());
         let back = parse(&format(&p));

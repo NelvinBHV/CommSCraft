@@ -60,6 +60,8 @@ pub enum FromMedia {
     Recorded(u32, std::path::PathBuf),
     /// The media ended: its quality figures for the report (function 45).
     Quality(u32, Box<cm::QualitySnapshot>),
+    /// A caption of what the other side said (MCE-04, local), or once why there are none.
+    Caption(u32, Result<String, String>),
     /// The figures so far, every few seconds while the call runs (the call window's view; MCE-03),
     /// and whether we hold the call (the other side then sends nothing).
     Live(u32, Box<cm::QualitySnapshot>, bool),
@@ -233,6 +235,9 @@ fn run(
     let mut hold_media = crate::cues::HoldMedia::default();
     // Echo cancellation, noise suppression, gain control of the microphone (MCE-01; local).
     let mut voice = crate::voice::Voice::new(rate);
+    // Live captions of the other side (MCE-04; local), when switched on.
+    let (caption_tx, caption_rx) = mpsc::channel();
+    let mut captions = crate::captions::Feed::new(caption_tx);
     // The final offer (IC-07) is a re-INVITE: only once the call is answered.
     let mut answered = !early;
     let mut selected_early = false;
@@ -341,6 +346,9 @@ fn run(
             }
             _ => {}
         }
+        while let Ok(c) = caption_rx.try_recv() {
+            let _ = events.send(FromMedia::Caption(id, c));
+        }
         // The live figures for the call window (MCE-03), every few seconds.
         if now >= live_at {
             live_at = now + LIVE_EVERY_MS;
@@ -365,8 +373,9 @@ fn run(
         }
         while playout_clock.due(now) {
             let frame = media.playout();
-            // What the speaker plays is the echo reference.
+            // What the speaker plays is the echo reference – and what the captions write out.
             voice.render(&frame);
+            captions.feed(&frame, rate);
             if let Some(r) = recorder.as_mut() {
                 if !r.played(&frame) {
                     if let Some(Ok(p)) = recorder.take().map(crate::recording::Recorder::finish) {
@@ -483,6 +492,34 @@ fn spawn_capture(
     id: u32,
 ) {
     std::thread::spawn(move || {
+        // Diagnosis (lab tests without a microphone): `COMMSCRAFT_TEST_MIC=FILE` – raw 16-bit
+        // mono samples at the call's rate, sent in a loop instead of the microphone.
+        if let Some(samples) = std::env::var_os("COMMSCRAFT_TEST_MIC")
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|raw| {
+                raw.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|b| i16::from_le_bytes(*b))
+                    .collect::<Vec<i16>>()
+            })
+            .filter(|s| !s.is_empty())
+        {
+            let n = silence_frame(&device).len().max(1);
+            let mut clock = FrameClock::new(now_ms(), u64::from(device.frame_ms.max(1)));
+            let mut at = 0usize;
+            while !stop.load(Ordering::Relaxed) {
+                while clock.due(now_ms()) {
+                    let frame: Vec<i16> = (0..n)
+                        .map(|k| samples.get((at + k) % samples.len()).copied().unwrap_or(0))
+                        .collect();
+                    at = (at + n) % samples.len();
+                    let _ = tx.try_send(frame);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            return;
+        }
         let mut frame = Vec::new();
         match alsa::Capture::open(&device) {
             Ok(mut mic) => {
