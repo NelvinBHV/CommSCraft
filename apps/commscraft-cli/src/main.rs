@@ -62,7 +62,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -3746,6 +3746,37 @@ fn interactive(
                         None
                     }
                 },
+                "/voice" => {
+                    use commscraft_client::voice::{self as v, NoiseLevel as N};
+                    let mut s = v::settings();
+                    let mut words = arg.split_whitespace();
+                    let mut ok = true;
+                    while let Some(k) = words.next() {
+                        match (k, words.next()) {
+                            ("echo", Some(x @ ("on" | "off"))) => s.echo_cancellation = x == "on",
+                            ("gain", Some(x @ ("on" | "off"))) => s.gain_control = x == "on",
+                            ("noise", Some("off")) => s.noise = N::Off,
+                            ("noise", Some("low")) => s.noise = N::Low,
+                            ("noise", Some("moderate")) => s.noise = N::Moderate,
+                            ("noise", Some("high")) => s.noise = N::High,
+                            _ => ok = false,
+                        }
+                    }
+                    if ok {
+                        v::set_settings(s);
+                        println!(
+                            "* voice: echo {} · noise {:?} · gain {} (local, also in running calls)",
+                            if s.echo_cancellation { "on" } else { "off" },
+                            s.noise,
+                            if s.gain_control { "on" } else { "off" }
+                        );
+                    } else {
+                        println!(
+                            "* /voice [echo on|off] [noise off|low|moderate|high] [gain on|off]"
+                        );
+                    }
+                    None
+                }
                 "/quality" => {
                     match current_call
                         .and_then(|c| media_of_call.get(&c))

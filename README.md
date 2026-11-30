@@ -11,7 +11,7 @@ application, a ranked work list, and nothing copied from Microsoft products.
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
 > blocks that pass offline tests and whose main flows also ran in the owner's private lab (50 crates,
-> 802 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> 807 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -58,7 +58,10 @@ functions, 38 are implemented and tested offline as a whole, 9 in parts, 0 not s
 figures): the connection quality of a running audio call – loss and jitter both ways, round
 trip, codec, path and encryption, rated good / fair / poor with hints in plain language, measured
 on the device from RTP/RTCP (desktop client: bars in the call window, details on click; CLI
-`/quality`; `tested-in-lab`).
+`/quality`; `tested-in-lab`); voice enhancement of the microphone – echo cancellation (on by
+default), noise suppression in three levels and automatic gain control, computed on the device
+with `sonora`, a pure Rust port of WebRTC's audio processing (options: audio device; CLI `/voice`;
+`tested-in-lab` with the Windows client).
 
 ## Building and running
 
