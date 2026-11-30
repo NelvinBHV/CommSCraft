@@ -594,11 +594,15 @@ texts! {
     meeting_sharing_body: "Bildschirme, die jemand direkt mit Ihnen teilt, zeigt diese Oberfläche; Freigaben innerhalb einer Besprechung noch nicht.", "Screens someone shares with you directly are shown here; sharing inside a meeting not yet.";
     persistent_chat: "Persistent Chat", "Persistent chat";
     search_results: "Suche", "Search";
-    search_scope: "Durchsucht Kontakte, Titel offener Unterhaltungen und – wenn verfügbar – das Adressbuch des Servers.", "Searches contacts, titles of open conversations and – when available – the server's address book.";
+    search_scope: "Durchsucht Kontakte, Unterhaltungen dieser Sitzung (Titel und Nachrichten), den geladenen Exchange-Verlauf und – wenn verfügbar – das Adressbuch des Servers.", "Searches contacts, this session's conversations (titles and messages), the loaded Exchange history and – when available – the server's address book.";
+    search_messages: "Nachrichten", "Messages";
+    search_history: "Verlauf (Exchange)", "History (Exchange)";
+    search_history_load: "Verlauf laden, um ihn mit zu durchsuchen", "Load the history to search it too";
+    me_label: "Ich", "Me";
     conversations: "Unterhaltungen", "Conversations";
     nothing_found: "Nichts gefunden.", "Nothing found.";
     search_more_letters: "Ab drei Zeichen wird das Adressbuch durchsucht.", "The address book is searched from three characters on.";
-    no_message_search: "Nachrichtentexte werden nicht durchsucht: es gibt kein Archiv und keinen Index.", "Message texts are not searched: there is no archive and no index.";
+    no_message_search: "Gesucht wird nur in dem, was schon auf diesem Gerät ist; dafür wird nichts vom Server geholt.", "Only what is already on this device is searched; nothing is fetched from the server for it.";
     display: "Darstellung", "Display";
     high_contrast: "Hoher Kontrast", "High contrast";
     scale: "Skalierung", "Scale";

@@ -660,6 +660,47 @@ pub struct VideoFrame {
     pub seq: u64,
 }
 
+/// A message found by the local search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageHit {
+    pub conversation: ConvKey,
+    pub title: String,
+    /// `None`: our own message.
+    pub sender: Option<String>,
+    pub at: u64,
+    /// Up to about 40 characters on each side of the match, "…" where cut.
+    pub excerpt: String,
+}
+
+/// The text around the first match of `needle` (lower case), or `None` without a match.
+fn excerpt(text: &str, needle: &str) -> Option<String> {
+    const SIDE: usize = 40;
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let n: Vec<char> = needle.chars().collect();
+    let at = lower.windows(n.len()).position(|w| w == n.as_slice())?;
+    let from = at.saturating_sub(SIDE);
+    let to = (at + n.len() + SIDE).min(chars.len());
+    let mut out = String::new();
+    if from > 0 {
+        out.push('…');
+    }
+    out.extend(chars.get(from..to).unwrap_or_default().iter().map(|c| {
+        if c.is_control() {
+            ' '
+        } else {
+            *c
+        }
+    }));
+    if to < chars.len() {
+        out.push('…');
+    }
+    Some(out)
+}
+
 /// An entry of the Conversation History folder in Exchange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryEntry {
@@ -1126,6 +1167,37 @@ impl AppState {
         let k = ConvKey(self.next_key);
         self.next_key = self.next_key.wrapping_add(1).max(1);
         k
+    }
+
+    /// Messages of this session's conversations that contain `needle` (MCE-06, local search):
+    /// newest first, at most `max`, each with a short excerpt around the match. Only what is
+    /// already here is searched – nothing is fetched for it. `needle` is compared without case.
+    pub fn search_messages(&self, needle: &str, max: usize) -> Vec<MessageHit> {
+        let needle = needle.trim().to_lowercase();
+        if needle.chars().count() < 2 {
+            return Vec::new();
+        }
+        let mut hits: Vec<MessageHit> = Vec::new();
+        for c in &self.conversations {
+            for m in c
+                .messages
+                .iter()
+                .filter(|m| m.sender.as_deref() != Some(SYSTEM_SENDER) && !m.text.is_empty())
+            {
+                if let Some(excerpt) = excerpt(&m.text, &needle) {
+                    hits.push(MessageHit {
+                        conversation: c.key,
+                        title: c.title.clone(),
+                        sender: m.sender.clone(),
+                        at: m.at,
+                        excerpt,
+                    });
+                }
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.at));
+        hits.truncate(max);
+        hits
     }
 
     pub fn conversation(&self, key: ConvKey) -> Option<&Conversation> {

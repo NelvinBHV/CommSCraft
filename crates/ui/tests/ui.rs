@@ -1869,3 +1869,70 @@ fn the_voice_enhancement_is_chosen_in_the_options() {
         (false, 3, true)
     );
 }
+
+#[test]
+fn the_search_finds_messages_and_the_loaded_history() {
+    use commscraft_ui::model::HistoryEntry;
+    let mut ui = online();
+    ui.state.apply(AppEvent::ConversationStarted {
+        session: 6,
+        peer: "sip:tim@beispiel.invalid".into(),
+        incoming: true,
+    });
+    ui.state.apply(AppEvent::Text {
+        session: 6,
+        sender: Some("sip:tim@beispiel.invalid".into()),
+        text: "Die Folien für die Messe sind fertig".into(),
+        runs: Vec::new(),
+        at: NOW,
+        urgent: false,
+    });
+    let mut h = harness(ui, (420.0, 900.0));
+    h.run();
+    let f = field(&h, "search");
+    f.focus();
+    f.type_text("messe");
+    h.run();
+    assert!(h
+        .query_all_by_label_contains("Die Folien für die Messe sind fertig")
+        .next()
+        .is_some());
+    // The history is not loaded yet: it is offered, not fetched on its own.
+    assert!(h.query_by_label_contains("Verlauf laden").is_some());
+    assert!(!h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::LoadHistory)));
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::History(Ok(vec![HistoryEntry {
+            id: "h1".into(),
+            subject: "Messe Hannover".into(),
+            at: Some(NOW - 86_400),
+            with: "Anna Weber".into(),
+        }])));
+    h.run();
+    assert!(h
+        .query_by_label_contains("Anna Weber – Messe Hannover")
+        .is_some());
+    // A hit opens its conversation and ends the search.
+    h.get_by_role_and_label(
+        egui::accesskit::Role::Button,
+        &h.query_all_by_label_contains("Die Folien für die Messe")
+            .find_map(|n| {
+                (n.accesskit_node().role() == egui::accesskit::Role::Button)
+                    .then(|| n.accesskit_node().label().unwrap_or_default())
+            })
+            .expect("the hit is a button"),
+    )
+    .click();
+    h.run();
+    let key = h.state().ui.state.key_of_session(6);
+    assert_eq!(h.state().ui.selected_conversation(), key);
+    assert!(
+        h.query_by_label_contains("Verlauf laden").is_none(),
+        "search ended"
+    );
+}
