@@ -168,3 +168,25 @@ fn mel_filters_against_reference_file() {
     );
     assert!(worst < 1e-6, "{worst}");
 }
+
+/// Descriptions of sounds are not captions (tested-in-lab: "[Klicken]" for a click).
+#[test]
+fn sound_descriptions_are_dropped() {
+    assert_eq!(without_annotations("[Klicken]"), "");
+    assert_eq!(without_annotations(" (Lachen) "), "");
+    assert_eq!(without_annotations("*Applaus*"), "");
+    assert_eq!(without_annotations("[Musik] ."), "");
+    assert_eq!(
+        without_annotations("Guten Morgen [Husten] , alle zusammen!"),
+        "Guten Morgen, alle zusammen!"
+    );
+    assert_eq!(
+        without_annotations("Kannst du mir mal sagen, was ich spreche?"),
+        "Kannst du mir mal sagen, was ich spreche?"
+    );
+    // Unclosed brackets stay as they are.
+    assert_eq!(
+        without_annotations("Punkt (a ist offen"),
+        "Punkt (a ist offen"
+    );
+}

@@ -379,7 +379,7 @@ impl Transcriber {
             .iter()
             .filter_map(|&t| u32::try_from(t).ok())
             .collect();
-        Ok(self.vocab.decode(&text))
+        Ok(without_annotations(&self.vocab.decode(&text)))
     }
 
     /// The most likely language token after the start token.
@@ -402,6 +402,43 @@ impl Transcriber {
             })
             .ok_or(Error::Model("no language tokens".into()))
     }
+}
+
+/// The text without Whisper's descriptions of sounds – "[Klicken]", "[Musik]", "(Lachen)",
+/// "*Applaus*" – which are not speech (tested-in-lab: "[Klicken]" for a click). Bracketed parts
+/// are removed, a line of nothing else becomes empty; whitespace is tidied.
+pub fn without_annotations(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut close: Option<char> = None;
+    for c in text.chars() {
+        match (close, c) {
+            (None, '[') => close = Some(']'),
+            (None, '(') => close = Some(')'),
+            (Some(end), c) if c == end => close = None,
+            (Some(_), _) => {}
+            (None, c) => out.push(c),
+        }
+    }
+    // A bracket that never closes: keep the text as it was (it may be speech).
+    if close.is_some() {
+        out = text.to_string();
+    }
+    // "*Applaus*" as a whole line.
+    let t = out.trim();
+    if t.len() > 2 && t.starts_with('*') && t.ends_with('*') && !t[1..t.len() - 1].contains('*') {
+        return String::new();
+    }
+    let words: Vec<&str> = out.split_whitespace().collect();
+    let joined = words.join(" ");
+    // Nothing but punctuation left: no caption.
+    if joined.chars().all(|c| !c.is_alphanumeric()) {
+        return String::new();
+    }
+    joined
+        .replace(" ,", ",")
+        .replace(" .", ".")
+        .replace(" !", "!")
+        .replace(" ?", "?")
 }
 
 /// The logits of position `pos` of the first output (1 × positions × vocabulary).
