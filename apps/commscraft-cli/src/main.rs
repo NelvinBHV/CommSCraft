@@ -62,7 +62,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -1469,6 +1469,8 @@ fn interactive(
     let mut media_of_call: BTreeMap<u32, u32> = BTreeMap::new();
     // Media of ended calls whose quality figures are still to come (bounded).
     let mut ended_media: BTreeMap<u32, u32> = BTreeMap::new();
+    // The running calls' latest figures by media stream (`/quality`, MCE-03).
+    let mut live_quality: BTreeMap<u32, commscraft_client::quality::Live> = BTreeMap::new();
     let mut outgoing: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut current_call: Option<u32> = None;
     conn.set_timeout(Duration::from_millis(250))
@@ -2830,7 +2832,28 @@ fn interactive(
                 calls::FromMedia::PeerBye(id) => {
                     println!("* [media {id}] the other side left the media session")
                 }
+                calls::FromMedia::Live(id, q, held) => {
+                    let before = live_quality.get(&id);
+                    let live = commscraft_client::quality::live(
+                        &q,
+                        before.map(|l| l.received).filter(|_| !held),
+                    );
+                    // A change of the rating is shown at once; the figures with /quality.
+                    if before.map(|l| l.level) != Some(live.level) && before.is_some() {
+                        println!(
+                            "* [media {id}] quality {:?}{}",
+                            live.level,
+                            if live.hints.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({:?})", live.hints)
+                            }
+                        );
+                    }
+                    live_quality.insert(id, live);
+                }
                 calls::FromMedia::Quality(id, q) => {
+                    live_quality.remove(&id);
                     let st = &q.audio.stats;
                     println!(
                         "* [media {id}] {} packets sent ({} with redundancy), {} received, {} dropped, {} concealed, {} recovered from redundancy",
@@ -3723,6 +3746,20 @@ fn interactive(
                         None
                     }
                 },
+                "/quality" => {
+                    match current_call
+                        .and_then(|c| media_of_call.get(&c))
+                        .and_then(|m| live_quality.get(m))
+                    {
+                        Some(l) => {
+                            for line in commscraft_client::quality::lines(l) {
+                                println!("* {line}");
+                            }
+                        }
+                        None => println!("* no figures yet (no running audio call)"),
+                    }
+                    None
+                }
                 "/mute" | "/unmute" => {
                     if let Some(h) = current_call
                         .and_then(|c| media_of_call.get(&c))

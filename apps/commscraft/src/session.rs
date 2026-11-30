@@ -694,6 +694,8 @@ struct Session {
     media_tx: mpsc::Sender<calls::FromMedia>,
     media: BTreeMap<u32, calls::MediaHandle>,
     media_of_call: BTreeMap<u32, u32>,
+    /// Packets received at a media stream's previous live figures (MCE-03).
+    live_received: BTreeMap<u32, u64>,
     pending_out: BTreeMap<u32, String>,
     /// Audio streams being prepared for a meeting's audio: media ID → conversation.
     pending_conf: BTreeMap<u32, u32>,
@@ -1031,6 +1033,44 @@ pub fn appointment_of(e: &commscraft_ews::calendar::CalendarEvent) -> Appointmen
 }
 
 /// One line of the trace (`COMMSCRAFT_VERBOSE`).
+/// The running call's figures for the interface (MCE-03).
+fn quality_of(l: &commscraft_client::quality::Live) -> commscraft_ui::model::CallQuality {
+    use commscraft_client::quality::{Hint as H, Level as L};
+    use commscraft_ui::model::{QualityHint as QH, QualityLevel as QL};
+    commscraft_ui::model::CallQuality {
+        loss_in_ppm: l.loss_in_ppm,
+        loss_out_ppm: l.loss_out_ppm,
+        jitter_in_ms: l.jitter_in_ms,
+        jitter_out_ms: l.jitter_out_ms,
+        rtt_ms: l.rtt_ms,
+        codec: l.codec.to_string(),
+        sample_rate: l.sample_rate,
+        received: l.received,
+        concealed: l.concealed,
+        recovered: l.recovered,
+        relayed: l.relayed,
+        tcp: l.tcp,
+        encrypted: l.encrypted,
+        level: match l.level {
+            L::Good => QL::Good,
+            L::Fair => QL::Fair,
+            L::Poor => QL::Poor,
+        },
+        hints: l
+            .hints
+            .iter()
+            .map(|h| match h {
+                H::Loss => QH::Loss,
+                H::Jitter => QH::Jitter,
+                H::Delay => QH::Delay,
+                H::NoAudio => QH::NoAudio,
+                H::TcpRelay => QH::TcpRelay,
+                H::Unencrypted => QH::Unencrypted,
+            })
+            .collect(),
+    }
+}
+
 /// How often the appointments are asked for (design).
 const CALENDAR_EVERY: Duration = Duration::from_secs(15 * 60);
 
@@ -1288,6 +1328,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         media_tx,
         media: BTreeMap::new(),
         media_of_call: BTreeMap::new(),
+        live_received: BTreeMap::new(),
         pending_out: BTreeMap::new(),
         pending_conf: BTreeMap::new(),
         conf_call: BTreeMap::new(),
@@ -3284,9 +3325,28 @@ impl Session {
                     }
                 }
             }
-            calls::FromMedia::PeerBye(_)
-            | calls::FromMedia::Dtmf(..)
-            | calls::FromMedia::Quality(..) => Vec::new(),
+            calls::FromMedia::Live(id, q, held) => {
+                let before = self.live_received.get(&id).copied().filter(|_| !held);
+                let l = commscraft_client::quality::live(&q, before);
+                self.live_received.insert(id, l.received);
+                if let Some(call) = self
+                    .media_of_call
+                    .iter()
+                    .find(|(_, m)| **m == id)
+                    .map(|(c, _)| *c)
+                {
+                    out.event(AppEvent::CallQuality {
+                        id: call,
+                        quality: quality_of(&l),
+                    });
+                }
+                Vec::new()
+            }
+            calls::FromMedia::Quality(id, _) => {
+                self.live_received.remove(&id);
+                Vec::new()
+            }
+            calls::FromMedia::PeerBye(_) | calls::FromMedia::Dtmf(..) => Vec::new(),
         }
     }
 

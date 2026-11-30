@@ -60,6 +60,9 @@ pub enum FromMedia {
     Recorded(u32, std::path::PathBuf),
     /// The media ended: its quality figures for the report (function 45).
     Quality(u32, Box<cm::QualitySnapshot>),
+    /// The figures so far, every few seconds while the call runs (the call window's view; MCE-03),
+    /// and whether we hold the call (the other side then sends nothing).
+    Live(u32, Box<cm::QualitySnapshot>, bool),
     PeerBye(u32),
 }
 
@@ -68,6 +71,9 @@ pub struct MediaHandle {
 }
 
 const CNAME: &str = "commscraft@linux";
+/// How often the running call's figures go to the interface (design: RTCP reports come about
+/// every 5 s, [MS-RTP] §3.2.1).
+const LIVE_EVERY_MS: u64 = 2000;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -240,6 +246,8 @@ fn run(
 
     let mut playout_clock = FrameClock::new(now_ms(), 20);
     let mut final_sent = false;
+    let mut live_at = now_ms() + LIVE_EVERY_MS;
+    let mut held = false;
     let mut dtmf: std::collections::VecDeque<char> = std::collections::VecDeque::new();
     loop {
         let now = now_ms();
@@ -308,6 +316,7 @@ fn run(
             }
             Ok(ToMedia::Record(true)) => {}
             Ok(ToMedia::Hold { hold, music }) => {
+                held = hold;
                 hold_media.set_hold(hold, music.as_ref(), rate);
                 media.set_hold(hold);
                 media.set_hold_music(hold_media.has_music());
@@ -329,6 +338,13 @@ fn run(
                 break;
             }
             _ => {}
+        }
+        // The live figures for the call window (MCE-03), every few seconds.
+        if now >= live_at {
+            live_at = now + LIVE_EVERY_MS;
+            if let Some(q) = media.quality() {
+                let _ = events.send(FromMedia::Live(id, Box::new(q), held));
+            }
         }
         // One digit at a time; the next one when the previous has been sent (RFC 4733).
         if let Some(&d) = dtmf.front() {
