@@ -122,6 +122,7 @@ fn allocate_send_activate_refresh_teardown() {
         e,
         vec![Event::Allocated {
             relayed: "192.0.2.20:55667".parse().unwrap(),
+            alternate: None,
             reflexive: Some("192.0.2.10:54321".parse().unwrap()),
             lifetime: 600
         }]
@@ -422,4 +423,57 @@ fn binary_user_name_quoted_realm_and_final_errors() {
         assert_eq!(e, vec![Event::Failed(436)]);
         assert!(c.on_tick(10_000).0.is_empty(), "nothing retransmitted");
     }
+}
+
+/// IPv6 ([MS-TURN] §2.2.2.15, §2.2.2.23; version 4): without Requested Address Family the server
+/// may allocate both families and names the IPv6 relay in MS-Alternate Mapped Address; data to
+/// an IPv6 peer goes in a Send with an IPv6 Destination Address; asking for IPv6 only puts the
+/// attribute into the Allocate.
+#[test]
+fn ipv6_relay() {
+    let mut c = client(Transport::Udp);
+    let first = parse(&c.start(0).unwrap()).unwrap();
+    assert_eq!(first.get(stun::MS_VERSION), Some(&4u32.to_be_bytes()[..]));
+    assert!(
+        first.get(stun::REQUESTED_ADDRESS_FAMILY).is_none(),
+        "both families"
+    );
+    let (w, _) = c.on_packet(&challenge(&first, 4), 10);
+    let req = parse(&w[0]).unwrap();
+    let v6: SocketAddr = "[fd97::40]:51000".parse().unwrap();
+    let answer = reply(
+        &req,
+        ALLOCATE_RESPONSE,
+        &[
+            (
+                stun::MAPPED_ADDRESS,
+                stun::encode_address("192.0.2.20:55667".parse().unwrap()),
+            ),
+            (stun::MS_ALTERNATE_MAPPED_ADDRESS, stun::encode_address(v6)),
+            (stun::LIFETIME, 600u32.to_be_bytes().to_vec()),
+            (stun::MS_VERSION, 4u32.to_be_bytes().to_vec()),
+        ],
+        Some(true),
+    );
+    let (_, e) = c.on_packet(&answer, 20);
+    assert!(
+        matches!(&e[..], [Event::Allocated { alternate: Some(a), .. }] if *a == v6),
+        "{e:?}"
+    );
+    let peer: SocketAddr = "[fd97::41]:50002".parse().unwrap();
+    let send = parse(&c.send(peer, b"rtp").unwrap()).unwrap();
+    assert_eq!(
+        send.get(stun::DESTINATION_ADDRESS),
+        Some(&stun::encode_address(peer)[..])
+    );
+    let mut only6 = client(Transport::Udp);
+    only6.set_family(Some(2));
+    // The authenticated Allocate carries it (TU-22, §3.2.5.2).
+    let first = parse(&only6.start(0).unwrap()).unwrap();
+    let (w, _) = only6.on_packet(&challenge(&first, 4), 10);
+    let second = parse(&w[0]).unwrap();
+    assert_eq!(
+        second.get(stun::REQUESTED_ADDRESS_FAMILY),
+        Some(&[2u8, 0, 0, 0][..])
+    );
 }

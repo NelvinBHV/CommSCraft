@@ -1015,3 +1015,108 @@ fn tcp_only_against_artificial_active_candidate() {
         "ICE completed over the peer's connection"
     );
 }
+
+/// IPv6 relays (MS-TURN version 4, §2.2.2.23): a UDP allocation that also names an IPv6 relay in
+/// MS-Alternate Mapped Address gives a second relayed candidate per component with its own
+/// foundation and a lower priority; the default address stays the IPv4 relay.
+#[test]
+fn dual_family_udp_allocation() {
+    use commscraft_stun as stun;
+    let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    server
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let relay = Relay {
+        server: server.local_addr().unwrap(),
+        tcp_server: None,
+        username: "user".into(),
+        password: zeroize::Zeroizing::new(b"pw".to_vec()),
+    };
+    let v4: SocketAddr = "192.0.2.40:50000".parse().unwrap();
+    let v6: SocketAddr = "[2001:db8::40]:50001".parse().unwrap();
+    let mock = std::thread::spawn(move || {
+        let key = stun::ms_turn_sha256_key(b"nonce", b"pw", b"user", b"realm");
+        let mut buf = [0u8; 2048];
+        let mut answered = 0;
+        while answered < 2 {
+            let Ok((n, from)) = server.recv_from(&mut buf) else {
+                return;
+            };
+            let req = turn::parse(&buf[..n]).unwrap();
+            if req.kind != turn::ALLOCATE {
+                continue;
+            }
+            let signed = req.get(stun::MESSAGE_INTEGRITY).is_some();
+            let (kind, attrs) = if signed {
+                answered += 1;
+                (
+                    turn::ALLOCATE_RESPONSE,
+                    vec![
+                        (stun::MAPPED_ADDRESS, stun::encode_address(v4)),
+                        (stun::MS_ALTERNATE_MAPPED_ADDRESS, stun::encode_address(v6)),
+                        (stun::LIFETIME, 600u32.to_be_bytes().to_vec()),
+                    ],
+                )
+            } else {
+                (
+                    turn::ALLOCATE_ERROR,
+                    vec![
+                        (stun::ERROR_CODE, stun::encode_error(401, "Unauthorized")),
+                        (stun::REALM, b"realm".to_vec()),
+                        (stun::NONCE, b"nonce".to_vec()),
+                        (stun::MS_VERSION, 4u32.to_be_bytes().to_vec()),
+                    ],
+                )
+            };
+            let mut m = stun::Message::new(kind, req.transaction);
+            m.push(
+                stun::MS_MAGIC_COOKIE,
+                stun::MS_MAGIC_COOKIE_VALUE.to_be_bytes().to_vec(),
+            );
+            for (k, v) in attrs {
+                m.push(k, v);
+            }
+            let raw = m.encode().unwrap();
+            let raw = if signed {
+                stun::with_integrity(raw, stun::Integrity::LegacySha256(&key)).unwrap()
+            } else {
+                raw
+            };
+            server.send_to(&raw, from).unwrap();
+        }
+    });
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let (mut a, first) = CallMedia::prepare(ip, Some(&relay), t0).unwrap();
+    a.send_initial(first);
+    let deadline = t0 + 5000;
+    let six = |a: &CallMedia| {
+        a.candidates()
+            .iter()
+            .filter(|(_, c)| c.address.is_ipv6())
+            .count()
+    };
+    while now_ms() < deadline && six(&a) < 2 {
+        a.poll(now_ms());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let d = a.local_description();
+    let cands = &d.ice.as_ref().unwrap().candidates;
+    let relayed6: Vec<_> = cands
+        .iter()
+        .filter(|c| c.kind == sdp::CandidateType::Relay && c.address.is_ipv6())
+        .collect();
+    assert_eq!(relayed6.len(), 2, "RTP and RTCP: {cands:?}");
+    assert!(relayed6
+        .iter()
+        .all(|c| c.foundation == "9" && c.address == v6.ip()));
+    let best4 = cands
+        .iter()
+        .filter(|c| c.kind == sdp::CandidateType::Relay && c.address.is_ipv4())
+        .map(|c| c.priority)
+        .max()
+        .unwrap();
+    assert!(relayed6.iter().all(|c| c.priority < best4));
+    assert_eq!(d.address, v4.ip(), "the default stays the IPv4 relay");
+    mock.join().unwrap();
+}

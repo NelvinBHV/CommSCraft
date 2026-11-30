@@ -31,9 +31,9 @@ pub const SET_ACTIVE_DESTINATION: u16 = 0x0006;
 pub const SET_ACTIVE_DESTINATION_RESPONSE: u16 = 0x0106;
 pub const SET_ACTIVE_DESTINATION_ERROR: u16 = 0x0116;
 
-/// MS-Version we announce: MS-ICE2 + HMAC-SHA256 (TU-15). No IPv6 relay (4) and no
-/// multiplexed TURN (5/6, TU-29: not used by SfB clients).
-pub const OUR_VERSION: u32 = 3;
+/// MS-Version we announce: MS-ICE2 + HMAC-SHA256 + IPv6 (4, TU-15: [MS-TURN] §2.2.2.17,
+/// pp. 32–33). No multiplexed TURN (5/6, TU-29: not used by SfB clients).
+pub const OUR_VERSION: u32 = 4;
 /// Retransmission (TU-27).
 pub const RETRANSMIT_MS: u64 = 650;
 pub const MAX_RETRANSMITS: u32 = 9;
@@ -73,8 +73,11 @@ impl std::fmt::Debug for Credentials {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Relay (MAPPED-ADDRESS) and our public address as seen by the server (XOR-MAPPED), lifetime.
+    /// `alternate`: the IPv6 relay when the server allocated both families (MS-Alternate Mapped
+    /// Address, [MS-TURN] §2.2.2.23, p. 36).
     Allocated {
         relayed: SocketAddr,
+        alternate: Option<SocketAddr>,
         reflexive: Option<SocketAddr>,
         lifetime: u32,
     },
@@ -139,6 +142,11 @@ pub struct Client {
     sequence: Option<([u8; 20], u32)>,
     pending: Option<Pending>,
     relayed: Option<SocketAddr>,
+    /// The IPv6 relay of a dual allocation (MS-Alternate Mapped Address).
+    alternate: Option<SocketAddr>,
+    /// Requested Address Family ([MS-TURN] §2.2.2.15, RFC 6156 §4.1.1): `None` asks for both
+    /// families (the server allocates IPv6 too where it is configured for it), 1 IPv4, 2 IPv6.
+    family: Option<u8>,
     lifetime: u32,
     refresh_at: Option<u64>,
     active: Option<SocketAddr>,
@@ -172,6 +180,8 @@ impl Client {
             sequence: None,
             pending: None,
             relayed: None,
+            alternate: None,
+            family: None,
             bandwidth: None,
             lifetime: 0,
             refresh_at: None,
@@ -289,9 +299,17 @@ impl Client {
         Some(self.send_request(Kind::Allocate, t, bytes, now))
     }
 
+    /// Asks for one address family only (1 IPv4, 2 IPv6); by default both are asked for.
+    pub fn set_family(&mut self, family: Option<u8>) {
+        self.family = family.filter(|f| *f == 1 || *f == 2);
+    }
+
     fn allocate(&mut self, kind: Kind, now: u64) -> Option<Wire> {
         let mut m = self.base(ALLOCATE);
         m.push(stun::MS_SERVICE_QUALITY, self.service_quality());
+        if let (Some(f), Kind::Allocate) = (self.family, kind) {
+            m.push(stun::REQUESTED_ADDRESS_FAMILY, vec![f, 0, 0, 0]);
+        }
         if kind == Kind::Teardown {
             m.push(stun::LIFETIME, 0u32.to_be_bytes().to_vec());
         }
@@ -503,6 +521,10 @@ impl Client {
                 let relayed = m
                     .get(stun::MAPPED_ADDRESS)
                     .and_then(|v| stun::decode_address(v).ok());
+                let alternate = m
+                    .get(stun::MS_ALTERNATE_MAPPED_ADDRESS)
+                    .and_then(|v| stun::decode_address(v).ok())
+                    .filter(SocketAddr::is_ipv6);
                 let reflexive = m
                     .get(stun::MS_XOR_MAPPED_ADDRESS)
                     .and_then(|v| stun::decode_xor_address(v, &m.transaction).ok());
@@ -531,6 +553,9 @@ impl Client {
                 match relayed {
                     Some(r) => {
                         self.relayed = Some(r);
+                        if alternate.is_some() {
+                            self.alternate = alternate;
+                        }
                         self.lifetime = lifetime;
                         if self.transport == Transport::Udp {
                             self.refresh_at = Some(now + u64::from(lifetime) * 750);
@@ -538,6 +563,7 @@ impl Client {
                         if kind == Kind::Allocate {
                             events.push(Event::Allocated {
                                 relayed: r,
+                                alternate,
                                 reflexive,
                                 lifetime,
                             });
