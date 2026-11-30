@@ -223,6 +223,8 @@ enum Socket {
         server: SocketAddr,
         client: Box<turn::Client>,
         allocated: Option<SocketAddr>,
+        /// The IPv6 relay of a dual allocation (MS-Alternate Mapped Address, TU-15 version 4).
+        allocated6: Option<SocketAddr>,
         active: Option<SocketAddr>,
         failed: bool,
     },
@@ -298,7 +300,7 @@ fn bind(ip: IpAddr) -> std::io::Result<UdpSocket> {
 }
 
 fn turn_client(r: &Relay, transport: turn::Transport, stream: turn::Stream) -> turn::Client {
-    turn::Client::new(
+    let mut c = turn::Client::new(
         turn::Credentials {
             username: r.username.clone(),
             password: r.password.clone(),
@@ -306,7 +308,14 @@ fn turn_client(r: &Relay, transport: turn::Transport, stream: turn::Stream) -> t
         transport,
         stream,
         Box::new(os_random),
-    )
+    );
+    // Diagnosis (lab tests): one address family only, `4` or `6`; by default both.
+    match std::env::var("COMMSCRAFT_RELAY_FAMILY").as_deref() {
+        Ok("4") => c.set_family(Some(1)),
+        Ok("6") => c.set_family(Some(2)),
+        _ => {}
+    }
+    c
 }
 
 /// TCP connection to the relay with the pseudo-TLS handshake (TU-02); blocking with timeouts.
@@ -430,6 +439,7 @@ impl CallMedia {
                     server: r.server,
                     client: Box::new(client),
                     allocated: None,
+                    allocated6: None,
                     active: None,
                     failed: false,
                 });
@@ -552,12 +562,13 @@ impl CallMedia {
                 Socket::Relay {
                     server,
                     allocated,
+                    allocated6,
                     failed,
                     ..
                 } => {
                     any = true;
                     out.push_str(&format!(
-                        "  UDP relay {server}: allocated {allocated:?}, failed {failed}\n"
+                        "  UDP relay {server}: allocated {allocated:?} (IPv6 {allocated6:?}), failed {failed}\n"
                     ));
                 }
                 Socket::Tcp(t) => {
@@ -620,7 +631,9 @@ impl CallMedia {
                     }
                 }
                 Socket::Relay {
-                    allocated: Some(a), ..
+                    allocated: Some(a),
+                    allocated6,
+                    ..
                 } if self.relay_allowed() => {
                     // IE-05: relay UDP: type 0, local preference 15·2^12 + 7·2^9 (= 0xfe00).
                     let p = commscraft_ice::candidate_priority(0, 0xfe00, component);
@@ -635,6 +648,23 @@ impl CallMedia {
                             p,
                         ),
                     ));
+                    // The IPv6 relay of the same allocation: its own foundation (another base,
+                    // ICE-19 §4.1.1.3) and a lower local preference, so that IPv4 stays first
+                    // where both work (design).
+                    if let Some(a6) = allocated6.filter(|x| x.is_ipv6() && Some(*x) != Some(*a)) {
+                        let p = commscraft_ice::candidate_priority(0, 0xfc00, component);
+                        out.push((
+                            i,
+                            local(
+                                "9",
+                                component,
+                                ice::Transport::Udp,
+                                ice::Kind::Relayed,
+                                a6,
+                                p,
+                            ),
+                        ));
+                    }
                 }
                 Socket::Tcp(t) if self.relay_allowed() => {
                     if let Some(a) = t.allocated {
@@ -1961,6 +1991,14 @@ impl CallMedia {
                 ice::Event::Usable { local, remote } => self.usable = Some((local, remote)),
                 ice::Event::Selected { rtp, rtcp } => {
                     self.selected = Some((rtp, rtcp));
+                    if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                        if let Some(l) = self.ice.as_ref().and_then(|i| i.locals().get(rtp.0)) {
+                            eprintln!(
+                                "ICE selected: local {:?} {:?} {} -> remote {}",
+                                l.kind, l.transport, l.address, rtp.1
+                            );
+                        }
+                    }
                     // [MS-ICE2BWM] §3.1.4.8.2.2: the callee (managing endpoint) commits the path.
                     if self.bwm.as_ref().is_some_and(|b| b.cfg.peer.is_some()) {
                         if let Some((sock, sites)) = self.commit_target(rtp.0, rtp.1) {
@@ -2034,6 +2072,7 @@ impl CallMedia {
                 server,
                 client,
                 allocated,
+                allocated6,
                 active,
                 failed,
             } => {
@@ -2047,7 +2086,14 @@ impl CallMedia {
                 let mut got = None;
                 for e in evs {
                     match e {
-                        turn::Event::Allocated { relayed, .. } => *allocated = Some(relayed),
+                        turn::Event::Allocated {
+                            relayed, alternate, ..
+                        } => {
+                            *allocated = Some(relayed);
+                            if alternate.is_some() {
+                                *allocated6 = alternate;
+                            }
+                        }
                         turn::Event::Data {
                             from: Some(f),
                             data,
@@ -2083,17 +2129,26 @@ impl CallMedia {
             _ => ice::Transport::Udp,
         };
         let candidates = self.candidates();
-        self.candidate_socket
-            .iter()
-            .enumerate()
-            .position(|(i, &(s, t))| {
-                s == sock
-                    && t == want
-                    && (want == ice::Transport::Udp
-                        || candidates
-                            .get(i)
-                            .is_some_and(|(_, c)| c.component == component))
-            })
+        let fits = |i: usize, s: usize, t: ice::Transport| {
+            s == sock
+                && t == want
+                && (want == ice::Transport::Udp
+                    || candidates
+                        .get(i)
+                        .is_some_and(|(_, c)| c.component == component))
+        };
+        // A relay socket carries an IPv4 and an IPv6 relayed candidate (one allocation): the
+        // packet belongs to the one of the peer's address family (ICE-19 §5.7.1 pairs only
+        // candidates of the same family).
+        let same_family = |i: usize| {
+            candidates
+                .get(i)
+                .is_some_and(|(_, c)| c.address.is_ipv4() == peer.is_ipv4())
+        };
+        let all = || self.candidate_socket.iter().enumerate();
+        all()
+            .position(|(i, &(s, t))| fits(i, s, t) && same_family(i))
+            .or_else(|| all().position(|(i, &(s, t))| fits(i, s, t)))
     }
 
     fn dispatch(
