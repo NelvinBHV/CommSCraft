@@ -307,6 +307,8 @@ pub(crate) struct DesktopApp {
         std::sync::mpsc::Sender<AppEvent>,
         std::sync::mpsc::Receiver<AppEvent>,
     ),
+    /// Stops the running model downloads (setup assistant).
+    model_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The background picture the file chooser returned (#249).
     background_pick: (
         std::sync::mpsc::Sender<PathBuf>,
@@ -512,6 +514,39 @@ impl DesktopApp {
             UiIntent::FocusMain => return root(egui::ViewportCommand::Focus),
             UiIntent::OpenRecordings => {
                 desktop::open_recordings();
+                return;
+            }
+            UiIntent::InstallModels(names) => {
+                if self.model_cancel.is_some() {
+                    return;
+                }
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.model_cancel = Some(cancel.clone());
+                let (tx, repaint) = (self.audio_test.0.clone(), self.repaint());
+                std::thread::spawn(move || install_models(&names, &cancel, &tx, &repaint));
+                return;
+            }
+            UiIntent::CancelModels => {
+                if let Some(c) = &self.model_cancel {
+                    c.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                return;
+            }
+            UiIntent::RemoveModel(name) => {
+                use commscraft_client::models;
+                if let (Some(root), Some(m)) = (models::root(), models::model(&name)) {
+                    if let Err(e) = models::remove_in(&root, m) {
+                        eprintln!("model not removed: {e}");
+                    }
+                }
+                self.ui.apply(AppEvent::Models(model_infos()));
+                return;
+            }
+            UiIntent::SetupSeen => {
+                self.ui.prefs.models_seen = commscraft_client::models::MANIFEST_VERSION;
+                if let Err(e) = prefs::save(&self.ui.prefs) {
+                    eprintln!("preferences not saved: {e}");
+                }
                 return;
             }
             UiIntent::ChooseBackground => {
@@ -888,6 +923,10 @@ impl DesktopApp {
             | UiIntent::Minimize
             | UiIntent::OpenRecordings
             | UiIntent::ChooseBackground
+            | UiIntent::InstallModels(_)
+            | UiIntent::CancelModels
+            | UiIntent::RemoveModel(_)
+            | UiIntent::SetupSeen
             | UiIntent::FocusMain
             | UiIntent::SendEmail { .. }
             | UiIntent::TestSpeaker { .. }
@@ -1151,6 +1190,9 @@ impl eframe::App for DesktopApp {
             }
         }
         while let Ok(e) = self.audio_test.1.try_recv() {
+            if matches!(e, AppEvent::ModelsDone) {
+                self.model_cancel = None;
+            }
             if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
                 if let AppEvent::MicLevel(l) = &e {
                     eprintln!("microphone level {l:?}");
@@ -1362,6 +1404,15 @@ fn main() {
             apply_voice(&ui.prefs);
             apply_video_effect(&ui.prefs);
             commscraft_client::captions::set_enabled(ui.prefs.captions);
+            // The setup assistant: at the first start and when this release brings new models.
+            let infos = model_infos();
+            let update = infos
+                .iter()
+                .any(|m| m.status == commscraft_ui::model::ModelStatus::Outdated);
+            ui.apply(AppEvent::Models(infos));
+            if ui.prefs.models_seen < commscraft_client::models::MANIFEST_VERSION || update {
+                ui.open_setup();
+            }
             // The last sign-in address, and whether the keyring holds its password.
             let last = ui.prefs.last_address.clone();
             if !last.is_empty() {
@@ -1388,6 +1439,7 @@ fn main() {
             shot_rx: None,
             audio_test: std::sync::mpsc::channel(),
             background_pick: std::sync::mpsc::channel(),
+            model_cancel: None,
             camera_asked: false,
             preview: None,
             shot_since: None,
@@ -1488,6 +1540,97 @@ impl eframe::App for Shell {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         commscraft_wayland_activation::global().forget();
     }
+}
+
+/// The local models of this release and where they stand, for the interface.
+fn model_infos() -> Vec<commscraft_ui::model::ModelInfo> {
+    use commscraft_client::models::{self, Function, Status};
+    use commscraft_ui::model::{ModelFunction, ModelInfo, ModelStatus};
+    models::MODELS
+        .iter()
+        .map(|m| ModelInfo {
+            name: m.name.to_string(),
+            function: match m.function {
+                Function::Captions => ModelFunction::Captions,
+            },
+            size: m.size(),
+            licence: m.licence.to_string(),
+            source: m.source_url(),
+            status: match models::status(m) {
+                Status::Missing => ModelStatus::Missing,
+                Status::Outdated => ModelStatus::Outdated,
+                Status::Current => ModelStatus::Current,
+            },
+        })
+        .collect()
+}
+
+/// Downloads, checks and installs the chosen models (a thread of its own); progress about
+/// every half second.
+fn install_models(
+    names: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+    tx: &std::sync::mpsc::Sender<AppEvent>,
+    repaint: &desktop::Repaint,
+) {
+    use commscraft_client::models;
+    use commscraft_ui::model::ModelStatus;
+    let send = |name: &str, status: ModelStatus| {
+        let _ = tx.send(AppEvent::ModelStatus {
+            name: name.to_string(),
+            status,
+        });
+        repaint();
+    };
+    let tls = match commscraft_net::TlsClient::new(None) {
+        Ok(t) => t,
+        Err(e) => {
+            for n in names {
+                send(n, ModelStatus::Failed(e.to_string()));
+            }
+            return;
+        }
+    };
+    let Some(root) = models::root() else {
+        return;
+    };
+    let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+    for name in names {
+        let Some(m) = models::model(name) else {
+            continue;
+        };
+        let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let r = models::install_in(&tls, &root, m, &ua, &mut |file, done, total| {
+            if last.elapsed() >= std::time::Duration::from_millis(500) {
+                last = std::time::Instant::now();
+                send(
+                    name,
+                    ModelStatus::Downloading {
+                        file: file.to_string(),
+                        done,
+                        total,
+                    },
+                );
+            }
+            !cancel.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        match r {
+            Ok(()) => send(name, ModelStatus::Current),
+            Err(commscraft_net::download::DownloadError::Cancelled) => {
+                send(
+                    name,
+                    match models::status(m) {
+                        models::Status::Outdated => ModelStatus::Outdated,
+                        _ => ModelStatus::Missing,
+                    },
+                );
+                break;
+            }
+            Err(e) => send(name, ModelStatus::Failed(e.to_string())),
+        }
+    }
+    let _ = tx.send(AppEvent::ModelsDone);
+    repaint();
 }
 
 /// The camera's background from the preferences (#249); running calls and the preview follow.

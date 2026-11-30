@@ -15,6 +15,7 @@
 //!   with predictable values.
 
 pub mod dns;
+pub mod download;
 pub mod http;
 
 use std::io::{ErrorKind, Read, Write};

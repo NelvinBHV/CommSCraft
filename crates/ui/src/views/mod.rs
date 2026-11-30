@@ -10,6 +10,7 @@ pub mod main_window;
 pub mod meetings;
 pub mod options;
 pub mod search;
+pub mod setup;
 pub mod shell;
 pub mod signin;
 pub mod whiteboard;
