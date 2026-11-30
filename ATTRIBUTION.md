@@ -1,6 +1,6 @@
 # Attribution and provenance of assets
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-21 · **Change:** minor (Hunspell dictionaries)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (person segmentation model)
 
 Every non-code asset of CommSCraft – images, icons, sounds, fonts – has a row here, added in the
 same commit as the asset (rule in `AGENTS.md` / `CLAUDE.md`). No asset is taken from Microsoft
@@ -67,3 +67,10 @@ Bundled as separate data files in the Flatpak (`/app/share/hunspell`), fetched a
 | `de_DE.dic` (from `de/de_DE_frami.dic`) | `4ca3c958b0e5545910999bc246f668840bf8ede3df8e5e6790d05edd5a586c38` | as above | as above |
 | `en_US.aff` | `e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e` | SCOWL / Hunspell en_US (Kevin Atkinson and others) | SCOWL licence (permissive, BSD-style); text in `hunspell-en_US-README.txt` |
 | `en_US.dic` | `f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647` | as above | as above |
+
+## Models
+
+| File | SHA-256 | Origin | Licence / terms |
+|---|---|---|---|
+| `assets/models/selfie_segmentation_landscape.onnx` | `7a0adcfdb1715d3b0ff0f61486d8a181c33f4a208343a5abfccbc6540e872d24` | MediaPipe Selfie Segmentation, landscape model (256 × 144), by Google (model card of 2021-02-16); ONNX conversion published by onnx-community on Hugging Face (`onnx-community/mediapipe_selfie_segmentation_landscape`, `onnx/model.onnx`); used unchanged for the camera background effects (`crates/video-effects`) | Apache License 2.0 (text in `LICENSE-APACHE`) |
+

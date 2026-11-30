@@ -592,3 +592,70 @@ mod tests {
         assert_eq!(Pixels::Bgrx.bytes(), 4);
     }
 }
+
+/// Asks the desktop's file chooser (portal) for one picture (PNG or JPEG), e.g. a background
+/// for the camera (#249). Blocks until the user chose or cancelled; `None` when cancelled or the
+/// portal is missing. Only local files (`file://`) are returned.
+pub fn choose_picture(title: &str) -> Option<std::path::PathBuf> {
+    use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
+    futures_lite::future::block_on(async {
+        let filter = FileFilter::new("PNG/JPEG")
+            .mimetype("image/png")
+            .mimetype("image/jpeg");
+        let files = SelectedFiles::open_file()
+            .title(title)
+            .modal(true)
+            .multiple(false)
+            .filter(filter)
+            .send()
+            .await
+            .ok()?
+            .response()
+            .ok()?;
+        file_path(files.uris().first()?.as_str())
+    })
+}
+
+/// The local path of a `file://` URI (RFC 8089: an empty host or `localhost`), percent-decoded
+/// (RFC 3986 §2.1); `None` for other schemes, other hosts or a malformed escape.
+pub fn file_path(uri: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let rest = uri.strip_prefix("file://")?;
+    let path = rest
+        .strip_prefix("localhost")
+        .unwrap_or(rest)
+        .strip_prefix('/')
+        .map(|p| format!("/{p}"))?;
+    let mut out = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hex = |c: u8| (c as char).to_digit(16);
+            let (h, l) = (bytes.next().and_then(hex)?, bytes.next().and_then(hex)?);
+            out.push(u8::try_from(h * 16 + l).ok()?);
+        } else {
+            out.push(b);
+        }
+    }
+    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
+#[cfg(test)]
+mod file_uri_tests {
+    use super::file_path;
+
+    #[test]
+    fn file_uris() {
+        assert_eq!(
+            file_path("file:///home/a/Bilder/Mein%20Hintergrund.png").unwrap(),
+            std::path::PathBuf::from("/home/a/Bilder/Mein Hintergrund.png")
+        );
+        assert_eq!(
+            file_path("file://localhost/tmp/x.jpg").unwrap(),
+            std::path::PathBuf::from("/tmp/x.jpg")
+        );
+        assert!(file_path("https://example.invalid/x.png").is_none());
+        assert!(file_path("file://otherhost/x.png").is_none());
+        assert!(file_path("file:///bad%2").is_none());
+    }
+}

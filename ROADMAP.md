@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (search in messages and the loaded history)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (camera background effects)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **50 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **809 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **51 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **818 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-30 | Beyond Windows parity (Modern Client Extensions, local only): the camera's background blurred or replaced by a picture of the user's choice (#249, first phase) – person segmentation on the device with MediaPipe Selfie Segmentation (Google, Apache-2.0, bundled) run by tract (pure Rust), about 5 ms a picture on the CPU, the mask smoothed over time; applied before encoding and in the options' preview; switchable during a call; if the effect fails a neutral picture is sent instead of the camera (`video-effects`, `video_call`; options page Video device, `/background` in the CLI, the desktop's file chooser for the picture; `tested-in-lab`: the Windows client showed the blurred and the replaced background). Diagnosis without a camera: `COMMSCRAFT_TEST_CAMERA=PICTURE`. Version 0.92.5-beta. |
 | 2026-11-30 | Beyond Windows parity (Modern Client Extensions, local only): the search finds the messages of this session's conversations (newest first, with an excerpt) and the Exchange conversation history once loaded (subject, participants); nothing is fetched, indexed or kept for it, the history is only offered for loading (`tested-offline`). Version 0.92.4-beta. |
 | 2026-11-30 | Beyond Windows parity (Modern Client Extensions, local only): voice enhancement of the microphone in calls and meetings – echo cancellation (on by default; the far end as reference), noise suppression (low, moderate, high: about 7, 13, 19 dB measured) and automatic digital gain, at the codec's own rate in 10 ms blocks with `sonora` (pure Rust port of WebRTC audio processing, BSD-3-Clause); settings on the audio device page and with `/voice`, followed during a call; a failing processing passes the microphone unprocessed (`tested-in-lab` with the Windows client). Version 0.92.3-beta. |
 | 2026-11-30 | Beyond Windows parity (Modern Client Extensions, local only): the connection quality of a running audio call – loss and jitter both ways, round trip, codec, path and encryption from RTP/RTCP, every two seconds, rated good / fair / poor (delay after ITU-T G.114) with hints in plain language; bars in the call window with the figures on click, `/quality` in the CLI (`tested-in-lab`, outside and inside the company network). Not counted in the parity figures. Version 0.92.2-beta. |

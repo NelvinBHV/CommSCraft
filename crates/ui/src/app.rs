@@ -34,6 +34,8 @@ pub enum UiIntent {
     ShowLocation(bool),
     /// Open the folder of the meeting recordings (the desktop's file manager).
     OpenRecordings,
+    /// Ask the desktop's file chooser for a background picture for the camera.
+    ChooseBackground,
     /// High priority for the messages of a conversation from now on (`Priority: urgent`).
     SetUrgent {
         key: ConvKey,
@@ -344,6 +346,10 @@ pub struct Prefs {
     pub echo_cancellation: bool,
     pub noise_suppression: u8,
     pub auto_gain: bool,
+    /// The camera's background (#249, local): 0 as it is, 1 blurred, 2 replaced by
+    /// `video_background` (a PNG or JPEG the user chose).
+    pub video_effect: u8,
+    pub video_background: String,
     /// Conversations from people outside the own domain who are not contacts are declined.
     pub block_strangers: bool,
     /// The own picture shown to others (contactCard displayADPhoto).
@@ -427,6 +433,8 @@ impl Default for Prefs {
             echo_cancellation: true,
             noise_suppression: 0,
             auto_gain: false,
+            video_effect: 0,
+            video_background: String::new(),
             block_strangers: false,
             show_my_picture: true,
             reopen_conversations: false,
@@ -767,6 +775,19 @@ impl CommsUi {
     }
 
     /// Puts text into the global search (as typed by the user).
+    /// A background picture the file chooser returned: into the open options (applied with OK);
+    /// `false` when the options are not open (the caller then sets the preferences itself).
+    pub fn background_chosen(&mut self, path: &str) -> bool {
+        match self.prefs_draft.as_mut() {
+            Some(d) => {
+                d.video_background = path.to_string();
+                d.video_effect = 2;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn set_search(&mut self, text: &str) {
         self.search = text.chars().take(128).collect();
     }

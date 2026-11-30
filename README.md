@@ -10,8 +10,8 @@ application, a ranked work list, and nothing copied from Microsoft products.
 
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
-> blocks that pass offline tests and whose main flows also ran in the owner's private lab (50 crates,
-> 809 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> blocks that pass offline tests and whose main flows also ran in the owner's private lab (51 crates,
+> 818 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -63,7 +63,10 @@ default), noise suppression in three levels and automatic gain control, computed
 with `sonora`, a pure Rust port of WebRTC's audio processing (options: audio device; CLI `/voice`;
 `tested-in-lab` with the Windows client); the search also finds the messages of this session's
 conversations and the loaded Exchange history, without fetching or storing anything for it
-(`tested-offline`).
+(`tested-offline`); the camera's background blurred or replaced by a picture, with an on-device
+person segmentation (MediaPipe Selfie Segmentation through tract, bundled), shown in the
+preview, switchable during a call, and no camera picture is sent if the effect fails (options:
+video device; CLI `/background`; `tested-in-lab` with the Windows client).
 
 ## Building and running
 
