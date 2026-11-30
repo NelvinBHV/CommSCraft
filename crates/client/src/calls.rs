@@ -231,6 +231,8 @@ fn run(
     device.rate = media.sample_rate();
     let rate = device.rate;
     let mut hold_media = crate::cues::HoldMedia::default();
+    // Echo cancellation, noise suppression, gain control of the microphone (MCE-01; local).
+    let mut voice = crate::voice::Voice::new(rate);
     // The final offer (IC-07) is a re-INVITE: only once the call is answered.
     let mut answered = !early;
     let mut selected_early = false;
@@ -352,7 +354,8 @@ fn run(
                 dtmf.pop_front();
             }
         }
-        while let Ok(frame) = cap_rx.try_recv() {
+        while let Ok(mut frame) = cap_rx.try_recv() {
+            voice.capture(&mut frame);
             // The microphone paces the frames; while we hold with music, only the music is sent.
             let sent = hold_media.frame(&frame);
             if let Some(r) = recorder.as_mut() {
@@ -362,6 +365,8 @@ fn run(
         }
         while playout_clock.due(now) {
             let frame = media.playout();
+            // What the speaker plays is the echo reference.
+            voice.render(&frame);
             if let Some(r) = recorder.as_mut() {
                 if !r.played(&frame) {
                     if let Some(Ok(p)) = recorder.take().map(crate::recording::Recorder::finish) {

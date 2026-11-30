@@ -131,6 +131,9 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 app.prefs_draft = Some(p);
                 if page == 8 {
                     audio_test(app, ui, pal);
+                    if let Some(p) = app.prefs_draft.as_mut() {
+                        voice_options(t, ui, pal, p);
+                    }
                 }
                 if page == 11 && ui.button(t.manage_recordings).clicked() {
                     app.emit(UiIntent::OpenRecordings);
@@ -170,6 +173,37 @@ fn note(ui: &mut Ui, pal: &Palette, text: &str) {
             .size(theme::text::SMALL)
             .color(pal.muted),
     );
+}
+
+/// The voice enhancement of the microphone (MCE-01, local), below the device test.
+fn voice_options(t: &Texts, ui: &mut Ui, pal: &Palette, p: &mut crate::app::Prefs) {
+    group(ui, pal, t.opt_voice, |ui| {
+        ui.checkbox(&mut p.echo_cancellation, t.opt_echo);
+        let levels = [
+            t.opt_noise_off,
+            t.opt_noise_low,
+            t.opt_noise_moderate,
+            t.opt_noise_high,
+        ];
+        ui.horizontal(|ui| {
+            let name = ui.label(t.opt_noise);
+            let current = levels
+                .get(usize::from(p.noise_suppression))
+                .copied()
+                .unwrap_or(t.opt_noise_off);
+            egui::ComboBox::from_id_salt("noise-suppression")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (n, l) in (0u8..).zip(levels) {
+                        ui.selectable_value(&mut p.noise_suppression, n, l);
+                    }
+                })
+                .response
+                .labelled_by(name.id);
+        });
+        ui.checkbox(&mut p.auto_gain, t.opt_gain);
+        note(ui, pal, t.opt_voice_body);
+    });
 }
 
 /// Test tone and microphone level for the chosen devices, before the settings are kept.

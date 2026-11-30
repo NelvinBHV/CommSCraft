@@ -1830,3 +1830,42 @@ fn the_call_window_shows_the_connection_quality() {
     h.run();
     assert!(h.state().ui.state.call_quality.is_empty());
 }
+
+#[test]
+fn the_voice_enhancement_is_chosen_in_the_options() {
+    let mut h = harness(demo_ui(Lang::De), BIG);
+    h.run();
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    h.get_by_label("Audiogerät").click();
+    h.run();
+    assert!(h
+        .query_by_label_contains("nur auf diesem Gerät berechnet")
+        .is_some());
+    // Defaults: the echo cancelled, no noise suppression, no gain control.
+    let p = &h.state().ui.prefs;
+    assert_eq!(
+        (p.echo_cancellation, p.noise_suppression, p.auto_gain),
+        (true, 0, false)
+    );
+    // The voice options are below the device test: scrolled into view.
+    h.get_by_label_contains("Lautstärke des Mikrofons")
+        .scroll_to_me();
+    h.run();
+    h.get_by_label_contains("Echo unterdrücken").click();
+    h.get_by_label_contains("Lautstärke des Mikrofons").click();
+    h.run();
+    h.get_by_label("Hintergrundgeräusche unterdrücken").click();
+    h.run();
+    h.get_by_label("Stark").click();
+    h.run();
+    // Applied with OK, as every option.
+    button(&h, "OK").click();
+    h.run();
+    let p = &h.state().ui.prefs;
+    assert_eq!(
+        (p.echo_cancellation, p.noise_suppression, p.auto_gain),
+        (false, 3, true)
+    );
+}

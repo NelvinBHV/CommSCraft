@@ -790,6 +790,7 @@ impl DesktopApp {
                 if let Err(e) = prefs::save(&self.ui.prefs) {
                     eprintln!("preferences not saved: {e}");
                 }
+                apply_voice(&self.ui.prefs);
                 if self.ui.prefs.autostart != desktop::autostart_enabled() {
                     if let Err(e) = desktop::set_autostart(self.ui.prefs.autostart) {
                         eprintln!("autostart not changed: {e}");
@@ -1326,6 +1327,7 @@ fn main() {
         // Screenshots use the defaults, not the user's preferences.
         if args.screenshot.is_none() && !args.demo {
             ui.prefs = prefs::load();
+            apply_voice(&ui.prefs);
             // The last sign-in address, and whether the keyring holds its password.
             let last = ui.prefs.last_address.clone();
             if !last.is_empty() {
@@ -1451,6 +1453,21 @@ impl eframe::App for Shell {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         commscraft_wayland_activation::global().forget();
     }
+}
+
+/// The voice processing of the microphone from the preferences (MCE-01); running calls follow.
+fn apply_voice(p: &commscraft_ui::app::Prefs) {
+    use commscraft_client::voice::{set_settings, NoiseLevel, VoiceSettings};
+    set_settings(VoiceSettings {
+        echo_cancellation: p.echo_cancellation,
+        noise: match p.noise_suppression {
+            0 => NoiseLevel::Off,
+            1 => NoiseLevel::Low,
+            2 => NoiseLevel::Moderate,
+            _ => NoiseLevel::High,
+        },
+        gain_control: p.auto_gain,
+    });
 }
 
 #[cfg(test)]

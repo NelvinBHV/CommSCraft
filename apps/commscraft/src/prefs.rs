@@ -121,6 +121,13 @@ pub fn parse(text: &str) -> Prefs {
             "meeting_audio_join" => p.meeting_audio_join = v != "false",
             "show_emoticons" => p.show_emoticons = v != "false",
             "dnd_while_sharing" => p.dnd_while_sharing = v == "true",
+            "echo_cancellation" => p.echo_cancellation = v != "false",
+            "noise_suppression" => {
+                if let Ok(n) = v.parse::<u8>() {
+                    p.noise_suppression = n.min(3);
+                }
+            }
+            "auto_gain" => p.auto_gain = v == "true",
             "block_strangers" => p.block_strangers = v == "true",
             "show_my_picture" => p.show_my_picture = v != "false",
             "status_alert"
@@ -205,6 +212,10 @@ pub fn format(p: &Prefs) -> String {
     out.push_str(&format!("context_open={}\n", p.context_open));
     out.push_str(&format!("scale={}\n", p.scale));
     out.push_str(&format!(
+        "noise_suppression={}\n",
+        p.noise_suppression.min(3)
+    ));
+    out.push_str(&format!(
         "lang={}\n",
         if p.lang == commscraft_ui::text::Lang::En {
             "en"
@@ -225,6 +236,8 @@ pub fn format(p: &Prefs) -> String {
         ("meeting_audio_join", p.meeting_audio_join),
         ("show_emoticons", p.show_emoticons),
         ("dnd_while_sharing", p.dnd_while_sharing),
+        ("echo_cancellation", p.echo_cancellation),
+        ("auto_gain", p.auto_gain),
         ("block_strangers", p.block_strangers),
         ("show_my_picture", p.show_my_picture),
         ("message_alerts", p.message_alerts),
@@ -416,6 +429,9 @@ mod tests {
         p.dnd_while_sharing = true;
         p.block_strangers = true;
         p.show_my_picture = false;
+        p.echo_cancellation = false;
+        p.noise_suppression = 2;
+        p.auto_gain = true;
         p.favorites.insert("group:Projekt Nord".into());
         let back = parse(&format(&p));
         assert_eq!(back, p);
@@ -425,6 +441,9 @@ mod tests {
         assert!(odd.favorites.is_empty());
         assert_eq!(odd.scale, 1.0);
         assert!(!odd.high_contrast);
+        // Unknown noise levels are capped; echo cancellation is on unless switched off.
+        let n = parse("noise_suppression=9\n");
+        assert_eq!((n.noise_suppression, n.echo_cancellation), (3, true));
     }
 }
 

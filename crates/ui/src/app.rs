@@ -339,6 +339,11 @@ pub struct Prefs {
     pub show_emoticons: bool,
     /// "Do not disturb" while the own screen is shared; the state before comes back after.
     pub dnd_while_sharing: bool,
+    /// Voice processing of the microphone (MCE-01, local): echo cancellation, noise
+    /// suppression (0 off, 1 low, 2 moderate, 3 high) and automatic gain control.
+    pub echo_cancellation: bool,
+    pub noise_suppression: u8,
+    pub auto_gain: bool,
     /// Conversations from people outside the own domain who are not contacts are declined.
     pub block_strangers: bool,
     /// The own picture shown to others (contactCard displayADPhoto).
@@ -419,6 +424,9 @@ impl Default for Prefs {
             meeting_audio_join: true,
             show_emoticons: true,
             dnd_while_sharing: false,
+            echo_cancellation: true,
+            noise_suppression: 0,
+            auto_gain: false,
             block_strangers: false,
             show_my_picture: true,
             reopen_conversations: false,

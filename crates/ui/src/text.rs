@@ -242,6 +242,15 @@ texts! {
     audio_next_call: "Die Auswahl gilt nur für CommSCraft und ab dem nächsten Anruf; die Standardgeräte des Systems bleiben unverändert.", "The choice applies to CommSCraft only, from the next call on; the system's default devices stay as they are.";
     audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
+    opt_voice: "Sprachverbesserung", "Voice enhancement";
+    opt_echo: "Echo unterdrücken (wenn ohne Headset gesprochen wird)", "Cancel the echo (when talking without a headset)";
+    opt_noise: "Hintergrundgeräusche unterdrücken", "Suppress background noise";
+    opt_noise_off: "Aus", "Off";
+    opt_noise_low: "Leicht", "Low";
+    opt_noise_moderate: "Mittel", "Moderate";
+    opt_noise_high: "Stark", "High";
+    opt_gain: "Lautstärke des Mikrofons automatisch angleichen", "Adjust the microphone level automatically";
+    opt_voice_body: "Wird nur auf diesem Gerät berechnet und gilt sofort, auch im laufenden Anruf.", "Computed on this device only; applies at once, also in a running call.";
     opt_autostart: "Beim Anmelden am Computer starten", "Start when I log on to the computer";
     opt_away_group: "Abwesende, Offline- und unbekannte Kontakte gesondert gruppieren", "Group away, offline and unknown contacts separately";
     opt_block_strangers: "Einladungen von Unbekannten blockieren", "Block invitations from unknown people";

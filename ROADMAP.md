@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (connection quality in the call window)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (voice enhancement of the microphone)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **50 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **802 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **50 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **807 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-11-30 | Beyond Windows parity (Modern Client Extensions, local only): voice enhancement of the microphone in calls and meetings – echo cancellation (on by default; the far end as reference), noise suppression (low, moderate, high: about 7, 13, 19 dB measured) and automatic digital gain, at the codec's own rate in 10 ms blocks with `sonora` (pure Rust port of WebRTC audio processing, BSD-3-Clause); settings on the audio device page and with `/voice`, followed during a call; a failing processing passes the microphone unprocessed (`tested-in-lab` with the Windows client). Version 0.92.3-beta. |
 | 2026-11-30 | Beyond Windows parity (Modern Client Extensions, local only): the connection quality of a running audio call – loss and jitter both ways, round trip, codec, path and encryption from RTP/RTCP, every two seconds, rated good / fair / poor (delay after ITU-T G.114) with hints in plain language; bars in the call window with the figures on click, `/quality` in the CLI (`tested-in-lab`, outside and inside the company network). Not counted in the parity figures. Version 0.92.2-beta. |
 | 2026-11-30 | Appointments in the meetings tab without waiting: after a failed attempt they are asked for again after 1, 2, 4 and 8 minutes, at once when a contactCard names the Exchange endpoint (outside the company network without Autodiscover) and when the list is refreshed; an unreachable Exchange calendar is named. The tab lists the appointments from now on (ended ones left out) and folds the server's conferences below them, expired ones left out (`tested-in-lab` inside and outside the company network). |
 | 2026-11-30 | IPv6 media relays: the TURN client announces MS-Version 4 and lets the A/V Edge allocate both address families; the IPv6 relay it names in MS-Alternate Mapped Address ([MS-TURN] §2.2.2.17, §2.2.2.23) becomes a further relayed candidate with a lower priority than IPv4, and incoming checks reach the candidate of the peer's family (`turn`, `call-media`; `tested-in-lab` between clients outside the company network behind NAT, IPv6 only and mixed). Sharing the own screen in meetings is `tested-in-lab` (a Windows participant saw it). Version 0.92.1-beta. |
