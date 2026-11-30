@@ -49,6 +49,8 @@ pub fn assistant(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         for m in &models {
             let what = match m.function {
                 ModelFunction::Captions => t.setup_captions,
+                ModelFunction::TranslationDeEn => t.setup_translation_de_en,
+                ModelFunction::TranslationEnDe => t.setup_translation_en_de,
             };
             let state = match &m.status {
                 ModelStatus::Missing => t.setup_missing.to_string(),

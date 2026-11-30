@@ -114,6 +114,8 @@ pub struct Transcriber {
     filters: Vec<f32>,
     vocab: Vocabulary,
     language: Option<u32>,
+    /// The language of the last utterance ("de", "en", …).
+    last_language: Option<String>,
 }
 
 fn load_onnx(path: &Path) -> Result<InferenceModel, Error> {
@@ -194,6 +196,7 @@ impl Transcriber {
             filters: mel::filters(SAMPLE_RATE, N_FFT, shape.n_mels),
             vocab,
             language,
+            last_language: None,
         })
     }
 
@@ -305,6 +308,7 @@ impl Transcriber {
             Some(l) => l,
             None => self.detect_language(&features, sot)?,
         };
+        self.last_language = self.vocab.language_code(language);
         let mut tokens: Vec<i64> = vec![
             i64::from(sot),
             i64::from(language),
@@ -380,6 +384,11 @@ impl Transcriber {
             .filter_map(|&t| u32::try_from(t).ok())
             .collect();
         Ok(without_annotations(&self.vocab.decode(&text)))
+    }
+
+    /// The language of the last utterance ("de", "en", …): set, or as detected.
+    pub fn last_language(&self) -> Option<&str> {
+        self.last_language.as_deref()
     }
 
     /// The most likely language token after the start token.

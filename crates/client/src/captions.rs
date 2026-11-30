@@ -17,6 +17,59 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static LANGUAGE: Mutex<Option<String>> = Mutex::new(None);
 /// The process's model once loaded (or why it could not be).
 static MODEL: Mutex<Option<Result<Arc<Mutex<Transcriber>>, String>>> = Mutex::new(None);
+/// The language captions are translated into ("en", "de"), or `None` (MCE-04, local).
+static TRANSLATE_TO: Mutex<Option<String>> = Mutex::new(None);
+/// Loaded translation models by language pair ("de-en"), or why one could not be loaded.
+type Translators =
+    std::collections::BTreeMap<String, Result<Arc<commscraft_translate::Translator>, String>>;
+static TRANSLATORS: Mutex<Translators> = Mutex::new(std::collections::BTreeMap::new());
+
+/// Translate the captions into `to` ("en", "de"), or not (`None`).
+pub fn set_translation(to: Option<&str>) {
+    if let Ok(mut g) = TRANSLATE_TO.lock() {
+        *g = to.map(str::to_string);
+    }
+}
+
+/// The model directory of a language pair below the models' root (setup assistant).
+fn translator(from: &str, to: &str) -> Result<Arc<commscraft_translate::Translator>, String> {
+    let pair = format!("{from}-{to}");
+    let mut g = TRANSLATORS
+        .lock()
+        .map_err(|_| "translation lock".to_string())?;
+    if let Some(t) = g.get(&pair) {
+        return t.clone();
+    }
+    let dir = crate::models::root()
+        .ok_or("no data directory")?
+        .join(format!("opus-mt-{pair}"));
+    let t = if commscraft_translate::model_present(&dir) {
+        commscraft_translate::Translator::load(&dir)
+            .map(Arc::new)
+            .map_err(|e| e.to_string())
+    } else {
+        Err(format!(
+            "no translation model {from} to {to} (set it up in the setup assistant)"
+        ))
+    };
+    g.insert(pair, t.clone());
+    t
+}
+
+/// The caption with its translation below it ("» …"), when one is wanted and possible.
+fn with_translation(text: String, from: Option<&str>) -> String {
+    let to = TRANSLATE_TO.lock().ok().and_then(|g| g.clone());
+    match (to, from) {
+        (Some(to), Some(from)) if to != from => match translator(from, &to) {
+            Ok(t) => match t.translate(&text) {
+                Ok(tr) if !tr.is_empty() => format!("{text}\n» {tr}"),
+                _ => text,
+            },
+            Err(e) => format!("{text}\n» ({e})"),
+        },
+        _ => text,
+    }
+}
 
 /// Captions on or off for running and later calls.
 pub fn set_enabled(on: bool) {
@@ -125,9 +178,19 @@ fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>) {
     while let Ok((frame, rate)) = rx.recv() {
         if let Some(utterance) = seg.push(&frame, rate) {
             let text = match model.lock() {
-                Ok(mut t) => t.transcribe(&utterance).map_err(|e| e.to_string()),
+                Ok(mut t) => t
+                    .transcribe(&utterance)
+                    .map(|text| (text, t.last_language().map(str::to_string)))
+                    .map_err(|e| e.to_string()),
                 Err(_) => Err("captions model lock".into()),
             };
+            let text = text.map(|(t, lang)| {
+                if t.is_empty() {
+                    t
+                } else {
+                    with_translation(t, lang.as_deref())
+                }
+            });
             match text {
                 Ok(t) if t.is_empty() => {}
                 Ok(t) => {

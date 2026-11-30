@@ -1,0 +1,16 @@
+[package]
+name = "commscraft-translate"
+description = "Local translation of captions: OPUS-MT (Marian, ONNX files from the setup assistant) run by tract, with a SentencePiece unigram tokenizer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tract-onnx = "=0.23.10"
+tract-linalg = { version = "=0.23.10", features = ["multithread-mm"] }
+serde_json = "1.0.149"

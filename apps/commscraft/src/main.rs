@@ -848,6 +848,7 @@ impl DesktopApp {
                 apply_voice(&self.ui.prefs);
                 apply_video_effect(&self.ui.prefs);
                 commscraft_client::captions::set_enabled(self.ui.prefs.captions);
+                commscraft_client::captions::set_translation(translate_to(&self.ui.prefs));
                 if self.ui.prefs.autostart != desktop::autostart_enabled() {
                     if let Err(e) = desktop::set_autostart(self.ui.prefs.autostart) {
                         eprintln!("autostart not changed: {e}");
@@ -1404,6 +1405,7 @@ fn main() {
             apply_voice(&ui.prefs);
             apply_video_effect(&ui.prefs);
             commscraft_client::captions::set_enabled(ui.prefs.captions);
+            commscraft_client::captions::set_translation(translate_to(&ui.prefs));
             // The setup assistant: at the first start and when this release brings new models.
             let infos = model_infos();
             let update = infos
@@ -1542,6 +1544,15 @@ impl eframe::App for Shell {
     }
 }
 
+/// The language the captions are translated into, from the preferences.
+fn translate_to(p: &commscraft_ui::app::Prefs) -> Option<&'static str> {
+    match p.captions_translate {
+        1 => Some("en"),
+        2 => Some("de"),
+        _ => None,
+    }
+}
+
 /// The local models of this release and where they stand, for the interface.
 fn model_infos() -> Vec<commscraft_ui::model::ModelInfo> {
     use commscraft_client::models::{self, Function, Status};
@@ -1552,6 +1563,8 @@ fn model_infos() -> Vec<commscraft_ui::model::ModelInfo> {
             name: m.name.to_string(),
             function: match m.function {
                 Function::Captions => ModelFunction::Captions,
+                Function::TranslationDeEn => ModelFunction::TranslationDeEn,
+                Function::TranslationEnDe => ModelFunction::TranslationEnDe,
             },
             size: m.size(),
             licence: m.licence.to_string(),

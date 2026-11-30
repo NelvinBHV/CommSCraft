@@ -114,6 +114,17 @@ impl Vocabulary {
         })
     }
 
+    /// The language code of a language token ("<|de|>" → "de").
+    pub fn language_code(&self, id: u32) -> Option<String> {
+        self.tokens
+            .get(id as usize)?
+            .as_deref()?
+            .strip_prefix("<|")?
+            .strip_suffix("|>")
+            .filter(|l| (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase()))
+            .map(str::to_string)
+    }
+
     /// The text of `ids` (special tokens left out), whitespace trimmed.
     pub fn decode(&self, ids: &[u32]) -> String {
         let map = byte_of_char();

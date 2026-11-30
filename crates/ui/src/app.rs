@@ -361,6 +361,8 @@ pub struct Prefs {
     pub models_seen: u32,
     /// Live captions of the other side in calls (MCE-04, computed on this device).
     pub captions: bool,
+    /// Translate the captions: 0 no, 1 into English, 2 into German (local models).
+    pub captions_translate: u8,
     /// Conversations from people outside the own domain who are not contacts are declined.
     pub block_strangers: bool,
     /// The own picture shown to others (contactCard displayADPhoto).
@@ -448,6 +450,7 @@ impl Default for Prefs {
             video_background: String::new(),
             models_seen: 0,
             captions: false,
+            captions_translate: 0,
             block_strangers: false,
             show_my_picture: true,
             reopen_conversations: false,
@@ -802,10 +805,10 @@ impl CommsUi {
             .models
             .iter()
             .filter(|m| {
-                matches!(
-                    m.status,
-                    crate::model::ModelStatus::Missing | crate::model::ModelStatus::Outdated
-                )
+                // Updates always; of the missing ones the captions (translation is a choice).
+                m.status == crate::model::ModelStatus::Outdated
+                    || (m.status == crate::model::ModelStatus::Missing
+                        && m.function == crate::model::ModelFunction::Captions)
             })
             .map(|m| m.name.clone())
             .collect();
