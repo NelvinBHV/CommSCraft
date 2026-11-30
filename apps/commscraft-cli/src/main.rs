@@ -56,7 +56,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
           /follow N | /decline N (a transfer to another domain)
-          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /answervideo [N]
+          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|PICTURE (camera background)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
@@ -3746,6 +3746,34 @@ fn interactive(
                         None
                     }
                 },
+                "/background" => {
+                    use commscraft_video_effects::{load_background, set_effect, Effect};
+                    let e = match arg.trim() {
+                        "off" => Some(Effect::Off),
+                        "blur" => Some(Effect::Blur),
+                        "" => None,
+                        path => match load_background(std::path::Path::new(path)) {
+                            Ok(b) => Some(Effect::Replace(std::sync::Arc::new(b))),
+                            Err(e) => {
+                                println!("* {e}");
+                                None
+                            }
+                        },
+                    };
+                    match e {
+                        Some(e) => {
+                            let what = match &e {
+                                Effect::Off => "as it is",
+                                Effect::Blur => "blurred",
+                                Effect::Replace(_) => "replaced",
+                            };
+                            set_effect(e);
+                            println!("* camera background: {what} (local, also in running calls)");
+                        }
+                        None => println!("* /background off|blur|PICTURE.png|PICTURE.jpg"),
+                    }
+                    None
+                }
                 "/voice" => {
                     use commscraft_client::voice::{self as v, NoiseLevel as N};
                     let mut s = v::settings();

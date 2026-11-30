@@ -243,6 +243,13 @@ texts! {
     audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
     opt_voice: "Sprachverbesserung", "Voice enhancement";
+    opt_background: "Hintergrund", "Background";
+    opt_background_off: "Wie er ist", "As it is";
+    opt_background_blur: "Weichzeichnen", "Blur";
+    opt_background_replace: "Durch ein Bild ersetzen", "Replace with a picture";
+    opt_background_choose: "Bild wählen …", "Choose a picture …";
+    opt_background_none: "Noch kein Bild gewählt", "No picture chosen yet";
+    opt_background_body: "Wird nur auf diesem Gerät berechnet; die Vorschau zeigt, was gesendet wird. Schlägt der Effekt fehl, wird kein Kamerabild gesendet.", "Computed on this device only; the preview shows what is sent. If the effect fails, no camera picture is sent.";
     opt_echo: "Echo unterdrücken (wenn ohne Headset gesprochen wird)", "Cancel the echo (when talking without a headset)";
     opt_noise: "Hintergrundgeräusche unterdrücken", "Suppress background noise";
     opt_noise_off: "Aus", "Off";

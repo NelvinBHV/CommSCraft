@@ -128,6 +128,15 @@ pub fn parse(text: &str) -> Prefs {
                 }
             }
             "auto_gain" => p.auto_gain = v == "true",
+            "video_effect" => {
+                if let Ok(n) = v.parse::<u8>() {
+                    p.video_effect = n.min(2);
+                }
+            }
+            // A local file the user chose; bounded, no control characters.
+            "video_background" if v.len() <= 4096 && !v.chars().any(char::is_control) => {
+                p.video_background = v.to_string();
+            }
             "block_strangers" => p.block_strangers = v == "true",
             "show_my_picture" => p.show_my_picture = v != "false",
             "status_alert"
@@ -215,6 +224,10 @@ pub fn format(p: &Prefs) -> String {
         "noise_suppression={}\n",
         p.noise_suppression.min(3)
     ));
+    out.push_str(&format!("video_effect={}\n", p.video_effect.min(2)));
+    if !p.video_background.is_empty() && !p.video_background.chars().any(char::is_control) {
+        out.push_str(&format!("video_background={}\n", p.video_background));
+    }
     out.push_str(&format!(
         "lang={}\n",
         if p.lang == commscraft_ui::text::Lang::En {
@@ -432,6 +445,8 @@ mod tests {
         p.echo_cancellation = false;
         p.noise_suppression = 2;
         p.auto_gain = true;
+        p.video_effect = 2;
+        p.video_background = "/home/mara/Bilder/Büro hell.jpg".into();
         p.favorites.insert("group:Projekt Nord".into());
         let back = parse(&format(&p));
         assert_eq!(back, p);

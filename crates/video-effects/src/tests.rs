@@ -1,0 +1,131 @@
+use super::*;
+
+/// A synthetic camera picture (I420): a grey background with fine stripes and, in the middle, a
+/// bright "person" shape (head and shoulders) – enough to check the plumbing; the model's
+/// quality itself is Google's (model card).
+fn picture(w: usize, h: usize) -> Vec<u8> {
+    let mut d = vec![0u8; w * h + 2 * (w / 2) * (h / 2)];
+    for y in 0..h {
+        for x in 0..w {
+            let stripes = if (x / 4) % 2 == 0 { 60 } else { 140 };
+            let (cx, cy) = (w as i64 / 2, h as i64 / 2);
+            let (dx, dy) = (x as i64 - cx, y as i64 - cy);
+            let head = dx * dx + (dy + h as i64 / 6).pow(2) < (h as i64 / 6).pow(2);
+            let body = y as i64 > cy + h as i64 / 8 && dx.abs() < w as i64 / 5;
+            d[y * w + x] = if head || body { 200 } else { stripes };
+        }
+    }
+    for v in &mut d[w * h..] {
+        *v = 128;
+    }
+    d
+}
+
+/// Off leaves the picture untouched and needs no model.
+#[test]
+fn off_changes_nothing() {
+    let mut e = Effects::with(Effect::Off);
+    let orig = picture(64, 48);
+    let mut p = orig.clone();
+    assert_eq!(e.apply(64, 48, &mut p), Ok(false));
+    assert_eq!(p, orig);
+    assert!(e.plan.is_none());
+}
+
+/// The bundled model loads and gives a mask of its size with values from 0 to 1.
+#[test]
+fn the_model_runs() {
+    let mut e = Effects::with(Effect::Blur);
+    let mut p = picture(640, 480);
+    assert_eq!(e.apply(640, 480, &mut p), Ok(true));
+    assert_eq!(e.mask.len(), MASK_W * MASK_H);
+    assert!(e.mask.iter().all(|m| (0.0..=1.0).contains(m)));
+}
+
+/// Blurring with a mask that says "all background" removes the stripes; "all person" keeps them.
+#[test]
+fn blur_follows_the_mask() {
+    let (w, h) = (320, 240);
+    let orig = picture(w, h);
+    let contrast = |d: &[u8]| {
+        let row = &d[10 * w..10 * w + w];
+        row.iter().max().unwrap() - row.iter().min().unwrap()
+    };
+    let mut back = orig.clone();
+    blur_background(w as u32, h as u32, &mut back, &vec![0.0; MASK_W * MASK_H]);
+    assert!(contrast(&back) < 20, "stripes blurred: {}", contrast(&back));
+    let mut person = orig.clone();
+    blur_background(w as u32, h as u32, &mut person, &vec![1.0; MASK_W * MASK_H]);
+    assert_eq!(person, orig);
+}
+
+/// A replacement background covers the picture (aspect kept) and shows where the mask is 0.
+#[test]
+fn replacement_covers_the_background() {
+    let bg = Background {
+        width: 4,
+        height: 2,
+        // Left half red, right half blue.
+        rgb: [[255, 0, 0], [255, 0, 0], [0, 0, 255], [0, 0, 255]]
+            .iter()
+            .cycle()
+            .take(8)
+            .flatten()
+            .copied()
+            .collect(),
+    };
+    let (w, h) = (64u32, 48u32);
+    let i420 = i420_cover(&bg, w, h);
+    assert_eq!(i420.len(), 64 * 48 + 2 * 32 * 24);
+    // Red has a high V, blue a high U (BT.601).
+    let (u0, v0) = (64 * 48, 64 * 48 + 32 * 24);
+    assert!(i420[v0] > 200 && i420[u0] < 128, "left is red");
+    assert!(i420[u0 + 31] > 200, "right is blue");
+    let mut p = picture(64, 48);
+    blend(w, h, &mut p, &i420, &vec![0.0; MASK_W * MASK_H]);
+    assert_eq!(p, i420);
+}
+
+/// Pictures that are not I420 of a sane size are refused – with an effect on, the caller then
+/// sends no camera picture.
+#[test]
+fn odd_pictures_are_refused() {
+    let mut e = Effects::with(Effect::Blur);
+    let mut short = vec![0u8; 100];
+    assert_eq!(e.apply(64, 48, &mut short), Err(Error::Picture));
+    let mut odd = vec![0u8; 63 * 48 * 2];
+    assert_eq!(e.apply(63, 48, &mut odd), Err(Error::Picture));
+}
+
+/// A background image that is not an image, or missing, is an error, not a crash.
+#[test]
+fn bad_background_files() {
+    let dir = std::env::temp_dir().join(format!("cc-effects-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("not-an-image.png");
+    std::fs::write(&f, b"hello").unwrap();
+    assert!(matches!(load_background(&f), Err(Error::Image(_))));
+    assert!(matches!(
+        load_background(&dir.join("missing.jpg")),
+        Err(Error::Image(_))
+    ));
+    let png = dir.join("one.png");
+    image::RgbImage::from_pixel(3, 2, image::Rgb([10, 20, 30]))
+        .save(&png)
+        .unwrap();
+    let bg = load_background(&png).unwrap();
+    assert_eq!((bg.width, bg.height, bg.rgb.len()), (3, 2, 18));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The process-wide setting is followed by `new` effects.
+#[test]
+fn the_setting_is_followed() {
+    set_effect(Effect::Off);
+    let mut e = Effects::new();
+    let mut p = picture(64, 48);
+    assert_eq!(e.apply(64, 48, &mut p), Ok(false));
+    set_effect(Effect::Blur);
+    assert_eq!(e.apply(64, 48, &mut p), Ok(true));
+    set_effect(Effect::Off);
+}

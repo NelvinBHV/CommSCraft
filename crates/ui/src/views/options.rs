@@ -135,6 +135,9 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                         voice_options(t, ui, pal, p);
                     }
                 }
+                if page == 9 {
+                    video_background(app, ui, pal);
+                }
                 if page == 11 && ui.button(t.manage_recordings).clicked() {
                     app.emit(UiIntent::OpenRecordings);
                 }
@@ -173,6 +176,36 @@ fn note(ui: &mut Ui, pal: &Palette, text: &str) {
             .size(theme::text::SMALL)
             .color(pal.muted),
     );
+}
+
+/// The camera's background (#249, local): as it is, blurred, or replaced by a picture.
+fn video_background(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+    let t = app.t;
+    let mut choose = false;
+    let Some(p) = app.prefs_draft.as_mut() else {
+        return;
+    };
+    group(ui, pal, t.opt_background, |ui| {
+        ui.radio_value(&mut p.video_effect, 0, t.opt_background_off);
+        ui.radio_value(&mut p.video_effect, 1, t.opt_background_blur);
+        ui.radio_value(&mut p.video_effect, 2, t.opt_background_replace);
+        if p.video_effect == 2 {
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                let name = std::path::Path::new(&p.video_background)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .filter(|_| !p.video_background.is_empty())
+                    .unwrap_or_else(|| t.opt_background_none.to_string());
+                ui.label(RichText::new(name).color(pal.muted));
+                choose = ui.button(t.opt_background_choose).clicked();
+            });
+        }
+        note(ui, pal, t.opt_background_body);
+    });
+    if choose {
+        app.emit(UiIntent::ChooseBackground);
+    }
 }
 
 /// The voice enhancement of the microphone (MCE-01, local), below the device test.

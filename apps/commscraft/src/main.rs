@@ -307,6 +307,11 @@ pub(crate) struct DesktopApp {
         std::sync::mpsc::Sender<AppEvent>,
         std::sync::mpsc::Receiver<AppEvent>,
     ),
+    /// The background picture the file chooser returned (#249).
+    background_pick: (
+        std::sync::mpsc::Sender<PathBuf>,
+        std::sync::mpsc::Receiver<PathBuf>,
+    ),
     worker: Option<session::Worker>,
     worker_done: bool,
     /// The password to keep in the keyring once the sign-in succeeded (the user asked for it).
@@ -507,6 +512,21 @@ impl DesktopApp {
             UiIntent::FocusMain => return root(egui::ViewportCommand::Focus),
             UiIntent::OpenRecordings => {
                 desktop::open_recordings();
+                return;
+            }
+            UiIntent::ChooseBackground => {
+                // The portal's dialog blocks: in a thread of its own.
+                let (tx, title) = (
+                    self.background_pick.0.clone(),
+                    self.ui.t.opt_background_choose,
+                );
+                let repaint = self.repaint();
+                std::thread::spawn(move || {
+                    if let Some(p) = commscraft_screen_capture::choose_picture(title) {
+                        let _ = tx.send(p);
+                        repaint();
+                    }
+                });
                 return;
             }
             UiIntent::SendEmail { address } => {
@@ -791,6 +811,7 @@ impl DesktopApp {
                     eprintln!("preferences not saved: {e}");
                 }
                 apply_voice(&self.ui.prefs);
+                apply_video_effect(&self.ui.prefs);
                 if self.ui.prefs.autostart != desktop::autostart_enabled() {
                     if let Err(e) = desktop::set_autostart(self.ui.prefs.autostart) {
                         eprintln!("autostart not changed: {e}");
@@ -865,6 +886,7 @@ impl DesktopApp {
             UiIntent::Quit
             | UiIntent::Minimize
             | UiIntent::OpenRecordings
+            | UiIntent::ChooseBackground
             | UiIntent::FocusMain
             | UiIntent::SendEmail { .. }
             | UiIntent::TestSpeaker { .. }
@@ -1118,6 +1140,15 @@ impl DesktopApp {
 impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        while let Ok(p) = self.background_pick.1.try_recv() {
+            // Into the open options (applied with OK), else at once.
+            let path = p.to_string_lossy().to_string();
+            if !self.ui.background_chosen(&path) {
+                self.ui.prefs.video_background = path;
+                self.ui.prefs.video_effect = 2;
+                self.handle(UiIntent::PrefsChanged);
+            }
+        }
         while let Ok(e) = self.audio_test.1.try_recv() {
             if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
                 if let AppEvent::MicLevel(l) = &e {
@@ -1328,6 +1359,7 @@ fn main() {
         if args.screenshot.is_none() && !args.demo {
             ui.prefs = prefs::load();
             apply_voice(&ui.prefs);
+            apply_video_effect(&ui.prefs);
             // The last sign-in address, and whether the keyring holds its password.
             let last = ui.prefs.last_address.clone();
             if !last.is_empty() {
@@ -1353,6 +1385,7 @@ fn main() {
             frames: 0,
             shot_rx: None,
             audio_test: std::sync::mpsc::channel(),
+            background_pick: std::sync::mpsc::channel(),
             camera_asked: false,
             preview: None,
             shot_since: None,
@@ -1453,6 +1486,25 @@ impl eframe::App for Shell {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         commscraft_wayland_activation::global().forget();
     }
+}
+
+/// The camera's background from the preferences (#249); running calls and the preview follow.
+/// A picture that cannot be read falls back to blurring – the background stays hidden.
+fn apply_video_effect(p: &commscraft_ui::app::Prefs) {
+    use commscraft_video_effects::{load_background, set_effect, Effect};
+    let e = match p.video_effect {
+        0 => Effect::Off,
+        1 => Effect::Blur,
+        _ if p.video_background.is_empty() => Effect::Blur,
+        _ => match load_background(std::path::Path::new(&p.video_background)) {
+            Ok(b) => Effect::Replace(std::sync::Arc::new(b)),
+            Err(e) => {
+                eprintln!("background picture not used ({e}): blurring instead");
+                Effect::Blur
+            }
+        },
+    };
+    set_effect(e);
 }
 
 /// The voice processing of the microphone from the preferences (MCE-01); running calls follow.

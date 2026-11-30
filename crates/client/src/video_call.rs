@@ -818,8 +818,23 @@ fn has_parameter_sets(au: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// Diagnosis (lab tests without a camera): `COMMSCRAFT_TEST_CAMERA=PICTURE` – a still PNG or
+/// JPEG stands in for the camera, at [`WIDTH`] × [`HEIGHT`].
+fn test_camera() -> Option<vf::Picture> {
+    let path = std::env::var_os("COMMSCRAFT_TEST_CAMERA")?;
+    let bg = commscraft_video_effects::load_background(std::path::Path::new(&path)).ok()?;
+    Some(vf::Picture {
+        width: WIDTH,
+        height: HEIGHT,
+        data: commscraft_video_effects::i420_cover(&bg, WIDTH, HEIGHT),
+    })
+}
+
 /// Whether the camera can be opened now (it is closed again at once).
 fn camera_available(device: &str) -> bool {
+    if std::env::var_os("COMMSCRAFT_TEST_CAMERA").is_some() {
+        return test_camera().is_some();
+    }
     if portal_wanted(device) {
         return commscraft_screen_capture::camera_present();
     }
@@ -877,10 +892,18 @@ pub fn start_preview(device: &str) -> Preview {
                     return;
                 }
             };
+            // The preview shows what would be sent: with the background effect (#249).
+            let mut effects = commscraft_video_effects::Effects::new();
             while !stop1.load(Ordering::Relaxed) {
-                let Ok(picture) = camera.next_picture() else {
+                let Ok(mut picture) = camera.next_picture() else {
                     continue;
                 };
+                if effects
+                    .apply(picture.width, picture.height, &mut picture.data)
+                    .is_err()
+                {
+                    picture = vf::Picture::filled(picture.width, picture.height, 128, 128, 128);
+                }
                 if let Some(rgba) = crate::video_window::rgba_of_i420(
                     &picture,
                     crate::video_window::SELF_VIEW_WIDTH,
@@ -906,11 +929,18 @@ pub fn start_preview(device: &str) -> Preview {
 enum CameraSource {
     V4l2(vf::Camera),
     Portal(commscraft_screen_capture::Capture, vf::RgbConverter),
+    /// The diagnostic still picture (`COMMSCRAFT_TEST_CAMERA`), 30 times a second.
+    Still(vf::Picture),
 }
 
 impl CameraSource {
     /// Opens the camera: the portal when wanted, else V4L2 and the portal if that fails.
     fn open(device: &str) -> Result<CameraSource, String> {
+        if std::env::var_os("COMMSCRAFT_TEST_CAMERA").is_some() {
+            return test_camera()
+                .map(CameraSource::Still)
+                .ok_or_else(|| "COMMSCRAFT_TEST_CAMERA: no readable picture".to_string());
+        }
         let portal = || {
             let chosen = device.starts_with("/dev/video").then_some(device);
             let c = commscraft_screen_capture::start_camera_portal(WIDTH, HEIGHT, FPS, chosen)
@@ -931,6 +961,14 @@ impl CameraSource {
     /// portal).
     fn next_picture(&mut self) -> Result<vf::Picture, String> {
         match self {
+            CameraSource::Still(p) => {
+                std::thread::sleep(Duration::from_millis(1000 / u64::from(FPS)));
+                Ok(vf::Picture {
+                    width: p.width,
+                    height: p.height,
+                    data: p.data.clone(),
+                })
+            }
             CameraSource::V4l2(c) => c.next_picture().map_err(|e| format!("{e:?}")),
             CameraSource::Portal(c, conv) => {
                 let f = c
@@ -953,6 +991,7 @@ impl CameraSource {
     fn kind(&self) -> &'static str {
         match self {
             CameraSource::V4l2(_) => "V4L2",
+            CameraSource::Still(_) => "test picture",
             CameraSource::Portal(..) => "camera portal",
         }
     }
@@ -1038,6 +1077,9 @@ fn spawn_camera(
         let mut hardware = enc.backend() == vf::Backend::Vaapi;
         let mut layers = vec![LayerEncoder::new(first, enc)];
         let mut camera_errors = 0u32;
+        // Background blur or replacement (#249, local); a failure is said once.
+        let mut effects = commscraft_video_effects::Effects::new();
+        let mut effect_failed = false;
         // The self view: about five pictures a second, only when video is embedded.
         let mut self_view_due = 0u64;
         while !stop.load(Ordering::Relaxed) {
@@ -1089,8 +1131,23 @@ fn spawn_camera(
                 return;
             }
             let picture = match cam.next_picture() {
-                Ok(p) => {
+                Ok(mut p) => {
                     camera_errors = 0;
+                    // With an effect on, the camera picture never goes out unprocessed: when the
+                    // effect fails, a neutral grey picture is sent instead (privacy by design).
+                    match effects.apply(p.width, p.height, &mut p.data) {
+                        Ok(_) => effect_failed = false,
+                        Err(e) => {
+                            if !effect_failed {
+                                effect_failed = true;
+                                let _ = events.send(FromVideo::Notice(
+                                    id,
+                                    format!("background effect failed ({e}): your camera picture is not sent"),
+                                ));
+                            }
+                            p = vf::Picture::filled(p.width, p.height, 128, 128, 128);
+                        }
+                    }
                     p
                 }
                 // A single bad picture (e.g. a USB camera's truncated buffer) is skipped; only a

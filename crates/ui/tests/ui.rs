@@ -1936,3 +1936,45 @@ fn the_search_finds_messages_and_the_loaded_history() {
         "search ended"
     );
 }
+
+#[test]
+fn the_camera_background_is_chosen_in_the_options() {
+    let mut h = harness(demo_ui(Lang::De), BIG);
+    h.run();
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    h.get_by_label("Videogerät").click();
+    h.run();
+    h.get_by_label("Durch ein Bild ersetzen").scroll_to_me();
+    h.run();
+    assert_eq!(h.state().ui.prefs.video_effect, 0, "as it is by default");
+    h.get_by_label("Durch ein Bild ersetzen").click();
+    h.run();
+    assert!(h.query_by_label("Noch kein Bild gewählt").is_some());
+    h.get_by_label("Bild wählen …").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::ChooseBackground)));
+    // The file chooser answered: the picture goes into the open options.
+    assert!(h
+        .state_mut()
+        .ui
+        .background_chosen("/home/mara/Bilder/Büro.jpg"));
+    h.run();
+    assert!(h.query_by_label("Büro.jpg").is_some());
+    button(&h, "OK").click();
+    h.run();
+    let p = &h.state().ui.prefs;
+    assert_eq!(
+        (p.video_effect, p.video_background.as_str()),
+        (2, "/home/mara/Bilder/Büro.jpg")
+    );
+    assert!(
+        !h.state_mut().ui.background_chosen("/x.png"),
+        "options closed"
+    );
+}
