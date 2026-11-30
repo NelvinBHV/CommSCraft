@@ -56,3 +56,86 @@ pub fn filters(sample_rate: usize, n_fft: usize, n_mels: usize) -> Vec<f32> {
     }
     out
 }
+
+/// Whisper's log-mel spectrogram of 16 kHz samples: a centred short-time Fourier transform
+/// (Hann window of `n_fft`, hop `hop`, reflected edges as `torch.stft(center=True)`), the power
+/// through the mel filters, log10, at most 8 below the maximum, scaled as `(x + 4) / 4`
+/// (OpenAI's `log_mel_spectrogram`). Returns `n_mels` rows of `samples.len() / hop` frames. The
+/// transform is a plain DFT on 400 points with tables (no FFT library; a 10 s window takes a
+/// few tens of milliseconds).
+pub fn log_mel(
+    samples: &[f32],
+    filters: &[f32],
+    n_fft: usize,
+    hop: usize,
+    n_mels: usize,
+) -> Vec<f32> {
+    let bins = n_fft / 2 + 1;
+    let frames = samples.len() / hop.max(1);
+    let tau = std::f32::consts::TAU;
+    let hann: Vec<f32> = (0..n_fft)
+        .map(|i| 0.5 * (1.0 - (tau * i as f32 / n_fft as f32).cos()))
+        .collect();
+    let mut cos = vec![0f32; bins * n_fft];
+    let mut sin = vec![0f32; bins * n_fft];
+    for k in 0..bins {
+        for n in 0..n_fft {
+            let a = tau * ((k * n) % n_fft) as f32 / n_fft as f32;
+            if let (Some(c), Some(s)) = (cos.get_mut(k * n_fft + n), sin.get_mut(k * n_fft + n)) {
+                *c = a.cos();
+                *s = a.sin();
+            }
+        }
+    }
+    let pad = n_fft / 2;
+    let at = |i: isize| -> f32 {
+        // Reflection at both edges (without repeating the edge sample).
+        let len = samples.len() as isize;
+        if len == 0 {
+            return 0.0;
+        }
+        let mut j = i;
+        if j < 0 {
+            j = -j;
+        }
+        if j >= len {
+            j = 2 * (len - 1) - j;
+        }
+        samples
+            .get(j.clamp(0, len - 1) as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let mut out = vec![0f32; n_mels * frames];
+    let mut frame = vec![0f32; n_fft];
+    let mut power = vec![0f32; bins];
+    for t in 0..frames {
+        for (n, f) in frame.iter_mut().enumerate() {
+            *f = at((t * hop + n) as isize - pad as isize) * hann.get(n).copied().unwrap_or(0.0);
+        }
+        for (k, p) in power.iter_mut().enumerate() {
+            let (mut re, mut im) = (0f32, 0f32);
+            let row = k * n_fft;
+            for (n, v) in frame.iter().enumerate() {
+                re += v * cos.get(row + n).copied().unwrap_or(0.0);
+                im -= v * sin.get(row + n).copied().unwrap_or(0.0);
+            }
+            *p = re * re + im * im;
+        }
+        for m in 0..n_mels {
+            let s: f32 = power
+                .iter()
+                .enumerate()
+                .map(|(k, p)| filters.get(m * bins + k).copied().unwrap_or(0.0) * p)
+                .sum();
+            if let Some(o) = out.get_mut(m * frames + t) {
+                *o = s.max(1e-10).log10();
+            }
+        }
+    }
+    let max = out.iter().copied().fold(f32::MIN, f32::max);
+    for v in &mut out {
+        *v = (v.max(max - 8.0) + 4.0) / 4.0;
+    }
+    out
+}

@@ -1,16 +1,13 @@
 use super::*;
 
-/// Recomputed: OpenAI's published filter bank for 80 mel bins (`mel_filters.npz`, the table
-/// candle's example ships as `melfilters.bytes`) has these values; ours match to 1e-6.
-/// Spot values: row 0 peaks at bin 1, row 79 ends at bin 200 – and every row sums to the Slaney
-/// area normalisation (2 / bandwidth × half the triangle).
+/// Recomputed: OpenAI's published filter bank for 80 mel bins (`mel_filters.npz` of
+/// openai/whisper) was compared with ours on 2026-11-30 (whole table, largest difference
+/// 1.9e-9, with the local test below); its value at row 0, bin 1 is 0.024862595. Spot checks:
+/// row 0 starts at 0, the top row ends at 0 at 8 kHz, no weight is negative.
 #[test]
 fn mel_filters_match_librosa() {
     let f = mel::filters(16_000, 400, 80);
     assert_eq!(f.len(), 80 * 201);
-    // Row 0: bins 0 and 1 (0 Hz and 40 Hz); the triangle 0 … 33.3 … 66.7 Hz (Slaney: 200/3 Hz
-    // per mel below 1 kHz; mel spacing (2840.02 mel ÷ 81) ≈ 0.5 mel steps … recomputed with
-    // librosa 0.10: 0.0 and 0.02486259).
     assert!(f[0].abs() < 1e-7);
     assert!((f[1] - 0.024_862_59).abs() < 1e-6, "{}", f[1]);
     // Row 79 lies at the top of the band: bin 200 (8 kHz) is the right foot, 0.

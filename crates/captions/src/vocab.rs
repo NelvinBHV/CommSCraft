@@ -84,6 +84,15 @@ impl Vocabulary {
         })
     }
 
+    /// The number of token IDs (the highest plus one).
+    pub fn len(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
     pub fn id(&self, token: &str) -> Option<u32> {
         self.ids.get(token).copied()
     }

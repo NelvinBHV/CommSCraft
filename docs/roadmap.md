@@ -32,9 +32,9 @@ Next steps in order: all milestones from M1 to M7 are closed apart from the owne
 that are not counted in the parity figures. Done: the connection quality of a running audio call
 (MCE-03) and the voice enhancement of the microphone – echo and noise suppression, gain control
 (MCE-01), the search in this session's messages and the loaded history (MCE-06, first part), the camera
-background blurred or replaced (#249, first phase). Live captions with Whisper through candle
-(MCE-04, first part) are done; next in order: translation of the captions with OPUS-MT, meeting
-summaries with Qwen3 (MCE-07), shortcuts and push-to-talk, device switching during a call, an
+background blurred or replaced (#249, first phase). Live captions with Whisper through tract
+(MCE-04, first part) are done; next in order: translation of the captions with OPUS-MT and meeting
+summaries with Qwen3 (MCE-07), both through tract, shortcuts and push-to-talk, device switching during a call, an
 avatar instead of the camera (#249, second phase).
 
 ## Milestones

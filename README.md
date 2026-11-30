@@ -67,11 +67,12 @@ conversations and the loaded Exchange history, without fetching or storing anyth
 person segmentation (MediaPipe Selfie Segmentation through tract, bundled), shown in the
 preview, switchable during a call, and no camera picture is sent if the effect fails (options:
 video device; CLI `/background`; `tested-in-lab` with the Windows client); live captions of the
-other side, written out on the device with OpenAI's Whisper run by candle (call window: More →
+other side, written out on the device with OpenAI's Whisper run by tract (call window: More →
 Live captions; CLI `/captions on|off [de|en|auto]`; `tested-in-lab`). The Whisper model is not
-bundled and never downloaded: place `config.json`, `tokenizer.json` and `model.safetensors` of
-[openai/whisper-small](https://huggingface.co/openai/whisper-small) in
-`~/.local/share/CommSCraft/models/whisper/` (Flatpak:
+bundled and never downloaded: place `config.json`, `tokenizer.json` and, from its `onnx/`
+folder, `encoder_model.onnx`, `decoder_model.onnx` and `decoder_with_past_model.onnx` of
+[onnx-community/whisper-small](https://huggingface.co/onnx-community/whisper-small) (about
+1.5 GB) in `~/.local/share/CommSCraft/models/whisper/` (Flatpak:
 `~/.var/app/io.github.NelvinBHV.CommSCraft/data/CommSCraft/models/whisper/`).
 
 ## Building and running
