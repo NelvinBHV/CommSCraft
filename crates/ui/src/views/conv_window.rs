@@ -1386,6 +1386,21 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let Some(c) = app.state.conversation(key).cloned() else {
         return;
     };
+    // Live captions of a call (MCE-04): computed on this device, nothing is sent or kept.
+    if app
+        .state
+        .calls
+        .iter()
+        .any(|call| app.state.conversation_of_call(call) == Some(key))
+    {
+        let mut on = app.prefs.captions;
+        if ui.checkbox(&mut on, t.captions_toggle).changed() {
+            app.prefs.captions = on;
+            app.emit(UiIntent::PrefsChanged);
+            ui.close();
+        }
+        ui.separator();
+    }
     let can_invite = c.is_group() && c.state == ConvState::Open;
     if can_invite
         && ui
@@ -1595,6 +1610,55 @@ fn video_texture(app: &CommsUi, ui: &Ui, call: u32) -> Option<egui::TextureHandl
 }
 
 /// The stage: the received video (or the peer's picture), name, state and the call controls.
+/// The captions over the lower part of the stage (MCE-04): the last lines on a dark band, and
+/// that captions are on (also while nothing was said yet) or why they are not available.
+fn captions_overlay(app: &CommsUi, ui: &mut Ui, call: &Call, rect: egui::Rect) {
+    if !app.prefs.captions {
+        return;
+    }
+    let t = app.t;
+    let (head, lines): (&str, Vec<String>) = match app.state.captions.get(&call.id) {
+        Some(Ok(l)) if !l.is_empty() => (t.captions_on, l.iter().cloned().collect()),
+        Some(Err(e)) => (t.captions_unavailable, vec![e.clone()]),
+        _ => (t.captions_waiting, Vec::new()),
+    };
+    let width = (rect.width() - 24.0).max(60.0);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width - 16.0;
+    job.append(
+        head,
+        0.0,
+        egui::TextFormat {
+            font_id: egui::FontId::proportional(theme::text::SMALL),
+            color: egui::Color32::from_gray(210),
+            ..Default::default()
+        },
+    );
+    for l in &lines {
+        job.append(
+            &format!("\n{l}"),
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(theme::text::BODY + 1.0),
+                color: egui::Color32::WHITE,
+                ..Default::default()
+            },
+        );
+    }
+    let galley = ui.painter().layout_job(job);
+    let h = galley.size().y + 12.0;
+    let band = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 12.0, rect.bottom() - h - 8.0),
+        egui::vec2(width, h),
+    );
+    ui.painter().rect_filled(
+        band,
+        egui::CornerRadius::same(6),
+        egui::Color32::from_black_alpha(170),
+    );
+    ui.put(band.shrink2(egui::vec2(8.0, 6.0)), egui::Label::new(galley));
+}
+
 /// The quality as three bars (good: three, fair: two, poor: one) and its figures and hints when
 /// clicked (MCE-03; measured locally).
 fn quality_badge(
@@ -1790,6 +1854,7 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
         (ui.available_height() - controls_h).max(80.0),
     );
     let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
+    captions_overlay(app, ui, call, rect);
     match video_texture(app, ui, call.id) {
         Some(tex) => {
             // The picture as large as fits, aspect kept, centred.

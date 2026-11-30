@@ -9,6 +9,7 @@
 pub mod address_book;
 pub mod backlog;
 pub mod calls;
+pub mod captions;
 pub mod cues;
 pub mod directory;
 pub mod exchange;

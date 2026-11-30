@@ -243,6 +243,10 @@ texts! {
     audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
     opt_voice: "Sprachverbesserung", "Voice enhancement";
+    captions_toggle: "Live-Untertitel (auf diesem Gerät)", "Live captions (on this device)";
+    captions_on: "Untertitel an", "Captions on";
+    captions_waiting: "Untertitel an – warte auf Sprache …", "Captions on – waiting for speech …";
+    captions_unavailable: "Untertitel nicht verfügbar", "Captions not available";
     opt_background: "Hintergrund", "Background";
     opt_background_off: "Wie er ist", "As it is";
     opt_background_blur: "Weichzeichnen", "Blur";

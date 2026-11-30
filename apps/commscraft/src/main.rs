@@ -812,6 +812,7 @@ impl DesktopApp {
                 }
                 apply_voice(&self.ui.prefs);
                 apply_video_effect(&self.ui.prefs);
+                commscraft_client::captions::set_enabled(self.ui.prefs.captions);
                 if self.ui.prefs.autostart != desktop::autostart_enabled() {
                     if let Err(e) = desktop::set_autostart(self.ui.prefs.autostart) {
                         eprintln!("autostart not changed: {e}");
@@ -1360,6 +1361,7 @@ fn main() {
             ui.prefs = prefs::load();
             apply_voice(&ui.prefs);
             apply_video_effect(&ui.prefs);
+            commscraft_client::captions::set_enabled(ui.prefs.captions);
             // The last sign-in address, and whether the keyring holds its password.
             let last = ui.prefs.last_address.clone();
             if !last.is_empty() {

@@ -1,0 +1,17 @@
+[package]
+name = "commscraft-captions"
+description = "Live captions on the device: Whisper (a model the user installs) run by candle, a speech segmenter and a minimal byte-level BPE decoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
+candle-transformers = "=0.11.1"
+serde_json = "1.0.149"

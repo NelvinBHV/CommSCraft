@@ -56,7 +56,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
           /follow N | /decline N (a transfer to another domain)
-          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|PICTURE (camera background)  /answervideo [N]
+          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|PICTURE (camera background)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
@@ -2832,6 +2832,10 @@ fn interactive(
                 calls::FromMedia::PeerBye(id) => {
                     println!("* [media {id}] the other side left the media session")
                 }
+                calls::FromMedia::Caption(id, Ok(text)) => println!("* [captions {id}] {text}"),
+                calls::FromMedia::Caption(id, Err(e)) => {
+                    println!("* [captions {id}] not available: {e}")
+                }
                 calls::FromMedia::Live(id, q, held) => {
                     let before = live_quality.get(&id);
                     let live = commscraft_client::quality::live(
@@ -3746,6 +3750,23 @@ fn interactive(
                         None
                     }
                 },
+                "/captions" => {
+                    use commscraft_client::captions as cap;
+                    let mut words = arg.split_whitespace();
+                    match (words.next(), words.next()) {
+                        (Some(on @ ("on" | "off")), lang) => {
+                            cap::set_language(lang.filter(|l| *l != "auto"));
+                            cap::set_enabled(on == "on");
+                            println!(
+                                "* captions {on}{} (on this device; model {})",
+                                lang.map(|l| format!(", language {l}")).unwrap_or_default(),
+                                if cap::available() { "found" } else { "missing" }
+                            );
+                        }
+                        _ => println!("* /captions on|off [de|en|auto]"),
+                    }
+                    None
+                }
                 "/background" => {
                     use commscraft_video_effects::{load_background, set_effect, Effect};
                     let e = match arg.trim() {

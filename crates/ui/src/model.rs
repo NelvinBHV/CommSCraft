@@ -17,6 +17,9 @@ pub const MAX_TEXT: usize = 8 * 1024;
 pub const MAX_LABEL: usize = 256;
 /// Contacts kept.
 pub const MAX_CONTACTS: usize = 10_000;
+/// Caption lines kept per call, and the longest line (characters).
+pub const CAPTION_LINES: usize = 3;
+const MAX_CAPTION: usize = 400;
 /// Calls kept in the history.
 pub const MAX_CALL_HISTORY: usize = 200;
 /// Notices kept for the status bar.
@@ -879,6 +882,16 @@ pub enum AppEvent {
         id: u32,
         muted: bool,
     },
+    /// A caption of what the other side said (MCE-04, computed on this device).
+    Caption {
+        id: u32,
+        text: String,
+    },
+    /// Captions cannot be made (the model is missing); the reason, once.
+    CaptionsUnavailable {
+        id: u32,
+        reason: String,
+    },
     /// The running call's latest figures (every few seconds).
     CallQuality {
         id: u32,
@@ -1089,6 +1102,8 @@ pub struct AppState {
     pub calls: Vec<Call>,
     /// The running calls' latest figures by call ID (MCE-03).
     pub call_quality: BTreeMap<u32, CallQuality>,
+    /// The latest captions per call (a few lines), or why there are none (MCE-04).
+    pub captions: BTreeMap<u32, Result<VecDeque<String>, String>>,
     pub call_history: VecDeque<CallRecord>,
     pub meetings: Vec<Meeting>,
     pub invitations: Vec<Invitation>,
@@ -1137,6 +1152,7 @@ impl Default for AppState {
             conversations: Vec::new(),
             calls: Vec::new(),
             call_quality: BTreeMap::new(),
+            captions: BTreeMap::new(),
             call_history: VecDeque::new(),
             meetings: Vec::new(),
             invitations: Vec::new(),
@@ -1388,6 +1404,7 @@ impl AppState {
 
     fn end_call(&mut self, id: u32, status: u16, at: u64) {
         self.call_quality.remove(&id);
+        self.captions.remove(&id);
         self.video.remove(&id);
         self.video.remove(&(id | SELF_VIEW));
         if let Some(call) = self
@@ -1806,6 +1823,29 @@ impl AppState {
             AppEvent::CallHeld { id, held } => {
                 if let Some(c) = self.calls.iter_mut().find(|c| c.id == id) {
                     c.held = held;
+                }
+            }
+            AppEvent::Caption { id, text } => {
+                if self.calls.iter().any(|c| c.id == id) {
+                    let line = clean(&text, MAX_CAPTION, false);
+                    let lines = self
+                        .captions
+                        .entry(id)
+                        .or_insert_with(|| Ok(VecDeque::new()));
+                    if lines.is_err() {
+                        *lines = Ok(VecDeque::new());
+                    }
+                    if let Ok(l) = lines {
+                        l.push_back(line);
+                        while l.len() > CAPTION_LINES {
+                            l.pop_front();
+                        }
+                    }
+                }
+            }
+            AppEvent::CaptionsUnavailable { id, reason } => {
+                if self.calls.iter().any(|c| c.id == id) {
+                    self.captions.insert(id, Err(clean(&reason, 300, false)));
                 }
             }
             AppEvent::CallQuality { id, quality } => {
