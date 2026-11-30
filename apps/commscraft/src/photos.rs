@@ -273,6 +273,9 @@ fn run(
     let mut ucwa_retry_at: Option<std::time::Instant> = None;
     // An EWS endpoint from a contactCard photo (PR-36), in the SIP domain or a trusted one.
     let mut hint: Option<String> = None;
+    // Autodiscover found no Exchange: when the appointments may ask it again (the network may
+    // have changed, e.g. a VPN came up; design).
+    let mut autodiscover_again: Option<std::time::Instant> = None;
     // After the contactCard endpoint could not be reached: not used again before this time.
     let mut hint_retry_at: Option<std::time::Instant> = None;
     // Contacts the servers had no photo of, with their services: asked again once Exchange
@@ -541,6 +544,11 @@ fn run(
                 continue;
             }
             Job::Calendar(policy) => {
+                let now_i = std::time::Instant::now();
+                if matches!(settings, Some(None)) && autodiscover_again.is_some_and(|t| now_i >= t)
+                {
+                    settings = None;
+                }
                 if settings.is_none() {
                     settings = Some(
                         commscraft_client::photos::ews_settings(
@@ -563,6 +571,13 @@ fn run(
                     ),
                     _ => Err("no Exchange web services".into()),
                 };
+                if matches!(settings, Some(None)) {
+                    if autodiscover_again.is_none_or(|t| now_i >= t) {
+                        autodiscover_again = Some(now_i + HINT_RETRY);
+                    }
+                } else {
+                    autodiscover_again = None;
+                }
                 if done.send(Done::Calendar(found)).is_err() {
                     return;
                 }

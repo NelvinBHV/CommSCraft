@@ -151,7 +151,8 @@ texts! {
     dg_empty: "Keine Mitglieder.", "No members.";
     dg_partial: "Der Server zeigt nur einen Teil der Mitglieder.", "The server shows only part of the members.";
     calendar_title: "Kalender", "Calendar";
-    calendar_empty: "Keine Termine in den nächsten Tagen.", "No appointments in the next days.";
+    calendar_empty: "Keine weiteren Termine in den nächsten Tagen.", "No further appointments in the next days.";
+    calendar_unavailable: "Exchange-Kalender nicht erreichbar – ein neuer Versuch folgt.", "Exchange calendar not reachable – trying again.";
     tomorrow: "Morgen", "Tomorrow";
     private_appointment: "Privater Termin", "Private appointment";
     busy_free: "Frei", "Free";

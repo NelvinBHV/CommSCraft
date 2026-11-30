@@ -939,7 +939,10 @@ fn a_meeting_is_planned_joined_and_cancelled_from_the_meetings_tab() {
     h.run();
     assert!(h.state().intents.iter().any(|i| matches!(i,
         UiIntent::ScheduleMeeting { subject, minutes: 60, access: MeetingAccess::Invited, join: false } if subject == "Planung Q1")));
-    // A planned meeting of the demo: join and cancel.
+    // A planned meeting of the demo (the server's conferences are folded below the calendar):
+    // join and cancel.
+    h.get_by_label_contains("Meine Besprechungen (").click();
+    h.run();
     h.get_by_role_and_label(
         egui::accesskit::Role::Button,
         "Wochenabstimmung Projekt Nord",
@@ -1706,4 +1709,64 @@ fn camera_preview_only_on_the_video_page() {
     h.state_mut().ui.close_window(Win::Options);
     h.run();
     assert_eq!(h.state().ui.camera_preview_wanted(), None);
+}
+
+#[test]
+fn the_meetings_tab_shows_appointments_from_now_and_valid_conferences() {
+    use commscraft_ui::model::{Appointment, Busy, Meeting};
+    let mut ui = online();
+    let at = |start: u64, end: u64, subject: &str| Appointment {
+        start,
+        end,
+        busy: Busy::Busy,
+        subject: subject.into(),
+        location: String::new(),
+    };
+    ui.state.apply(AppEvent::Calendar {
+        appointments: Some(vec![
+            at(NOW - 7200, NOW - 3600, "Vorbei"),
+            at(NOW - 600, NOW + 600, "Laeuft"),
+            at(NOW + 3600, NOW + 7200, "Kommt"),
+        ]),
+        out_of_office: None,
+    });
+    let conf = |subject: &str, expires: u64| Meeting {
+        subject: subject.into(),
+        focus: format!("sip:x@y;gruu;opaque=app:conf:focus:id:{subject}"),
+        conference_id: subject.into(),
+        expires: Some(expires),
+        demo: false,
+        join_url: None,
+    };
+    ui.state.apply(AppEvent::Meetings(vec![
+        conf("Abgelaufen", NOW - 86_400),
+        conf("Gueltig", NOW + 86_400),
+    ]));
+    let mut h = harness(ui, (420.0, 760.0));
+    h.run();
+    button(&h, "Besprechungen").click();
+    h.run();
+    // From now on: what runs and what comes, not what ended.
+    assert!(h.query_by_label_contains("Vorbei").is_none());
+    assert!(h.query_by_label_contains("Laeuft").is_some());
+    assert!(h.query_by_label_contains("Kommt").is_some());
+    // The server's conferences: folded, expired ones left out.
+    assert!(h.query_by_label_contains("Gueltig").is_none());
+    h.get_by_label_contains("Meine Besprechungen (1)").click();
+    h.run();
+    assert!(h.query_all_by_label_contains("Gueltig").next().is_some());
+    assert!(h.query_by_label_contains("Abgelaufen").is_none());
+}
+
+#[test]
+fn an_unreachable_exchange_calendar_is_named() {
+    let mut ui = online();
+    ui.state.apply(AppEvent::CalendarUnavailable);
+    let mut h = harness(ui, (420.0, 760.0));
+    h.run();
+    button(&h, "Besprechungen").click();
+    h.run();
+    assert!(h
+        .query_by_label_contains("Exchange-Kalender nicht erreichbar")
+        .is_some());
 }
