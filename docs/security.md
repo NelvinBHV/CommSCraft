@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-29 · **Change:** minor (telephony is no goal)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (model downloads)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -113,6 +113,15 @@ This page lists the rules every crate follows and how each is enforced. The gene
 - **Media:** SRTP only (`AES_CM_128_HMAC_SHA1_80`, K-SR-1); no unencrypted RTP fallback. A server that provisions encryption as not supported (`DoNotSupport`) cannot switch it off: calls stay encrypted (and may fail) and the user is told; plain RTP only after the user's explicit `--allow-unencrypted-media` in the command-line client, the desktop client has no such switch (issue #212).
 - **Logging:** headers that carry secrets (`Authorization`, `Proxy-Authorization`, `gssapi-data`,
   web tickets, SDP `a=crypto`) are redacted before anything is logged.
+- **Model downloads (setup assistant):** the only connection outside the Skype for Business
+  servers. Made only after the user's confirmation, to `huggingface.co` and its CDN (`*.hf.co`)
+  – other hosts and plain HTTP are refused, also as redirects (at most five) –, with the
+  system's trust store and no certificate exception. Each file has a size and SHA-256 fixed in
+  the manifest of the release at a pinned repository revision; the body may not exceed the size,
+  the response head is bounded, and a file is used only after both match (a mismatch deletes
+  it). The model is moved into place only when all its files passed (`net::download`,
+  `client::models`). The model files are then parsed by tract within the size limits of the
+  manifest.
 - **Dependency advisories (issue #147):** the CI job `advisories` checks every crate in
   `Cargo.lock` against the RustSec database (`cargo audit --deny warnings`, pinned version),
   unmaintained and unsound crates included. The native FFmpeg, ALSA and Kerberos libraries are

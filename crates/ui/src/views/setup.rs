@@ -1,0 +1,142 @@
+//! The setup assistant for the local models (owner decision of 2026-11-30): at the first start
+//! and after a release with new model revisions it lists the functions that compute on this
+//! device, each with its model, size, licence and source; downloads only what the user chose
+//! and confirmed, shows the progress, and can be cancelled (the partial files stay for later).
+
+use crate::app::{CommsUi, UiIntent};
+use crate::model::{ModelFunction, ModelStatus};
+use crate::theme::{self, Palette};
+use egui::RichText;
+
+/// "1,5 GB" / "1.5 GB" from bytes.
+pub fn size_text(bytes: u64, german: bool) -> String {
+    let gb = bytes as f64 / 1e9;
+    let s = if gb >= 1.0 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{:.0} MB", bytes as f64 / 1e6)
+    };
+    if german {
+        s.replace('.', ",")
+    } else {
+        s
+    }
+}
+
+pub fn assistant(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
+    if !app.setup_open {
+        return;
+    }
+    let t = app.t;
+    let german = t.setup_install.starts_with("Herunter");
+    let models = app.state.models.clone();
+    let running = models
+        .iter()
+        .any(|m| matches!(m.status, ModelStatus::Downloading { .. }));
+    let width = (ctx.content_rect().width() - 60.0).clamp(260.0, 560.0);
+    let mut close = false;
+    egui::Modal::new(egui::Id::unique("model-setup")).show(ctx, |ui| {
+        ui.set_width(width);
+        ui.label(
+            RichText::new(t.setup_title)
+                .size(theme::text::HEADING)
+                .family(theme::bold())
+                .color(pal.ink),
+        );
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(t.setup_intro).color(pal.ink)).wrap());
+        ui.add_space(8.0);
+        for m in &models {
+            let what = match m.function {
+                ModelFunction::Captions => t.setup_captions,
+            };
+            let state = match &m.status {
+                ModelStatus::Missing => t.setup_missing.to_string(),
+                ModelStatus::Outdated => t.setup_outdated.to_string(),
+                ModelStatus::Current => t.setup_current.to_string(),
+                ModelStatus::Downloading { .. } => String::new(),
+                ModelStatus::Failed(e) => format!("{}: {e}", t.setup_failed),
+            };
+            ui.group(|ui| {
+                ui.set_width(ui.available_width());
+                let mut on = app.setup_choice.contains(&m.name);
+                let label = format!("{what} – {}", size_text(m.size, german));
+                let pickable = !running && m.status != ModelStatus::Current;
+                if ui
+                    .add_enabled(pickable, egui::Checkbox::new(&mut on, label))
+                    .changed()
+                {
+                    if on {
+                        app.setup_choice.insert(m.name.clone());
+                    } else {
+                        app.setup_choice.remove(&m.name);
+                    }
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {}: {} · {}: {}",
+                        state, t.setup_licence, m.licence, t.setup_source, m.source
+                    ))
+                    .size(theme::text::SMALL)
+                    .color(pal.muted),
+                );
+                if let ModelStatus::Downloading { file, done, total } = &m.status {
+                    let f = if *total > 0 {
+                        *done as f32 / *total as f32
+                    } else {
+                        0.0
+                    };
+                    ui.add(egui::ProgressBar::new(f).show_percentage().text(format!(
+                        "{file} – {} / {}",
+                        size_text(*done, german),
+                        size_text(*total, german)
+                    )));
+                }
+                if matches!(m.status, ModelStatus::Current | ModelStatus::Outdated)
+                    && !running
+                    && ui.small_button(t.setup_remove).clicked()
+                {
+                    app.emit(UiIntent::RemoveModel(m.name.clone()));
+                }
+            });
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(t.setup_later_hint)
+                .size(theme::text::SMALL)
+                .color(pal.muted),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if running {
+                if ui.button(t.setup_cancel).clicked() {
+                    app.emit(UiIntent::CancelModels);
+                }
+            } else {
+                let chosen: Vec<String> = models
+                    .iter()
+                    .filter(|m| app.setup_choice.contains(&m.name))
+                    .filter(|m| m.status != ModelStatus::Current)
+                    .map(|m| m.name.clone())
+                    .collect();
+                if ui
+                    .add_enabled(!chosen.is_empty(), egui::Button::new(t.setup_install))
+                    .clicked()
+                {
+                    app.emit(UiIntent::InstallModels(chosen));
+                }
+                let done = models.iter().all(|m| m.status == ModelStatus::Current);
+                if ui
+                    .button(if done { t.setup_close } else { t.setup_later })
+                    .clicked()
+                {
+                    close = true;
+                }
+            }
+        });
+    });
+    if close {
+        app.setup_open = false;
+        app.emit(UiIntent::SetupSeen);
+    }
+}

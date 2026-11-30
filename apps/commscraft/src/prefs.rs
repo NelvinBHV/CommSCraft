@@ -129,6 +129,11 @@ pub fn parse(text: &str) -> Prefs {
             }
             "auto_gain" => p.auto_gain = v == "true",
             "captions" => p.captions = v == "true",
+            "models_seen" => {
+                if let Ok(n) = v.parse::<u32>() {
+                    p.models_seen = n.min(1_000_000);
+                }
+            }
             "video_effect" => {
                 if let Ok(n) = v.parse::<u8>() {
                     p.video_effect = n.min(2);
@@ -226,6 +231,7 @@ pub fn format(p: &Prefs) -> String {
         p.noise_suppression.min(3)
     ));
     out.push_str(&format!("video_effect={}\n", p.video_effect.min(2)));
+    out.push_str(&format!("models_seen={}\n", p.models_seen));
     if !p.video_background.is_empty() && !p.video_background.chars().any(char::is_control) {
         out.push_str(&format!("video_background={}\n", p.video_background));
     }
@@ -449,6 +455,7 @@ mod tests {
         p.auto_gain = true;
         p.video_effect = 2;
         p.captions = true;
+        p.models_seen = 1;
         p.video_background = "/home/mara/Bilder/Büro hell.jpg".into();
         p.favorites.insert("group:Projekt Nord".into());
         let back = parse(&format(&p));

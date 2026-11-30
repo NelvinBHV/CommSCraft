@@ -2033,3 +2033,71 @@ fn live_captions_are_switched_on_in_the_call_and_shown() {
     h.run();
     assert!(h.state().ui.state.captions.is_empty());
 }
+
+#[test]
+fn the_setup_assistant_offers_and_installs_the_local_models() {
+    use commscraft_ui::model::{ModelFunction, ModelInfo, ModelStatus};
+    let mut ui = CommsUi::new(Lang::De, 0);
+    ui.apply(AppEvent::Models(vec![ModelInfo {
+        name: "whisper".into(),
+        function: ModelFunction::Captions,
+        size: 1_528_291_481,
+        licence: "Apache-2.0".into(),
+        source: "https://huggingface.co/onnx-community/whisper-small".into(),
+        status: ModelStatus::Missing,
+    }]));
+    ui.open_setup();
+    let mut h = harness(ui, BIG);
+    h.run();
+    assert!(h
+        .query_by_label_contains("Einrichtung: Funktionen auf diesem Gerät")
+        .is_some());
+    // Preselected (missing), with its size; nothing is downloaded before the confirmation.
+    assert!(h
+        .query_by_label_contains("Live-Untertitel – 1,5 GB")
+        .is_some());
+    assert!(!h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::InstallModels(_))));
+    h.get_by_label("Herunterladen und einrichten").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::InstallModels(n) if n == &vec!["whisper".to_string()])));
+    // Progress, cancellable.
+    h.state_mut().ui.apply(AppEvent::ModelStatus {
+        name: "whisper".into(),
+        status: ModelStatus::Downloading {
+            file: "encoder_model.onnx".into(),
+            done: 500_000_000,
+            total: 1_528_291_481,
+        },
+    });
+    h.run();
+    assert!(h.query_by_label_contains("encoder_model.onnx").is_some());
+    h.get_by_label("Abbrechen").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::CancelModels)));
+    // Done: closing marks the offer as seen.
+    h.state_mut().ui.apply(AppEvent::ModelStatus {
+        name: "whisper".into(),
+        status: ModelStatus::Current,
+    });
+    h.run();
+    h.get_by_label("Schließen").click();
+    h.run();
+    assert!(!h.state().ui.setup_open());
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::SetupSeen)));
+}

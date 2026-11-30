@@ -663,6 +663,40 @@ pub struct VideoFrame {
     pub seq: u64,
 }
 
+/// What a local model is for (the setup assistant's rows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelFunction {
+    Captions,
+}
+
+/// Where a local model stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelStatus {
+    Missing,
+    /// Installed at an older revision: this release offers an update.
+    Outdated,
+    Current,
+    /// Being downloaded: the file and the bytes of the whole model.
+    Downloading {
+        file: String,
+        done: u64,
+        total: u64,
+    },
+    Failed(String),
+}
+
+/// A local model of this release (from its manifest).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub name: String,
+    pub function: ModelFunction,
+    /// Download size in bytes.
+    pub size: u64,
+    pub licence: String,
+    pub source: String,
+    pub status: ModelStatus,
+}
+
 /// A message found by the local search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageHit {
@@ -882,6 +916,15 @@ pub enum AppEvent {
         id: u32,
         muted: bool,
     },
+    /// The local models of this release and where they stand (setup assistant).
+    Models(Vec<ModelInfo>),
+    /// A model's status changed (download progress, done, failed).
+    ModelStatus {
+        name: String,
+        status: ModelStatus,
+    },
+    /// The model downloads ended (done, failed or cancelled).
+    ModelsDone,
     /// A caption of what the other side said (MCE-04, computed on this device).
     Caption {
         id: u32,
@@ -1102,6 +1145,8 @@ pub struct AppState {
     pub calls: Vec<Call>,
     /// The running calls' latest figures by call ID (MCE-03).
     pub call_quality: BTreeMap<u32, CallQuality>,
+    /// The local models of this release (setup assistant).
+    pub models: Vec<ModelInfo>,
     /// The latest captions per call (a few lines), or why there are none (MCE-04).
     pub captions: BTreeMap<u32, Result<VecDeque<String>, String>>,
     pub call_history: VecDeque<CallRecord>,
@@ -1153,6 +1198,7 @@ impl Default for AppState {
             calls: Vec::new(),
             call_quality: BTreeMap::new(),
             captions: BTreeMap::new(),
+            models: Vec::new(),
             call_history: VecDeque::new(),
             meetings: Vec::new(),
             invitations: Vec::new(),
@@ -1823,6 +1869,25 @@ impl AppState {
             AppEvent::CallHeld { id, held } => {
                 if let Some(c) = self.calls.iter_mut().find(|c| c.id == id) {
                     c.held = held;
+                }
+            }
+            AppEvent::Models(list) => {
+                self.models = list.into_iter().take(16).collect();
+            }
+            AppEvent::ModelsDone => {}
+            AppEvent::ModelStatus { name, status } => {
+                if let Some(m) = self.models.iter_mut().find(|m| m.name == name) {
+                    m.status = match status {
+                        ModelStatus::Failed(e) => ModelStatus::Failed(clean(&e, 300, false)),
+                        ModelStatus::Downloading { file, done, total } => {
+                            ModelStatus::Downloading {
+                                file: clean(&file, 120, false),
+                                done: done.min(total),
+                                total,
+                            }
+                        }
+                        s => s,
+                    };
                 }
             }
             AppEvent::Caption { id, text } => {

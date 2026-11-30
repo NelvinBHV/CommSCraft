@@ -36,6 +36,13 @@ pub enum UiIntent {
     OpenRecordings,
     /// Ask the desktop's file chooser for a background picture for the camera.
     ChooseBackground,
+    /// Download, check and install these local models (setup assistant; the user confirmed).
+    InstallModels(Vec<String>),
+    /// Stop the running model downloads (the partial files stay for later).
+    CancelModels,
+    RemoveModel(String),
+    /// The setup assistant was closed: this manifest's offer is done.
+    SetupSeen,
     /// High priority for the messages of a conversation from now on (`Priority: urgent`).
     SetUrgent {
         key: ConvKey,
@@ -350,6 +357,8 @@ pub struct Prefs {
     /// `video_background` (a PNG or JPEG the user chose).
     pub video_effect: u8,
     pub video_background: String,
+    /// The manifest version of local models the setup assistant last offered (0: never).
+    pub models_seen: u32,
     /// Live captions of the other side in calls (MCE-04, computed on this device).
     pub captions: bool,
     /// Conversations from people outside the own domain who are not contacts are declined.
@@ -437,6 +446,7 @@ impl Default for Prefs {
             auto_gain: false,
             video_effect: 0,
             video_background: String::new(),
+            models_seen: 0,
             captions: false,
             block_strangers: false,
             show_my_picture: true,
@@ -661,6 +671,9 @@ pub struct CommsUi {
     pub raise_conversations_at: Option<f64>,
     pub(crate) options_page: usize,
     pub(crate) prefs_draft: Option<Prefs>,
+    /// The setup assistant is open, and the models chosen in it.
+    pub(crate) setup_open: bool,
+    pub(crate) setup_choice: BTreeSet<String>,
     pub(crate) card: Option<String>,
     /// Where the docked contact card was put last (moved along with the main window).
     pub(crate) card_dock: Option<egui::Pos2>,
@@ -753,6 +766,8 @@ impl CommsUi {
             raise_conversations_at: None,
             options_page: 0,
             prefs_draft: None,
+            setup_open: false,
+            setup_choice: BTreeSet::new(),
             card: None,
             card_dock: None,
             participants_open: BTreeSet::new(),
@@ -778,6 +793,28 @@ impl CommsUi {
     }
 
     /// Puts text into the global search (as typed by the user).
+    /// Opens the setup assistant for the local models; the missing and outdated ones are
+    /// preselected.
+    pub fn open_setup(&mut self) {
+        self.setup_open = true;
+        self.setup_choice = self
+            .state
+            .models
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m.status,
+                    crate::model::ModelStatus::Missing | crate::model::ModelStatus::Outdated
+                )
+            })
+            .map(|m| m.name.clone())
+            .collect();
+    }
+
+    pub fn setup_open(&self) -> bool {
+        self.setup_open
+    }
+
     /// A background picture the file chooser returned: into the open options (applied with OK);
     /// `false` when the options are not open (the caller then sets the preferences itself).
     pub fn background_chosen(&mut self, path: &str) -> bool {
@@ -1282,6 +1319,7 @@ impl CommsUi {
             Connection::SignedOut | Connection::Connecting | Connection::Failed(_)
         ) && !self.demo;
         views::signin::trust_dialog(self, ctx, &pal);
+        views::setup::assistant(self, ctx, &pal);
         if signed_out {
             self.windows.clear();
             views::shell::statusbar(self, ui, &pal);

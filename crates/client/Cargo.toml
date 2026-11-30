@@ -41,6 +41,8 @@ commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 sonora = "0.3.0"
 commscraft-video-effects = { path = "../video-effects" }
 commscraft-captions = { path = "../captions" }
+serde_json = "1.0.149"
+sha2.workspace = true
 commscraft-screen-capture = { path = "../screen-capture" }
 commscraft-video-wayland = { path = "../video-wayland" }
 # The kernel's sandbox (Landlock) for the video window process.

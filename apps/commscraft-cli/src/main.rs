@@ -52,6 +52,9 @@ const USAGE: &str =
 sign-in   signs in once, fetches provisioning, prints a summary and signs out.
 presence  signs in, reads the contact list, queries the presence of up to N contacts (default 50)
           once, optionally sets the own state for the time of the session (--set-status), signs out.
+models [list|install [NAME …]|remove NAME]  the local models (live captions …): downloaded
+             from their official source at the revision this release names, every file checked
+             (SHA-256), kept in ~/.local/share/CommSCraft/models/ – no sign-in needed.
 interactive  signs in and stays signed in: contacts with live presence, own state, several
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
@@ -4920,6 +4923,16 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
         std::process::exit(video_window::helper_main(std::env::args().skip(2)));
     }
+    if std::env::args().nth(1).as_deref() == Some("models") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(match models_command(&args) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                2
+            }
+        });
+    }
     if std::env::args().nth(1).as_deref() == Some("audio-check") {
         let code = match audio_check() {
             Ok(()) => 0,
@@ -5264,5 +5277,72 @@ mod tests {
         assert!(!auto_follow("sip:900123@contoso.com", me));
         assert!(!auto_follow("sip:0049-40-123@contoso.com", me));
         assert!(auto_follow("sip:room42@contoso.com", me));
+    }
+}
+
+/// `commscraft-cli models [list | install [NAME …] | remove NAME]`: the local models of this
+/// release (setup assistant on the command line). `install` downloads from the model's official
+/// source at the manifest's revision and checks every file; without a name all missing or
+/// outdated ones.
+fn models_command(args: &[String]) -> Result<(), String> {
+    use commscraft_client::models::{self, Status};
+    let root = models::root().ok_or("no data directory")?;
+    match args.first().map(String::as_str) {
+        None | Some("list") => {
+            println!("local models in {}:", root.display());
+            for m in models::MODELS {
+                println!(
+                    "  {:<10} {:?} – {:.1} GB – {:?} – {} @ {} ({})",
+                    m.name,
+                    m.function,
+                    m.size() as f64 / 1e9,
+                    models::status_in(&root, m),
+                    m.repo,
+                    m.revision.get(..8).unwrap_or(m.revision),
+                    m.licence
+                );
+            }
+            Ok(())
+        }
+        Some("install") => {
+            let chosen: Vec<&models::Model> = if args.len() > 1 {
+                args.iter()
+                    .skip(1)
+                    .map(|n| models::model(n).ok_or(format!("no model {n}")))
+                    .collect::<Result<_, _>>()?
+            } else {
+                models::MODELS
+                    .iter()
+                    .filter(|m| models::status_in(&root, m) != Status::Current)
+                    .collect()
+            };
+            let tls = commscraft_net::TlsClient::new(None).map_err(|e| e.to_string())?;
+            let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+            for m in chosen {
+                println!("{}: {} from {} …", m.name, m.size(), m.source_url());
+                let mut shown = 0u64;
+                models::install_in(&tls, &root, m, &ua, &mut |file, done, total| {
+                    let pct = done.saturating_mul(100) / total.max(1);
+                    if pct >= shown + 5 {
+                        shown = pct;
+                        println!("  {pct:>3} % ({file})");
+                    }
+                    true
+                })
+                .map_err(|e| format!("{}: {e}", m.name))?;
+                println!("{}: installed and checked", m.name);
+            }
+            Ok(())
+        }
+        Some("remove") => {
+            let name = args.get(1).ok_or("models remove NAME")?;
+            let m = models::model(name).ok_or(format!("no model {name}"))?;
+            models::remove_in(&root, m).map_err(|e| e.to_string())?;
+            println!("{name}: removed");
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "unknown: {other} (models list | install [NAME …] | remove NAME)"
+        )),
     }
 }

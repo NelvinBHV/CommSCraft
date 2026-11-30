@@ -134,6 +134,32 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     if let Some(p) = app.prefs_draft.as_mut() {
                         voice_options(t, ui, pal, p);
                     }
+                    // The local models (captions …) and the setup assistant.
+                    let german = t.setup_install.starts_with("Herunter");
+                    let models = app.state.models.clone();
+                    let mut open = false;
+                    group(ui, pal, t.opt_models, |ui| {
+                        for m in &models {
+                            let state = match &m.status {
+                                crate::model::ModelStatus::Current => t.setup_current,
+                                crate::model::ModelStatus::Outdated => t.setup_outdated,
+                                crate::model::ModelStatus::Downloading { .. } => "…",
+                                crate::model::ModelStatus::Failed(_) => t.setup_failed,
+                                crate::model::ModelStatus::Missing => t.setup_missing,
+                            };
+                            let what = match m.function {
+                                crate::model::ModelFunction::Captions => t.setup_captions,
+                            };
+                            ui.label(format!(
+                                "{what} ({}): {state}",
+                                crate::views::setup::size_text(m.size, german)
+                            ));
+                        }
+                        open = ui.button(t.opt_models_manage).clicked();
+                    });
+                    if open {
+                        app.open_setup();
+                    }
                 }
                 if page == 9 {
                     video_background(app, ui, pal);
