@@ -307,6 +307,8 @@ pub(crate) struct DesktopApp {
         std::sync::mpsc::Sender<AppEvent>,
         std::sync::mpsc::Receiver<AppEvent>,
     ),
+    /// The calls' transcripts (consent of all, owner decisions of 2026-12-01).
+    transcripts: std::collections::BTreeMap<u32, Transcript>,
     /// Stops the running model downloads (setup assistant).
     model_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The background picture the file chooser returned (#249).
@@ -514,6 +516,18 @@ impl DesktopApp {
             UiIntent::FocusMain => return root(egui::ViewportCommand::Focus),
             UiIntent::OpenRecordings => {
                 desktop::open_recordings();
+                return;
+            }
+            UiIntent::Transcript { call, on } => {
+                if on {
+                    self.transcript_ask(call);
+                } else if let Some(change) = self
+                    .transcripts
+                    .get_mut(&call)
+                    .and_then(|t| t.consent.end())
+                {
+                    self.transcript_change(call, change);
+                }
                 return;
             }
             UiIntent::InstallModels(names) => {
@@ -924,6 +938,7 @@ impl DesktopApp {
             | UiIntent::Minimize
             | UiIntent::OpenRecordings
             | UiIntent::ChooseBackground
+            | UiIntent::Transcript { .. }
             | UiIntent::InstallModels(_)
             | UiIntent::CancelModels
             | UiIntent::RemoveModel(_)
@@ -1167,6 +1182,7 @@ impl DesktopApp {
                 self.wants_window = true;
             }
             let signed_in = matches!(e, AppEvent::SignedIn(_));
+            self.transcript_event(&e);
             self.ui.apply(e);
             if signed_in {
                 self.after_sign_in();
@@ -1442,6 +1458,7 @@ fn main() {
             audio_test: std::sync::mpsc::channel(),
             background_pick: std::sync::mpsc::channel(),
             model_cancel: None,
+            transcripts: std::collections::BTreeMap::new(),
             camera_asked: false,
             preview: None,
             shot_since: None,
@@ -1541,6 +1558,286 @@ impl eframe::App for Shell {
     /// its surface any more.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         commscraft_wayland_activation::global().forget();
+    }
+}
+
+/// A name for the transcript: an address without "sip:" when no display name is known.
+fn plain_name(s: &str) -> String {
+    s.strip_prefix("sip:").unwrap_or(s).to_string()
+}
+
+/// A call's transcript: whom it belongs to, the consent, the file once it runs.
+struct Transcript {
+    key: commscraft_ui::model::ConvKey,
+    consent: commscraft_client::transcript::Consent,
+    writer: Option<commscraft_client::transcript::Writer>,
+    /// The captions were off before (switched off again when it ends).
+    captions_were_off: bool,
+}
+
+impl DesktopApp {
+    /// The other participants of a call's conversation (addresses).
+    fn transcript_others(&self, key: commscraft_ui::model::ConvKey) -> Vec<String> {
+        let me = self.ui.state.me.uri.to_ascii_lowercase();
+        let Some(c) = self.ui.state.conversation(key) else {
+            return Vec::new();
+        };
+        let mut others: Vec<String> = c
+            .participants
+            .iter()
+            .map(|p| p.uri.clone())
+            .filter(|u| u.to_ascii_lowercase() != me)
+            .collect();
+        if others.is_empty() {
+            others.extend(c.peer.clone());
+        }
+        others
+    }
+
+    fn names(&self, uris: &std::collections::BTreeSet<String>) -> Vec<String> {
+        uris.iter()
+            .map(|u| self.ui.state.name_of(&format!("sip:{u}")))
+            .collect()
+    }
+
+    /// Asks everyone in the call's chat; captions are switched on for it.
+    fn transcript_ask(&mut self, call: u32) {
+        use commscraft_client::transcript::{request_text, Consent};
+        if self
+            .transcripts
+            .get(&call)
+            .is_some_and(|t| !t.consent.over())
+        {
+            return;
+        }
+        let Some(key) = self
+            .ui
+            .state
+            .calls
+            .iter()
+            .find(|c| c.id == call)
+            .and_then(|c| self.ui.state.conversation_of_call(c))
+        else {
+            return;
+        };
+        let others = self.transcript_others(key);
+        if others.is_empty() {
+            return;
+        }
+        let me = self.ui.state.name_of(&self.ui.state.me.uri.clone());
+        self.handle(UiIntent::SendMessage {
+            key,
+            text: request_text(&me),
+        });
+        let consent = Consent::new(others.iter().map(String::as_str));
+        let captions_were_off = !commscraft_client::captions::enabled();
+        commscraft_client::captions::set_enabled(true);
+        self.transcripts.insert(
+            call,
+            Transcript {
+                key,
+                consent,
+                writer: None,
+                captions_were_off,
+            },
+        );
+        self.transcript_status(call);
+    }
+
+    /// The interface's view of a transcript.
+    fn transcript_status(&mut self, call: u32) {
+        use commscraft_client::transcript::State;
+        use commscraft_ui::model::TranscriptStatus as T;
+        let Some(t) = self.transcripts.get(&call) else {
+            return;
+        };
+        let status = match t.consent.state() {
+            State::Asking { missing } => T::Asking(self.names(missing)),
+            State::Recording => T::Recording,
+            State::Paused { missing } => T::Paused(self.names(missing)),
+            State::Declined { by } => T::Declined(self.ui.state.name_of(&format!("sip:{by}"))),
+            State::Stopped { by } => T::Stopped(self.ui.state.name_of(&format!("sip:{by}"))),
+            State::Ended => return,
+        };
+        self.ui.apply(AppEvent::Transcript { id: call, status });
+    }
+
+    /// Acts on a change of consent: start, pause or end the file, tell the chat.
+    fn transcript_change(&mut self, call: u32, change: commscraft_client::transcript::Change) {
+        use commscraft_client::transcript::{self as tr, Change};
+        let Some(t) = self.transcripts.get_mut(&call) else {
+            return;
+        };
+        let key = t.key;
+        match change {
+            Change::Start => {
+                if t.writer.is_none() {
+                    let title = self
+                        .ui
+                        .state
+                        .conversation(key)
+                        .map(|c| plain_name(&c.title))
+                        .unwrap_or_default();
+                    match tr::folder()
+                        .ok_or_else(|| std::io::Error::other("no home folder"))
+                        .and_then(|d| {
+                            tr::Writer::create(&d, &title, self.ui.now, self.ui.utc_offset)
+                        }) {
+                        Ok(w) => t.writer = Some(w),
+                        Err(e) => {
+                            self.ui.apply(AppEvent::Transcript {
+                                id: call,
+                                status: commscraft_ui::model::TranscriptStatus::Failed(
+                                    e.to_string(),
+                                ),
+                            });
+                            return;
+                        }
+                    }
+                }
+                commscraft_client::captions::set_own(true);
+                self.handle(UiIntent::SendMessage {
+                    key,
+                    text: tr::started_text().to_string(),
+                });
+                self.transcript_status(call);
+            }
+            Change::Pause => {
+                commscraft_client::captions::set_own(false);
+                self.transcript_status(call);
+            }
+            Change::End { discard } => {
+                commscraft_client::captions::set_own(false);
+                let writer = t.writer.take();
+                if t.captions_were_off && !self.ui.prefs.captions {
+                    commscraft_client::captions::set_enabled(false);
+                }
+                let saved = writer.map(|w| w.finish(discard));
+                self.handle(UiIntent::SendMessage {
+                    key,
+                    text: if discard {
+                        tr::discarded_text()
+                    } else {
+                        tr::ended_text()
+                    }
+                    .to_string(),
+                });
+                match saved {
+                    Some(Ok(Some(path))) => self.ui.apply(AppEvent::Transcript {
+                        id: call,
+                        status: commscraft_ui::model::TranscriptStatus::Saved(
+                            path.display().to_string(),
+                        ),
+                    }),
+                    Some(Err(e)) => self.ui.apply(AppEvent::Transcript {
+                        id: call,
+                        status: commscraft_ui::model::TranscriptStatus::Failed(e.to_string()),
+                    }),
+                    _ => self.transcript_status(call),
+                }
+            }
+        }
+    }
+
+    /// Chat answers, participants and captions for the running transcripts.
+    fn transcript_event(&mut self, e: &AppEvent) {
+        if self.transcripts.is_empty() {
+            return;
+        }
+        let mut changes = Vec::new();
+        match e {
+            AppEvent::Text {
+                session,
+                sender,
+                text,
+                ..
+            } => {
+                let key = self.ui.state.key_of_session(*session);
+                let from = sender.clone().or_else(|| {
+                    key.and_then(|k| self.ui.state.conversation(k))
+                        .and_then(|c| c.peer.clone())
+                });
+                for (call, t) in self.transcripts.iter_mut() {
+                    if Some(t.key) == key {
+                        if let Some(c) = from.as_deref().and_then(|f| t.consent.on_message(f, text))
+                        {
+                            changes.push((*call, c));
+                        }
+                    }
+                }
+            }
+            AppEvent::Participants { session, .. } => {
+                if let Some(key) = self.ui.state.key_of_session(*session) {
+                    let calls: Vec<u32> = self
+                        .transcripts
+                        .iter()
+                        .filter(|(_, t)| t.key == key)
+                        .map(|(c, _)| *c)
+                        .collect();
+                    // The participants as the event names them (applied right after).
+                    if let AppEvent::Participants { participants, .. } = e {
+                        let me = self.ui.state.me.uri.to_ascii_lowercase();
+                        let others: Vec<String> = participants
+                            .iter()
+                            .map(|p| p.uri.clone())
+                            .filter(|u| u.to_ascii_lowercase() != me)
+                            .collect();
+                        for call in calls {
+                            if let Some(t) = self.transcripts.get_mut(&call) {
+                                if let Some(c) =
+                                    t.consent.on_participants(others.iter().map(String::as_str))
+                                {
+                                    changes.push((call, c));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            AppEvent::Caption { id, text } | AppEvent::OwnCaption { id, text } => {
+                let own = matches!(e, AppEvent::OwnCaption { .. });
+                let speaker = if own {
+                    "ich".to_string()
+                } else {
+                    self.ui
+                        .state
+                        .calls
+                        .iter()
+                        .find(|c| c.id == *id)
+                        .map(|c| {
+                            if c.conference.is_some() {
+                                "Teilnehmer".to_string()
+                            } else {
+                                plain_name(&self.ui.state.name_of(&c.peer))
+                            }
+                        })
+                        .unwrap_or_default()
+                };
+                let (now, off) = (self.ui.now, self.ui.utc_offset);
+                if let Some(t) = self.transcripts.get_mut(id) {
+                    if t.consent.recording() {
+                        if let Some(w) = t.writer.as_mut() {
+                            // The caption without its translation line.
+                            let line = text.split("\n» ").next().unwrap_or(text);
+                            if let Err(err) = w.line(now, off, &speaker, line) {
+                                eprintln!("transcript: {err}");
+                            }
+                        }
+                    }
+                }
+            }
+            AppEvent::CallEnded { id, .. } => {
+                if let Some(c) = self.transcripts.get_mut(id).and_then(|t| t.consent.end()) {
+                    changes.push((*id, c));
+                }
+            }
+            _ => {}
+        }
+        for (call, c) in changes {
+            self.transcript_change(call, c);
+        }
+        self.transcripts
+            .retain(|_, t| !t.consent.over() || t.writer.is_some());
     }
 }
 

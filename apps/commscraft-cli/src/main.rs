@@ -2836,6 +2836,8 @@ fn interactive(
                     println!("* [media {id}] the other side left the media session")
                 }
                 calls::FromMedia::Caption(id, Ok(text)) => println!("* [captions {id}] {text}"),
+                // The own microphone is transcribed only for the desktop client's transcript.
+                calls::FromMedia::OwnCaption(..) => {}
                 calls::FromMedia::Caption(id, Err(e)) => {
                     println!("* [captions {id}] not available: {e}")
                 }

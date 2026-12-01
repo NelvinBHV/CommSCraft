@@ -36,6 +36,11 @@ pub enum UiIntent {
     OpenRecordings,
     /// Ask the desktop's file chooser for a background picture for the camera.
     ChooseBackground,
+    /// Ask everyone for a transcript of this call (on), or end it (off).
+    Transcript {
+        call: u32,
+        on: bool,
+    },
     /// Download, check and install these local models (setup assistant; the user confirmed).
     InstallModels(Vec<String>),
     /// Stop the running model downloads (the partial files stay for later).

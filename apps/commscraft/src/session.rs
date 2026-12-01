@@ -3325,6 +3325,17 @@ impl Session {
                     }
                 }
             }
+            calls::FromMedia::OwnCaption(id, text) => {
+                if let Some(call) = self
+                    .media_of_call
+                    .iter()
+                    .find(|(_, m)| **m == id)
+                    .map(|(c, _)| *c)
+                {
+                    out.event(AppEvent::OwnCaption { id: call, text });
+                }
+                Vec::new()
+            }
             calls::FromMedia::Caption(id, c) => {
                 if let Some(call) = self
                     .media_of_call
