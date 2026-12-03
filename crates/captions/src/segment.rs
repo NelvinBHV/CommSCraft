@@ -1,10 +1,19 @@
 //! The call audio cut into utterances for the transcriber: speech is collected until a pause
-//! of [`PAUSE_MS`] or [`crate::MAX_SEGMENT_S`] seconds; silence alone gives nothing. Speech is
-//! told by its level against a slowly following noise floor (design – Whisper itself decides
-//! about speech once more).
+//! of [`PAUSE_MS`]; after [`SOFT_MAX_MS`] of it a short breath ([`BREATH_MS`]) is enough, and
+//! at [`HARD_MAX_MS`] it is cut anyway – so captions follow continuous talk within a few
+//! seconds (I-21) instead of waiting for the end of a long sentence. Silence alone gives
+//! nothing. Speech is told by its level against a slowly following noise floor (design –
+//! Whisper itself decides about speech once more).
 
 /// The pause that ends an utterance (design).
-pub const PAUSE_MS: usize = 700;
+pub const PAUSE_MS: usize = 500;
+/// From this length on, a short breath ends the utterance (design).
+pub const SOFT_MAX_MS: usize = 5000;
+/// The breath that ends a long utterance (design).
+pub const BREATH_MS: usize = 200;
+/// The longest utterance: cut here even while speech goes on (design; below the
+/// transcriber's [`crate::MAX_SEGMENT_S`]).
+pub const HARD_MAX_MS: usize = 8000;
 /// Speech shorter than this is dropped (a click, a cough; design).
 const MIN_SPEECH_MS: usize = 300;
 /// How much louder than the noise floor speech is (factor on the RMS; design).
@@ -67,8 +76,11 @@ impl Segmenter {
             self.pause_ms += ms;
             self.buf.extend_from_slice(&f);
         }
-        let full = self.buf.len() >= crate::MAX_SEGMENT_S * self.rate;
-        if (self.pause_ms >= PAUSE_MS || full) && !self.buf.is_empty() {
+        let len_ms = self.buf.len() * 1000 / self.rate;
+        let ended = self.pause_ms >= PAUSE_MS
+            || (len_ms >= SOFT_MAX_MS && self.pause_ms >= BREATH_MS)
+            || len_ms >= HARD_MAX_MS;
+        if ended && !self.buf.is_empty() {
             let enough = self.speech_ms >= MIN_SPEECH_MS;
             let out = std::mem::take(&mut self.buf);
             self.speech_ms = 0;

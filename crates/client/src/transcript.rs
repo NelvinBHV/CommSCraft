@@ -19,6 +19,25 @@ pub fn request_text(me: &str) -> String {
     )
 }
 
+/// In a meeting the consent is asked with a poll (owner request of 2026-12-03, I-23): its
+/// question and choices (German and English), and a short note into the chat.
+pub fn poll_question(me: &str) -> String {
+    format!("Mitschrift: Darf {me} dieses Meeting mitschreiben? / Transcript: may {me} keep a transcript of this meeting?")
+}
+
+pub fn poll_choices() -> Vec<String> {
+    vec!["Ja / Yes".into(), "Nein / No".into()]
+}
+
+pub fn poll_note(me: &str) -> String {
+    format!(
+        "{me} möchte eine Mitschrift anlegen – bitte in der Umfrage abstimmen; sie beginnt erst, wenn alle mit Ja gestimmt haben. / {me} would like to keep a transcript – please vote in the poll; it starts only when everyone voted yes."
+    )
+}
+
+/// Who declined or stopped when it was the poll (no name: polls count votes only).
+pub const BY_POLL: &str = "Umfrage / poll";
+
 pub fn started_text() -> &'static str {
     "Alle haben zugestimmt: die Mitschrift läuft. / Everyone agreed: the transcript is running."
 }
@@ -176,6 +195,26 @@ impl Consent {
             }
             Answer::Yes => None,
         }
+    }
+
+    /// The poll's counts (I-23): any "no" ends it; it runs once at least as many voted "yes" as
+    /// others are present (each person has one vote; a later joiner's vote raises the count).
+    pub fn on_poll(&mut self, yes: usize, no: usize) -> Option<Change> {
+        if self.over() {
+            return None;
+        }
+        if no > 0 {
+            self.state = if matches!(self.state, State::Asking { .. }) {
+                State::Declined { by: BY_POLL.into() }
+            } else {
+                State::Stopped { by: BY_POLL.into() }
+            };
+            return Some(Change::End { discard: true });
+        }
+        if yes >= self.present.len() {
+            self.agreed.extend(self.present.iter().cloned());
+        }
+        self.settle()
     }
 
     /// The participants but us, as they are now.
@@ -425,5 +464,33 @@ mod tests {
         assert!(w2.path.to_string_lossy().ends_with("-2.txt"));
         assert_eq!(w2.finish(true).unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    /// I-23: the poll decides – all yes starts, one no ends, a later joiner pauses until one
+    /// more yes comes.
+    #[test]
+    fn the_poll_decides_the_consent() {
+        let mut c = Consent::new(["sip:a@x", "sip:b@x"]);
+        assert_eq!(c.on_poll(1, 0), None);
+        assert!(matches!(c.state(), State::Asking { .. }));
+        assert_eq!(c.on_poll(2, 0), Some(Change::Start));
+        assert!(c.recording());
+        assert_eq!(
+            c.on_participants(["sip:a@x", "sip:b@x", "sip:c@x"]),
+            Some(Change::Pause)
+        );
+        assert_eq!(c.on_poll(3, 0), Some(Change::Start));
+        assert_eq!(c.on_poll(3, 1), Some(Change::End { discard: true }));
+        assert_eq!(c.state(), &State::Stopped { by: BY_POLL.into() });
+        // A no before the start declines.
+        let mut d = Consent::new(["sip:a@x"]);
+        assert_eq!(d.on_poll(0, 1), Some(Change::End { discard: true }));
+        assert!(matches!(d.state(), State::Declined { .. }));
+        assert_eq!(d.on_poll(5, 0), None);
     }
 }

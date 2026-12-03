@@ -11,7 +11,7 @@ application, a ranked work list, and nothing copied from Microsoft products.
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
 > blocks that pass offline tests and whose main flows also ran in the owner's private lab (53 crates,
-> 861 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> 863 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -80,8 +80,9 @@ The captions can be translated (German to English, English to German) with OPUS-
 University of Helsinki, also run by tract and set up by the assistant (about 0.6 GB per pair;
 call window More → translate captions; CLI `/translate off|en|de`; `tested-in-lab`). A
 **transcript** of the captions is saved only with the consent of all participants: CommSCraft
-asks in the call's chat, writes only while everyone present has answered "ja"/"yes" (someone
-joining later pauses it), "stopp"/"stop" from anyone ends it and discards the file; the
+asks in the call's chat – in a meeting with a poll –, writes only while everyone present has
+agreed (someone joining later pauses it), a "no" or "stopp"/"stop" from anyone ends it and
+discards the file; the
 captions of all speakers (the others and your own microphone) go with time and speaker to
 `Documents/CommSCraft` (call window More → Save a transcript; `tested-in-lab`).
 
