@@ -1738,7 +1738,8 @@ impl Session {
     ) -> (u32, Option<commscraft_call_media::BwmConfig>) {
         let id = self.next_media;
         self.next_media = self.next_media.wrapping_add(1).max(1);
-        let relay = self.engine.media_relay().and_then(calls::relay_from);
+        // No peer and no call: a meeting's audio (to its A/V conferencing server).
+        let relay = self.relay(peer.is_none() && offer_call.is_none());
         let enabled = self
             .services
             .as_ref()
@@ -1776,9 +1777,22 @@ impl Session {
     }
 
     /// A video stream (function 28; without a camera for a shared screen).
-    fn spawn_video(&mut self, bwm: Option<commscraft_call_media::BwmConfig>, camera: bool) -> u32 {
+    /// The media relay; for a meeting's media asked for IPv4 only (the A/V conferencing server
+    /// refuses IPv6 relayed candidates; lab 2026-12-03).
+    fn relay(&self, meeting: bool) -> Option<commscraft_call_media::Relay> {
+        let mut r = self.engine.media_relay().and_then(calls::relay_from)?;
+        r.ipv4_only = meeting;
+        Some(r)
+    }
+
+    fn spawn_video(
+        &mut self,
+        bwm: Option<commscraft_call_media::BwmConfig>,
+        camera: bool,
+        meeting: bool,
+    ) -> u32 {
         let vid = self.next_id();
-        let relay = self.engine.media_relay().and_then(calls::relay_from);
+        let relay = self.relay(meeting);
         let h = video_call::spawn(
             vid,
             self.local_ip,
@@ -2816,7 +2830,7 @@ impl Session {
                     self.v.conf_rdp_pending.insert(rid, session);
                 } else if self.v.screen_source.contains_key(&session) {
                     // A screen shared as video: a receive-only video stream.
-                    let vid = self.spawn_video(None, false);
+                    let vid = self.spawn_video(None, false, true);
                     self.v.conf_screen_pending.insert(vid, session);
                 } else {
                     out.notice(NoticeKind::Info, "nobody shares in this meeting right now");
@@ -2826,7 +2840,7 @@ impl Session {
             ToWorker::JoinMeetingVideo { session } => {
                 let (aid, bwm) = self.spawn_media_with_video(None, None);
                 self.pending_conf.insert(aid, session);
-                let vid = self.spawn_video(bwm, true);
+                let vid = self.spawn_video(bwm, true, true);
                 self.v.for_audio.insert(aid, vid);
                 Vec::new()
             }
@@ -2866,7 +2880,7 @@ impl Session {
             ToWorker::VideoCall { peer } => {
                 let (aid, bwm) = self.spawn_media_with_video(Some(&peer), None);
                 self.pending_out.insert(aid, peer);
-                let vid = self.spawn_video(bwm, true);
+                let vid = self.spawn_video(bwm, true, false);
                 self.v.for_audio.insert(aid, vid);
                 Vec::new()
             }
@@ -2876,7 +2890,7 @@ impl Session {
                 let (aid, bwm) = self.spawn_media_with_video(None, Some(call));
                 self.pending_in.insert(aid, call);
                 if video {
-                    let vid = self.spawn_video(bwm, true);
+                    let vid = self.spawn_video(bwm, true, false);
                     self.v.for_audio.insert(aid, vid);
                 } else {
                     out.notice(
@@ -2922,7 +2936,7 @@ impl Session {
                         self.v.pending_rdp.insert(rid, call);
                     }
                     Some(false) => {
-                        let vid = self.spawn_video(None, false);
+                        let vid = self.spawn_video(None, false, false);
                         self.v.pending_screen.insert(vid, call);
                     }
                     None => return Vec::new(),
@@ -2975,7 +2989,9 @@ impl Session {
                 } else if self.v.pending_add.values().any(|c| *c == id) {
                     Vec::new()
                 } else {
-                    let vid = self.spawn_video(None, true);
+                    // Video added to a meeting's audio goes to the conferencing server too.
+                    let meeting = self.conf_call.values().any(|c| *c == id);
+                    let vid = self.spawn_video(None, true, meeting);
                     self.v.pending_add.insert(vid, id);
                     out.event(AppEvent::CallVideo {
                         id,
@@ -4364,7 +4380,7 @@ impl Session {
                 if self.v.of_call.contains_key(&call) {
                     more.extend(self.engine.command(C::DeclineCallVideo { call }, t));
                 } else {
-                    let vid = self.spawn_video(None, true);
+                    let vid = self.spawn_video(None, true, false);
                     self.v.pending_accept.insert(vid, call);
                     out.event(AppEvent::CallVideo {
                         id: call,

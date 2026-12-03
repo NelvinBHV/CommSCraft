@@ -142,6 +142,7 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
         tcp_server: resolve(relay, relay.tcp_port),
         username,
         password,
+        ipv4_only: false,
     })
 }
 
