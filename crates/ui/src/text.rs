@@ -343,6 +343,7 @@ texts! {
     opt_sounds_body: "Klingeln, Hinweistöne und Wartemusik können zusätzlich mit COMMSCRAFT_RING, COMMSCRAFT_NOTIFY und COMMSCRAFT_HOLD_MUSIC durch eigene Dateien ersetzt werden.", "Ringing, alert sounds and music on hold can also be replaced by own files with COMMSCRAFT_RING, COMMSCRAFT_NOTIFY and COMMSCRAFT_HOLD_MUSIC.";
     opt_spelling: "Rechtschreibung beim Tippen prüfen", "Check spelling as I type";
     opt_close_to_tray: "Beim Schließen im Infobereich weiterlaufen", "Keep running in the notification area when closed";
+    opt_auto_sign_in: "Beim Start automatisch anmelden (Kennwort im Schlüsselbund)", "Sign in automatically at the start (password in the keyring)";
     tray_open: "CommSCraft öffnen", "Open CommSCraft";
     tray_mute: "Benachrichtigungen aus", "Turn off notifications";
     tray_quit: "CommSCraft beenden", "Quit CommSCraft";

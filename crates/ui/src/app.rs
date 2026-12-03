@@ -397,6 +397,9 @@ pub struct Prefs {
     /// Closing the main window keeps CommSCraft running in the notification area (where the
     /// desktop has one).
     pub close_to_tray: bool,
+    /// Sign in at the start when the keyring holds the password of the last address (as the
+    /// Windows client does; can be switched off).
+    pub auto_sign_in: bool,
     /// The look of our messages (sent formatted where the other side accepts it).
     pub im_bold: bool,
     pub im_italic: bool,
@@ -475,6 +478,7 @@ impl Default for Prefs {
             chat_text_size: 14.0,
             spell_check: true,
             close_to_tray: true,
+            auto_sign_in: true,
             im_bold: false,
             im_italic: false,
             im_underline: false,
@@ -962,6 +966,11 @@ impl CommsUi {
     /// Puts an address into the sign-in form (the last one used).
     pub fn set_sign_in_address(&mut self, address: &str) {
         self.sign_in.address = address.chars().take(256).collect();
+    }
+
+    /// Ticks "keep the password" (the keyring already holds it).
+    pub fn set_sign_in_remember(&mut self, on: bool) {
+        self.sign_in.remember = on;
     }
 
     /// The viewport of a window of its own (screenshots).

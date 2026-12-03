@@ -8,6 +8,9 @@ use crate::views::chats::normalise_address;
 use crate::widgets;
 use egui::{RichText, Ui, Vec2};
 
+/// The hint of the password field while the keyring holds the password.
+const STORED_DOTS: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
+
 pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     let busy = app.state.connection == Connection::Connecting;
@@ -27,6 +30,10 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                         );
                         ui.label(RichText::new(t.sign_in_body).color(pal.muted));
                         ui.add_space(10.0);
+                        // A stored password shows as dots in the empty field.
+                        let stored = app.stored_password_for.is_some()
+                            && app.stored_password_for.as_deref()
+                                == normalise_address(&app.sign_in.address).as_deref();
                         let f = &mut app.sign_in;
                         field(
                             ui,
@@ -55,8 +62,15 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                             false,
                             busy,
                         );
-                        let pw_id =
-                            field(ui, pal, t.sign_in_password, &mut f.password, "", true, busy);
+                        let pw_id = field(
+                            ui,
+                            pal,
+                            t.sign_in_password,
+                            &mut f.password,
+                            if stored { STORED_DOTS } else { "" },
+                            true,
+                            busy,
+                        );
                         field(
                             ui,
                             pal,
