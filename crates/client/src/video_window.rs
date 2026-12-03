@@ -394,7 +394,7 @@ fn readable_paths(profile: Profile) -> Vec<String> {
 /// [`readable_paths`], full access only to the `devices` given (the decoder's GPU), no other
 /// file access, no TCP, no signals to processes and no abstract Unix sockets outside the
 /// sandbox. A kernel without Landlock leaves the process as it is; rules the kernel does not
-/// know make the sandbox partial (refused, T-47).
+/// know make the sandbox partial (refused: Linux 6.12 or newer is required).
 pub fn sandbox(
     profile: Profile,
     devices: &[std::path::PathBuf],
