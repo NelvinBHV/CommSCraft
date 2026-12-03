@@ -1168,6 +1168,40 @@ pub struct ContactPresence {
     pub exchange_photo: Option<ExchangePhoto>,
     /// Diagnosis: what the contactCard says about photos (type, form of `uri`, host), short.
     pub photo_note: Option<String>,
+    /// When the contact became unavailable (Unix seconds): the aggregateState's `lastActive`,
+    /// "the time, in UTC, that the user became unavailable for communications" ([MS-PRES]
+    /// v20250520 §2.2.2.7.1, p. 52); the Windows client shows "Offline 24 days" from it.
+    pub last_active: Option<u64>,
+}
+
+/// Unix seconds of an `xs:dateTime` in UTC as the presence documents carry it
+/// ("2008-01-11T19:06:03", optionally with fractions and "Z"; examples §4, p. 165).
+pub fn utc_seconds(s: &str) -> Option<u64> {
+    let s = s.trim().trim_end_matches('Z');
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let time = time.split('.').next()?;
+    let mut t = time.splitn(3, ':').map(|x| x.parse::<i64>().ok());
+    let (h, min, sec) = (t.next()??, t.next()??, t.next()??);
+    if !(1970..=9999).contains(&y)
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&day)
+        || !(0..24).contains(&h)
+        || !(0..60).contains(&min)
+        || !(0..=60).contains(&sec)
+    {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let yy = if m <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec).ok()
 }
 
 /// The Exchange photo source published in a contactCard: [MS-PRES] 20250520 §2.2.2.7.5,
@@ -1294,6 +1328,7 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
                 for st in cat.children_named("state") {
                     // The aggregateState is what the server computed for this watcher (PR-31).
                     if xsi_type(st) == Some("aggregateState") {
+                        p.last_active = st.attr("lastActive").and_then(utc_seconds);
                         p.availability = st
                             .child("availability")
                             .and_then(|a| a.text().trim().parse().ok());

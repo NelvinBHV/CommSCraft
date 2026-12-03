@@ -283,12 +283,13 @@ impl Contact {
         }
     }
 
-    /// The name, or the address without `sip:` when there is none.
+    /// The name, or the address without `sip:` when there is none – never "sip:" (I-19: a
+    /// contact list may carry the address as the name).
     pub fn display_name(&self) -> &str {
         if self.name.trim().is_empty() {
             self.uri.strip_prefix("sip:").unwrap_or(&self.uri)
         } else {
-            &self.name
+            self.name.strip_prefix("sip:").unwrap_or(&self.name)
         }
     }
 
@@ -844,6 +845,11 @@ pub enum AppEvent {
     /// Results of a directory or address book search (shown separately, not kept as contacts).
     SearchResults(Vec<Contact>),
     /// The location a contact set (empty: none).
+    /// When a contact became unavailable (`lastActive`, Unix seconds; I-16).
+    LastActive {
+        uri: String,
+        at: Option<u64>,
+    },
     Location {
         uri: String,
         location: String,
@@ -1171,6 +1177,8 @@ pub struct AppState {
     pub me: Profile,
     pub contacts: BTreeMap<String, Contact>,
     pub search_results: Vec<Contact>,
+    /// When people became unavailable, by address in lower case (I-16; bounded).
+    pub last_active: BTreeMap<String, u64>,
     /// Display names learnt from the presence of people outside the contact list (callers,
     /// meeting participants), by address in lower case (bounded; I-19).
     pub known_names: BTreeMap<String, String>,
@@ -1229,6 +1237,7 @@ impl Default for AppState {
             me: Profile::default(),
             contacts: BTreeMap::new(),
             search_results: Vec::new(),
+            last_active: BTreeMap::new(),
             known_names: BTreeMap::new(),
             conversations: Vec::new(),
             calls: Vec::new(),
@@ -1580,6 +1589,14 @@ impl AppState {
                 self.contacts.retain(|_, c| c.source != Source::ContactList);
                 for c in list.into_iter().take(MAX_CONTACTS) {
                     let mut c = c.cleaned();
+                    // A list entry named only by its address (Exchange's contact list stores
+                    // "sip:…" as the name) keeps the name the presence brought (I-19).
+                    let bare = c.uri.strip_prefix("sip:").unwrap_or(&c.uri).to_string();
+                    if c.name.trim().is_empty() || c.name == bare || c.name == c.uri {
+                        if let Some(n) = self.known_names.get(&c.uri.to_ascii_lowercase()) {
+                            c.name.clone_from(n);
+                        }
+                    }
                     if c.presence == Presence::Unknown {
                         if let Some((p, n)) = presence.get(&c.uri) {
                             c.presence = *p;
@@ -1664,6 +1681,21 @@ impl AppState {
                         self.me.presence = p;
                     }
                     self.me.note = clean(&note, 1024, false);
+                }
+            }
+            AppEvent::LastActive { uri, at } => {
+                let key = uri.to_ascii_lowercase();
+                match at {
+                    Some(t)
+                        if self.last_active.len() < MAX_CONTACTS
+                            || self.last_active.contains_key(&key) =>
+                    {
+                        self.last_active.insert(key, t);
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.last_active.remove(&key);
+                    }
                 }
             }
             AppEvent::Location { uri, location } => {

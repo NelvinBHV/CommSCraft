@@ -745,6 +745,62 @@ impl Texts {
         self.lang
     }
 
+    /// The status as the Windows client shows it with its duration: "Offline 24 Tage",
+    /// "Abwesend 20 Min." – for offline and away contacts whose `lastActive` is known (I-16).
+    pub fn presence_since(&self, p: Presence, since: Option<u64>, now: u64) -> String {
+        let name = self.presence(p);
+        let Some(since) = since.filter(|s| *s <= now) else {
+            return name.to_string();
+        };
+        if !matches!(p, Presence::Offline | Presence::Away | Presence::OffWork) {
+            return name.to_string();
+        }
+        let secs = now - since;
+        let de = self.lang == Lang::De;
+        let (n, unit) = if secs >= 86_400 {
+            let n = secs / 86_400;
+            (
+                n,
+                if de {
+                    if n == 1 {
+                        "Tag"
+                    } else {
+                        "Tage"
+                    }
+                } else if n == 1 {
+                    "day"
+                } else {
+                    "days"
+                },
+            )
+        } else if secs >= 3600 {
+            let n = secs / 3600;
+            (
+                n,
+                if de {
+                    "Std."
+                } else if n == 1 {
+                    "hour"
+                } else {
+                    "hours"
+                },
+            )
+        } else {
+            let n = (secs / 60).max(1);
+            (
+                n,
+                if de {
+                    "Min."
+                } else if n == 1 {
+                    "min"
+                } else {
+                    "mins"
+                },
+            )
+        };
+        format!("{name} {n} {unit}")
+    }
+
     pub fn presence(&self, p: Presence) -> &'static str {
         let de = self.lang == Lang::De;
         match p {

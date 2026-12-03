@@ -3800,6 +3800,10 @@ impl Session {
                         _ => {}
                     }
                 }
+                out.event(AppEvent::LastActive {
+                    uri: p.uri.clone(),
+                    at: p.last_active,
+                });
                 out.event(AppEvent::Location {
                     uri: p.uri.clone(),
                     location: p.location.clone().unwrap_or_default(),

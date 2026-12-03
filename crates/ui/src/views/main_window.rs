@@ -1093,10 +1093,20 @@ fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> eg
                 .color(pal.ink),
         );
         if two_lines {
+            // With the time since the contact went offline or away (I-16), as the Windows
+            // client shows it.
+            let status = t.presence_since(
+                c.presence,
+                app.state
+                    .last_active
+                    .get(&c.uri.to_ascii_lowercase())
+                    .copied(),
+                app.now,
+            );
             let sub = if c.note.is_empty() {
-                format!(" – {}", t.presence(c.presence))
+                format!(" – {status}")
             } else {
-                format!(" – {} – {}", t.presence(c.presence), c.note)
+                format!(" – {status} – {}", c.note)
             };
             widgets::ellipsis(
                 ui,
