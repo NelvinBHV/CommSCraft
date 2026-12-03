@@ -247,7 +247,17 @@ impl Window {
     }
 
     pub fn open(title: &str) -> Result<Window, Error> {
-        let conn = Connection::connect_to_env().map_err(|e| Error::NoCompositor(e.to_string()))?;
+        Self::open_on(Self::connect()?, title)
+    }
+
+    /// The connection to the compositor, made ahead: a sandboxed caller connects before it
+    /// forbids itself new sockets (issue #315) and opens the window on it later.
+    pub fn connect() -> Result<Connection, Error> {
+        Connection::connect_to_env().map_err(|e| Error::NoCompositor(e.to_string()))
+    }
+
+    /// The window on a connection made with [`Window::connect`].
+    pub fn open_on(conn: Connection, title: &str) -> Result<Window, Error> {
         let (globals, mut queue) =
             registry_queue_init::<State>(&conn).map_err(|e| Error::NoCompositor(e.to_string()))?;
         let qh = queue.handle();

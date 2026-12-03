@@ -510,8 +510,14 @@ pub enum Profile {
     /// socket, nothing of the session's runtime directory.
     Embedded,
     /// A window of its own: the GPU devices, `/sys`, Unix sockets to the Wayland or X server and
-    /// the X authority file – but not the rest of the runtime directory.
+    /// the X authority file – but not the rest of the runtime directory. The CPU path, whose
+    /// window is an X (XWayland) window that connects anew on every size change.
     Window,
+    /// The GPU path in a Wayland session (issue #315): the connection to the compositor is made
+    /// before the sandbox; afterwards no socket can be opened or connected at all (no D-Bus, no
+    /// other service of the session), no abstract socket, no X authority – the GPU devices and
+    /// `/sys` only.
+    Surfaces,
 }
 
 impl Profile {
@@ -519,6 +525,7 @@ impl Profile {
     pub fn of_mode(mode: Option<&str>) -> Profile {
         match mode {
             Some(m) if m.starts_with("embed") => Profile::Embedded,
+            Some("gpu") if Window::in_wayland_session() => Profile::Surfaces,
             _ => Profile::Window,
         }
     }
@@ -541,6 +548,9 @@ fn readable_paths(profile: Profile) -> Vec<String> {
         .chain(PROC_READ.iter())
         .map(|p| p.to_string())
         .collect();
+    if profile == Profile::Surfaces {
+        readable.extend(SYS_READ.iter().map(|p| p.to_string()));
+    }
     if profile == Profile::Window {
         readable.extend(SYS_READ.iter().map(|p| p.to_string()));
         // Of the session: only the X authority file. The Wayland socket needs no file access
@@ -568,7 +578,7 @@ pub fn sandbox(profile: Profile) -> Result<Sandbox, landlock::RulesetError> {
     let read = AccessFs::from_read(abi);
     let readable = readable_paths(profile);
     let scopes = match profile {
-        Profile::Embedded => Scope::from_all(abi),
+        Profile::Embedded | Profile::Surfaces => Scope::from_all(abi),
         // X clients reach the server through an abstract socket first.
         Profile::Window => Scope::Signal.into(),
     };
@@ -579,7 +589,7 @@ pub fn sandbox(profile: Profile) -> Result<Sandbox, landlock::RulesetError> {
         .create()?
         .add_rules(path_beneath_rules(&readable, read))?
         .add_rules(path_beneath_rules(DEVICE_FILES, read | AccessFs::WriteFile))?;
-    let ruleset = if profile == Profile::Window {
+    let ruleset = if profile != Profile::Embedded {
         ruleset.add_rules(path_beneath_rules(DEVICES, AccessFs::from_all(abi)))?
     } else {
         ruleset
@@ -676,6 +686,13 @@ fn syscall_program(profile: Profile) -> Result<seccompiler::BpfProgram, String> 
             rules.insert(i64::from(libc::SYS_socket), Vec::new());
             rules.insert(i64::from(libc::SYS_socketpair), Vec::new());
         }
+        // GPU path: the compositor's connection exists already; no new socket and no
+        // connecting (issue #315).
+        Profile::Surfaces => {
+            rules.insert(i64::from(libc::SYS_socket), Vec::new());
+            rules.insert(i64::from(libc::SYS_socketpair), Vec::new());
+            rules.insert(i64::from(libc::SYS_connect), Vec::new());
+        }
         Profile::Window => {
             rules.insert(i64::from(libc::SYS_socket), vec![other_family]);
         }
@@ -699,8 +716,10 @@ pub fn syscall_filter(profile: Profile) -> Result<(), String> {
 }
 
 /// Whether the helper may decode with the confinement it got (issue #144): the messages to
-/// report, or why it refuses. The system call filter and Landlock are both required; a partial
-/// Landlock is taken; `allow_unconfined` (the user's explicit choice) takes anything.
+/// report, or why it refuses. The system call filter and the full Landlock are both required –
+/// a Landlock the kernel enforces only partly (before Linux 6.12) counts as missing (owner
+/// decision of 2026-12-03, issue #315); `allow_unconfined` (the user's explicit choice) takes
+/// anything.
 fn confinement(
     landlock: Result<Sandbox, String>,
     filter: Result<(), String>,
@@ -710,7 +729,9 @@ fn confinement(
     let mut missing = Vec::new();
     match landlock {
         Ok(Sandbox::Full) => {}
-        Ok(Sandbox::Partial) => notes.push("video window: sandbox only partly available".into()),
+        Ok(Sandbox::Partial) => missing.push(
+            "the sandbox is only partly available (Linux 6.12 or newer is needed)".to_string(),
+        ),
         Ok(Sandbox::None) => missing.push("no sandbox (kernel without Landlock)".to_string()),
         Err(e) => missing.push(format!("no sandbox ({})", clean_notice(&e))),
     }
@@ -739,7 +760,19 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     // The arguments are only strings; the profile follows from the mode (issue #207).
     let id = args.next().unwrap_or_default();
     let mode = args.next();
-    let profile = Profile::of_mode(mode.as_deref());
+    let mut profile = Profile::of_mode(mode.as_deref());
+    // The GPU path connects to the compositor before the sandbox forbids new sockets (issue
+    // #315); without a compositor it is the CPU path's profile.
+    let mut compositor = None;
+    if profile == Profile::Surfaces {
+        match Window::connect() {
+            Ok(c) => compositor = Some(c),
+            Err(e) => {
+                println!("no direct video window: {e:?}");
+                profile = Profile::Window;
+            }
+        }
+    }
     // Before any received video is read (issue #144: fail closed).
     let allow = std::env::var(UNCONFINED).is_ok_and(|v| v.trim() == "1");
     match confinement(
@@ -760,7 +793,7 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     if let Some(m) = mode.as_deref().filter(|m| m.starts_with("embed")) {
         return embed_main(m == "embed-raw");
     }
-    let mut surfaces = mode.as_deref() == Some("gpu") && Window::in_wayland_session();
+    let surfaces = profile == Profile::Surfaces;
     let mut decoder = match vf::init().and_then(|()| vf::Decoder::with_hardware(surfaces)) {
         Ok(d) => d,
         Err(e) => {
@@ -802,13 +835,14 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
                         println!("the video is now {}x{}", s.width, s.height);
                     }
                     size = (s.width, s.height);
-                    let shown = match surface_window.as_mut() {
-                        Some(w) => show_surface(w, s),
-                        None => Window::open(&title).and_then(|mut w| {
+                    let shown = match (surface_window.as_mut(), compositor.take()) {
+                        (Some(w), _) => show_surface(w, s),
+                        (None, Some(conn)) => Window::open_on(conn, &title).and_then(|mut w| {
                             let r = show_surface(&mut w, s);
                             surface_window = Some(w);
                             r
                         }),
+                        (None, None) => Err(WindowError::Closed),
                     };
                     match shown {
                         Ok(()) => {}
@@ -817,13 +851,19 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
                             surface_window = None;
                         }
                         Err(e) => {
-                            // The next pictures come through the copy, to the other window.
+                            // This process may open no other window (no new sockets): the
+                            // caller starts it again on the CPU path.
                             println!("no direct video window: {e:?}");
-                            surface_window = None;
-                            surfaces = false;
+                            return 2;
                         }
                     }
                     continue;
+                }
+                // The GPU path's sandbox allows no other window: pictures decoded on the CPU
+                // go to the CPU path, started anew by the caller (issue #315).
+                vf::Decoded::Picture(_) if profile == Profile::Surfaces => {
+                    println!("no GPU decoding for this video");
+                    return 2;
                 }
                 vf::Decoded::Picture(p) => p,
             };
@@ -1115,6 +1155,40 @@ mod tests {
         assert!(std::net::UdpSocket::bind("127.0.0.1:0").is_ok());
     }
 
+    /// Issue #315: on the GPU path the helper keeps the connection it made before the filter but
+    /// can neither open a new socket nor connect one it holds (no D-Bus, no other service).
+    #[test]
+    fn the_gpu_window_opens_and_connects_no_socket() {
+        let program = syscall_program(Profile::Surfaces).unwrap();
+        let dir = std::env::temp_dir().join(format!("cc-surfaces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let service = dir.join("service");
+        let _listener = std::os::unix::net::UnixListener::bind(&service).unwrap();
+        // Made before the filter, as the compositor's connection.
+        let held = std::os::unix::net::UnixDatagram::unbound().unwrap();
+        let path = service.clone();
+        let filtered = std::thread::spawn(move || {
+            seccompiler::apply_filter(&program).unwrap();
+            let new = std::os::unix::net::UnixStream::connect(&path);
+            let pair = std::os::unix::net::UnixStream::pair();
+            let reconnect = held.connect(&path);
+            let exec = std::process::Command::new("/bin/true").status();
+            (
+                new.is_err(),
+                pair.is_err(),
+                reconnect.is_err(),
+                exec.is_err(),
+            )
+        })
+        .join()
+        .unwrap();
+        assert_eq!(filtered, (true, true, true, true));
+        // This thread has no filter: the service is there.
+        assert!(std::os::unix::net::UnixStream::connect(&service).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Issue #207: the embedded helper may open no socket at all, not even a Unix socket.
     #[test]
     fn embedded_helper_gets_no_socket() {
@@ -1131,7 +1205,15 @@ mod tests {
         assert_eq!(filtered, (true, true, true));
         assert_eq!(Profile::of_mode(Some("embed")), Profile::Embedded);
         assert_eq!(Profile::of_mode(Some("embed-raw")), Profile::Embedded);
-        assert_eq!(Profile::of_mode(Some("gpu")), Profile::Window);
+        // The GPU path is the strict profile in a Wayland session (issue #315).
+        assert_eq!(
+            Profile::of_mode(Some("gpu")),
+            if Window::in_wayland_session() {
+                Profile::Surfaces
+            } else {
+                Profile::Window
+            }
+        );
         assert_eq!(Profile::of_mode(None), Profile::Window);
     }
 
@@ -1182,8 +1264,11 @@ mod tests {
         let ok = || Ok(());
         let no_filter = || Err("EINVAL".to_string());
         assert_eq!(confinement(Ok(Sandbox::Full), ok(), false), Ok(vec![]));
+        // A partial Landlock is not enough (issue #315); allowed by the user it is decoded.
+        let partial = confinement(Ok(Sandbox::Partial), ok(), false).unwrap_err();
+        assert!(partial.contains("6.12") && partial.contains(UNCONFINED));
         assert_eq!(
-            confinement(Ok(Sandbox::Partial), ok(), false).map(|n| n.len()),
+            confinement(Ok(Sandbox::Partial), ok(), true).map(|n| n.len()),
             Ok(1)
         );
         assert!(confinement(Ok(Sandbox::Full), no_filter(), false).is_err());

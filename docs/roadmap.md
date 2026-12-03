@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (faster captions, transcript consent by poll)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (video sandbox: no sockets on the GPU path, Linux 6.12 required)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
