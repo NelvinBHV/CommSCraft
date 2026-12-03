@@ -2182,3 +2182,62 @@ fn a_caller_outside_the_contacts_gets_the_name_from_the_presence() {
         "Petra Extern"
     );
 }
+
+/// I-16: offline and away contacts show how long, as the Windows client ("Offline 24 days").
+#[test]
+fn offline_since_is_shown_like_the_windows_client() {
+    use commscraft_ui::model::Presence;
+    let de = Lang::De.texts();
+    let en = Lang::En.texts();
+    let now = 1_800_000_000;
+    assert_eq!(
+        en.presence_since(Presence::Offline, Some(now - 24 * 86_400), now),
+        "Offline 24 days"
+    );
+    assert_eq!(
+        de.presence_since(Presence::Offline, Some(now - 86_400), now),
+        "Offline 1 Tag"
+    );
+    assert_eq!(
+        de.presence_since(Presence::Away, Some(now - 20 * 60), now),
+        "Abwesend 20 Min."
+    );
+    assert_eq!(
+        en.presence_since(Presence::Away, Some(now - 3 * 3600), now),
+        "Away 3 hours"
+    );
+    // Without a time, in the future, or for other states: the status alone.
+    assert_eq!(en.presence_since(Presence::Offline, None, now), "Offline");
+    assert_eq!(
+        en.presence_since(Presence::Offline, Some(now + 60), now),
+        "Offline"
+    );
+    assert_eq!(
+        en.presence_since(Presence::Available, Some(now - 600), now),
+        "Available"
+    );
+}
+
+/// I-19: a contact list that names a contact only by "sip:…" never shows "sip:", and the name
+/// the presence brought survives the next contact list.
+#[test]
+fn a_contact_listed_by_address_keeps_the_name_from_the_presence() {
+    use commscraft_ui::model::{Contact, Source};
+    let mut ui = online();
+    let uri = "sip:carol.x@beispiel.invalid";
+    let listed = || vec![Contact::new(uri, uri, Source::ContactList)];
+    ui.state.apply(AppEvent::Contacts(listed()));
+    assert_eq!(
+        ui.state.contacts[uri].display_name(),
+        "carol.x@beispiel.invalid"
+    );
+    ui.state.apply(AppEvent::Presence {
+        uri: uri.into(),
+        presence: None,
+        note: String::new(),
+        name: Some("Carol Xander".into()),
+    });
+    assert_eq!(ui.state.contacts[uri].display_name(), "Carol Xander");
+    ui.state.apply(AppEvent::Contacts(listed()));
+    assert_eq!(ui.state.contacts[uri].display_name(), "Carol Xander");
+}

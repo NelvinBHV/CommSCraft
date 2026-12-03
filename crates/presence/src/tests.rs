@@ -1181,3 +1181,26 @@ fn phone_state_publication_and_removal() {
     // Not with a hostile endpoint ID.
     assert!(publish_phone_state_body("sip:alice@contoso.com", "x\"y", None, [0, 0]).is_err());
 }
+
+/// I-16: `lastActive` of the aggregateState ([MS-PRES] v20250520 §2.2.2.7.1, p. 52; example
+/// "2008-01-11T19:06:03").
+#[test]
+fn last_active_of_the_aggregate_state() {
+    assert_eq!(utc_seconds("2008-01-11T19:06:03"), Some(1_200_078_363));
+    assert_eq!(utc_seconds("2008-01-11T19:06:03.250Z"), Some(1_200_078_363));
+    assert_eq!(utc_seconds("1970-01-01T00:00:00"), Some(0));
+    assert_eq!(utc_seconds("2026-12-03T12:00:00Z"), Some(1_796_299_200));
+    for bad in [
+        "",
+        "2008-13-01T00:00:00",
+        "2008-01-11 19:06:03",
+        "x-y-zT1:2:3",
+        "1969-12-31T23:59:59",
+    ] {
+        assert_eq!(utc_seconds(bad), None, "{bad}");
+    }
+    let doc = r#"<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:carol@contoso.com"><category name="state" instance="0" publishTime="2008-01-11T19:06:03"><state xmlns="http://schemas.microsoft.com/2006/09/sip/state" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="aggregateState" lastActive="2008-01-11T19:06:03"><availability>18500</availability></state></category></categories>"#;
+    let p = parse_categories(doc).unwrap();
+    assert_eq!(p.availability, Some(18500));
+    assert_eq!(p.last_active, Some(1_200_078_363));
+}

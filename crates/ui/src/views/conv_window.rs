@@ -2557,7 +2557,15 @@ fn card(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                             .color(pal.ink),
                     );
                     if let Some(c) = &c {
-                        ui.label(RichText::new(t.presence(c.presence)).color(pal.muted));
+                        let since = app
+                            .state
+                            .last_active
+                            .get(&c.uri.to_ascii_lowercase())
+                            .copied();
+                        ui.label(
+                            RichText::new(t.presence_since(c.presence, since, app.now))
+                                .color(pal.muted),
+                        );
                         if let Some(l) = app.state.location_of(&c.uri) {
                             ui.label(RichText::new(l).size(theme::text::SMALL).color(pal.muted));
                         }

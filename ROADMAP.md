@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (trust prompt as the Windows client, own phone state)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (offline since, contact names)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **858 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **861 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-03 | Offline and away contacts show for how long, as the Windows client ("Offline 24 days", "Away 20 mins"), from the aggregateState's `lastActive` ([MS-PRES] §2.2.2.7.1); contact lists that name contacts only by "sip:…" (Exchange) show the name from the presence and keep it across list updates, never "sip:" (`tested-in-lab`). Version 0.92.16-beta. |
 | 2026-12-03 | A server outside the SIP domain gets the sign-in only after the user agreed once in a prompt, as the Windows client asks – for servers named by Autodiscover and for Exchange addresses in colleagues' contact cards (no silent trust any more; earlier answers stay valid). While a call runs the own state shows "In a call" (phoneState, `on-the-phone`), in a meeting's audio `in-a-conference`; removed when the call ends (`tested-in-lab`). Version 0.92.15-beta. |
 | 2026-12-03 | Reports from production: the main window keeps its size across starts and when it opens again from the notification area; the camera preview in the options shows the background effect being chosen at once (calls change only with OK); the own display name comes from the own contact card instead of the address; people outside the contact list are shown with the name from their presence in calls and meetings, never with the address (`tested-in-lab`). Version 0.92.14-beta. |
 | 2026-12-03 | Local files and models hardened: model downloads, the trust file and the endpoint ID never write or read through symbolic links (new 0600 file renamed into place); a model download must finish within size / 50 KB/s + 5 min; installed models are checked against the manifest (size, then SHA-256 once per start) before they are parsed; the SRTCP index of a key never wraps (after 2^31 packets the key protects no more RTCP). Version 0.92.13-beta. |
