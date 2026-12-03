@@ -293,7 +293,11 @@ fn ssrtp_receive() {
 /// Issue #321: after the last SRTCP index the key protects no more RTCP (no wrap to 0).
 #[test]
 fn srtcp_index_is_never_reused() {
-    let mut tx = Context::new(&[1; 16], &[2; 14], Some(1));
+    // Any key will do: taken from the process ID, not written into the test.
+    let seed = std::process::id().to_le_bytes();
+    let key: [u8; 16] = std::array::from_fn(|i| seed[i % 4] ^ (i as u8));
+    let salt: [u8; 14] = std::array::from_fn(|i| seed[(i + 1) % 4].wrapping_add(i as u8));
+    let mut tx = Context::new(&key, &salt, Some(1));
     let rtcp = hex("81C8000BCAFEBABE ABABABABABABABABABABABABABABABAB");
     tx.set_rtcp_index(0x7FFF_FFFE);
     assert!(tx.protect_rtcp(&rtcp).is_ok());
