@@ -25,6 +25,10 @@ const K_TEXT: u8 = 5;
 const K_NOTICE: u8 = 6;
 const K_FAULT: u8 = 7;
 const K_CLOSE: u8 = 8;
+const K_STREAM_END: u8 = 9;
+const K_CONFIG: u8 = 10;
+/// The longest setting name and value (design).
+const MAX_SETTING: usize = 64;
 
 /// One plane of a picture: which of the message's descriptors holds it, where and how wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +60,16 @@ pub enum Message {
     Frame(FrameInfo, Vec<OwnedFd>),
     /// The receiver is done with a picture: its buffer may be used again.
     FrameRelease { id: u32 },
-    /// Audio samples (mono, 16 bit) at a rate.
-    Audio { rate: u32, samples: Vec<i16> },
+    /// Audio samples (mono, 16 bit) at a rate, of a numbered stream.
+    Audio {
+        stream: u8,
+        rate: u32,
+        samples: Vec<i16>,
+    },
+    /// A stream ends: what is still queued of it is dropped (issue #318).
+    StreamEnd { stream: u8 },
+    /// A setting of the helper (`language`, `translate` …; empty value: none).
+    Config { key: String, value: String },
     /// Text a helper produced (a caption, a translation), on a numbered stream.
     Text { stream: u8, text: String },
     /// Something to tell the user (bounded, cleaned by the receiver).
@@ -147,10 +159,15 @@ impl Message {
                 b.extend_from_slice(&id.to_be_bytes());
                 K_FRAME_RELEASE
             }
-            Message::Audio { rate, samples } => {
+            Message::Audio {
+                stream,
+                rate,
+                samples,
+            } => {
                 if samples.len() > MAX_SAMPLES || *rate == 0 || *rate > 192_000 {
                     return Err(Error::Protocol("audio bounds"));
                 }
+                b.push(*stream);
                 b.extend_from_slice(&rate.to_be_bytes());
                 for s in samples {
                     b.extend_from_slice(&s.to_be_bytes());
@@ -177,6 +194,19 @@ impl Message {
                 }
             }
             Message::Close => K_CLOSE,
+            Message::StreamEnd { stream } => {
+                b.push(*stream);
+                K_STREAM_END
+            }
+            Message::Config { key, value } => {
+                if key.is_empty() || key.len() > MAX_SETTING || value.len() > MAX_SETTING {
+                    return Err(Error::Protocol("setting bounds"));
+                }
+                b.push(key.len() as u8);
+                b.extend_from_slice(key.as_bytes());
+                b.extend_from_slice(value.as_bytes());
+                K_CONFIG
+            }
         };
         Ok((kind, b, fds))
     }
@@ -229,6 +259,7 @@ impl Message {
                 no_fds(Message::FrameRelease { id })
             }
             K_AUDIO => {
+                let stream = r.u8()?;
                 let rate = r.u32()?;
                 if rate == 0 || rate > 192_000 {
                     return Err(Error::Protocol("audio rate"));
@@ -243,7 +274,11 @@ impl Message {
                     .iter()
                     .map(|c| i16::from_be_bytes(*c))
                     .collect();
-                no_fds(Message::Audio { rate, samples })
+                no_fds(Message::Audio {
+                    stream,
+                    rate,
+                    samples,
+                })
             }
             K_TEXT => {
                 let stream = r.u8()?;
@@ -255,6 +290,23 @@ impl Message {
             K_CLOSE => {
                 r.end()?;
                 no_fds(Message::Close)
+            }
+            K_STREAM_END => {
+                let stream = r.u8()?;
+                r.end()?;
+                no_fds(Message::StreamEnd { stream })
+            }
+            K_CONFIG => {
+                let n = usize::from(r.u8()?);
+                if n == 0 || n > MAX_SETTING {
+                    return Err(Error::Protocol("setting"));
+                }
+                let key = text(r.take(n)?)?;
+                let value = text(r.rest())?;
+                if value.len() > MAX_SETTING {
+                    return Err(Error::Protocol("setting"));
+                }
+                no_fds(Message::Config { key, value })
             }
             _ => Err(Error::Protocol("unknown kind")),
         }

@@ -14,12 +14,26 @@ fn messages_round_trip() {
     a.send(&Message::FrameRelease { id: 7 }).unwrap();
     assert!(matches!(b.recv().unwrap(), Message::FrameRelease { id: 7 }));
     a.send(&Message::Audio {
+        stream: 3,
         rate: 16_000,
         samples: vec![1, -2, i16::MAX, i16::MIN],
     })
     .unwrap();
     assert!(
-        matches!(b.recv().unwrap(), Message::Audio { rate: 16_000, samples } if samples == [1, -2, i16::MAX, i16::MIN])
+        matches!(b.recv().unwrap(), Message::Audio { stream: 3, rate: 16_000, samples } if samples == [1, -2, i16::MAX, i16::MIN])
+    );
+    a.send(&Message::StreamEnd { stream: 3 }).unwrap();
+    assert!(matches!(
+        b.recv().unwrap(),
+        Message::StreamEnd { stream: 3 }
+    ));
+    a.send(&Message::Config {
+        key: "language".into(),
+        value: "de".into(),
+    })
+    .unwrap();
+    assert!(
+        matches!(b.recv().unwrap(), Message::Config { key, value } if key == "language" && value == "de")
     );
     a.send(&Message::Text {
         stream: 2,
@@ -114,7 +128,7 @@ fn hostile_messages_are_refused() {
     // Trailing bytes, odd audio, a huge picture.
     a.send_raw(3, &[0, 0, 0, 7, 9], &[]).unwrap();
     assert!(matches!(b.recv(), Err(Error::Protocol(_))));
-    a.send_raw(4, &[0, 0, 62, 128, 1], &[]).unwrap();
+    a.send_raw(4, &[0, 0, 0, 62, 128, 1], &[]).unwrap();
     assert!(matches!(b.recv(), Err(Error::Protocol(_))));
     let mut huge = Vec::new();
     for v in [1u32, 100_000, 8, 0] {
@@ -154,4 +168,21 @@ fn a_closed_channel_is_reported() {
     let (a, b) = Channel::pair().unwrap();
     drop(a);
     assert!(matches!(b.recv(), Err(Error::Closed)));
+}
+
+/// A full socket: `try_send` says so instead of waiting.
+#[test]
+fn try_send_does_not_wait() {
+    let (a, _b) = Channel::pair().unwrap();
+    let m = Message::Audio {
+        stream: 1,
+        rate: 16_000,
+        samples: vec![0; 8000],
+    };
+    let mut sent = 0;
+    while a.try_send(&m).unwrap() {
+        sent += 1;
+        assert!(sent < 10_000, "the socket never filled");
+    }
+    assert!(sent > 0);
 }

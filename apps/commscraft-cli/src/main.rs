@@ -4956,6 +4956,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
         std::process::exit(video_window::helper_main(std::env::args().skip(2)));
     }
+    // The sandboxed process of the local models (captions, translation).
+    if std::env::args().nth(1).as_deref() == Some(commscraft_client::infer::COMMAND) {
+        std::process::exit(commscraft_client::infer::helper_main());
+    }
     if std::env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(match models_command(&args) {

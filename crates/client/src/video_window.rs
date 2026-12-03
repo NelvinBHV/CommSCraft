@@ -342,6 +342,9 @@ pub enum Profile {
     /// The window: its connection to the compositor, made before the sandbox – no GPU, no
     /// decoder, no `/sys`.
     Present,
+    /// The local models (captions, translation): `/sys` and the models' directory to read, no
+    /// device, no window.
+    Infer,
 }
 
 impl Profile {
@@ -384,8 +387,17 @@ fn readable_paths(profile: Profile) -> Vec<String> {
         .chain(PROC_READ.iter())
         .map(|p| p.to_string())
         .collect();
-    if profile == Profile::Decode {
+    if profile == Profile::Decode || profile == Profile::Infer {
         readable.extend(SYS_READ.iter().map(|p| p.to_string()));
+    }
+    if profile == Profile::Infer {
+        // The installed models, and a directory given for diagnosis.
+        if let Some(root) = crate::models::root() {
+            readable.push(root.to_string_lossy().into_owned());
+        }
+        if let Some(d) = std::env::var_os("COMMSCRAFT_WHISPER_DIR") {
+            readable.push(d.to_string_lossy().into_owned());
+        }
     }
     readable
 }
@@ -561,6 +573,26 @@ fn confinement(
 }
 
 /// The helper process. Messages for the user go to standard output, one per line.
+/// Confines the model helper ([`crate::infer`]) before it reads a model file: `Err` with its
+/// exit code when it may not go on (fail closed, issue #144).
+pub fn confine_infer() -> Result<(), i32> {
+    let allow = std::env::var(UNCONFINED).is_ok_and(|v| v.trim() == "1");
+    match confinement(
+        sandbox(Profile::Infer, &[]).map_err(|e| e.to_string()),
+        syscall_filter(Profile::Infer),
+        allow,
+    ) {
+        Ok(notes) => {
+            notes.iter().for_each(|n| eprintln!("{n}"));
+            Ok(())
+        }
+        Err(refusal) => {
+            eprintln!("{refusal}");
+            Err(EXIT_UNCONFINED)
+        }
+    }
+}
+
 pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     // The arguments are only strings; the profile follows from the mode (issues #207, #315).
     let id = args.next().unwrap_or_default();
@@ -1374,5 +1406,23 @@ mod tests {
             "ok* signed out[2J"
         );
         assert_eq!(clean_notice(&"x".repeat(1000)).len(), MAX_NOTICE);
+    }
+
+    /// The model process reads the models and the system's files, never the rest of the home
+    /// directory, and the window and the embedded decoder never read the models.
+    #[test]
+    fn only_the_model_process_reads_the_models() {
+        let infer = readable_paths(Profile::Infer);
+        if let Some(root) = crate::models::root() {
+            let root = root.to_string_lossy().into_owned();
+            assert!(infer.contains(&root));
+            assert!(!readable_paths(Profile::Present).contains(&root));
+            assert!(!readable_paths(Profile::Embedded).contains(&root));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = home.to_string_lossy().into_owned();
+            assert!(!infer.contains(&home));
+        }
+        assert!(!readable_paths(Profile::Present).iter().any(|p| p == "/sys"));
     }
 }
