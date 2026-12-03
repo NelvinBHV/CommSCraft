@@ -400,6 +400,8 @@ pub struct Prefs {
     /// Sign in at the start when the keyring holds the password of the last address (as the
     /// Windows client does; can be switched off).
     pub auto_sign_in: bool,
+    /// The main window's size when it was last changed (points), restored at the start.
+    pub window_size: Option<[f32; 2]>,
     /// The look of our messages (sent formatted where the other side accepts it).
     pub im_bold: bool,
     pub im_italic: bool,
@@ -479,6 +481,7 @@ impl Default for Prefs {
             spell_check: true,
             close_to_tray: true,
             auto_sign_in: true,
+            window_size: None,
             im_bold: false,
             im_italic: false,
             im_underline: false,
@@ -869,6 +872,11 @@ impl CommsUi {
 
     /// While the options' video page is shown: the camera to preview (the chosen one; empty for
     /// the default). `None` otherwise – the preview stops.
+    /// The options as being edited (not yet confirmed), while the options are open.
+    pub fn prefs_draft(&self) -> Option<&Prefs> {
+        self.prefs_draft.as_ref()
+    }
+
     pub fn camera_preview_wanted(&self) -> Option<String> {
         let open = self.windows.contains(&Win::Options) && self.options_page == 9;
         open.then(|| {

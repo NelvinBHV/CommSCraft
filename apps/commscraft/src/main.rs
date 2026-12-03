@@ -47,6 +47,8 @@ struct Args {
     lang: Option<Lang>,
     view: View,
     size: (f32, f32),
+    /// `--size` was given (else the size kept from the last run is used).
+    size_given: bool,
     screenshot: Option<PathBuf>,
     screenshot_after: u64,
     ca_file: Option<PathBuf>,
@@ -61,6 +63,7 @@ fn parse_args() -> Result<Args, String> {
         lang: None,
         view: View::Contacts,
         size: (420.0, 760.0),
+        size_given: false,
         screenshot: None,
         screenshot_after: 0,
         ca_file: None,
@@ -100,6 +103,7 @@ fn parse_args() -> Result<Args, String> {
                     return Err("window size out of range".into());
                 }
                 a.size = (w, h);
+                a.size_given = true;
             }
             "--screenshot" => a.screenshot = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             "--screenshot-after" => {
@@ -304,6 +308,10 @@ fn spawn_tray_actions(rx: std::sync::mpsc::Receiver<tray::TrayEvent>, c: TrayCon
 
 pub(crate) struct DesktopApp {
     pub(crate) ui: CommsUi,
+    /// The main window's size changed and is not saved yet (since when); `None` also in demo
+    /// and screenshot runs, which keep nothing.
+    size_changed: Option<std::time::Instant>,
+    keeps_size: bool,
     lang: Lang,
     /// Screenshots to take, each with "close the window afterwards".
     /// Screenshots to take: file, close afterwards, the window (`None`: the main window).
@@ -364,6 +372,8 @@ pub(crate) struct DesktopApp {
     camera_asked: bool,
     /// The camera's live picture while the options' video page is open: (device, stream).
     preview: Option<(String, commscraft_client::video_call::Preview)>,
+    /// The effect and picture the preview was last given from the open options (I-14).
+    preview_effect: Option<(u8, String)>,
     /// In the background: something wants the window back (the icon, a notification, a call).
     wants_window: bool,
     /// Quit chosen in the icon's menu.
@@ -383,6 +393,16 @@ impl DesktopApp {
     /// The options' video page shows the chosen camera live (as the Windows client does): the
     /// preview runs while the page is open and starts anew when another camera is chosen.
     fn preview_tick(&mut self, ctx: &egui::Context) {
+        // The preview shows the effect being chosen at once, before OK (I-14); calls follow
+        // only the confirmed preferences.
+        let draft = self
+            .ui
+            .prefs_draft()
+            .map(|d| (d.video_effect, d.video_background.clone()));
+        if draft != self.preview_effect {
+            commscraft_video_effects::set_preview_effect(self.ui.prefs_draft().map(effect_of));
+            self.preview_effect = draft;
+        }
         let wanted = self.ui.camera_preview_wanted().map(|d| {
             if d.trim().is_empty() {
                 desktop::default_camera()
@@ -1206,9 +1226,41 @@ impl DesktopApp {
     }
 }
 
+impl DesktopApp {
+    /// Notes the main window's size and saves it once it stayed the same for two seconds (a
+    /// drag does not write the file on every frame; issue I-13).
+    fn keep_window_size(&mut self, ctx: &egui::Context) {
+        if !self.keeps_size {
+            return;
+        }
+        let Some(r) = ctx.input(|i| i.viewport().inner_rect) else {
+            return;
+        };
+        let now = [r.width().round(), r.height().round()];
+        if prefs::window_size(&format!("{}x{}", now[0], now[1])).is_some()
+            && self.ui.prefs.window_size != Some(now)
+        {
+            self.ui.prefs.window_size = Some(now);
+            self.size_changed = Some(std::time::Instant::now());
+        }
+        if self
+            .size_changed
+            .is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(2))
+        {
+            self.size_changed = None;
+            if let Err(e) = prefs::save(&self.ui.prefs) {
+                eprintln!("preferences: {e}");
+            }
+        } else if self.size_changed.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
+    }
+}
+
 impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.keep_window_size(&ctx);
         while let Ok(p) = self.background_pick.1.try_recv() {
             // Into the open options (applied with OK), else at once.
             let path = p.to_string_lossy().to_string();
@@ -1381,10 +1433,16 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // The size the window had when it was last changed (issue I-13), unless one is given or
+    // the run takes screenshots.
+    let size = (!args.size_given && args.screenshot.is_none() && !args.demo)
+        .then(|| prefs::load().window_size)
+        .flatten()
+        .unwrap_or([args.size.0, args.size.1]);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CommSCraft")
         .with_app_id("commscraft")
-        .with_inner_size([args.size.0, args.size.1])
+        .with_inner_size(size)
         .with_min_inner_size([340.0, 480.0]);
     if let Some((w, h, rgba)) = decode_png(ICON) {
         viewport = viewport.with_icon(egui::IconData {
@@ -1474,6 +1532,7 @@ fn main() {
             transcripts: std::collections::BTreeMap::new(),
             camera_asked: false,
             preview: None,
+            preview_effect: None,
             shot_since: None,
             worker: None,
             worker_done: false,
@@ -1493,6 +1552,8 @@ fn main() {
             background: false,
             wants_window: false,
             quit: false,
+            size_changed: None,
+            keeps_size: !quiet_desktop,
             tray_control: tray_control.clone(),
             notes_ui: notify::UiState {
                 last_frame_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1519,9 +1580,19 @@ fn main() {
     });
     loop {
         let (sh, make) = (shared.clone(), first.take());
+        // A window opened again from the notification area gets the size it last had.
+        let mut opts = options.clone();
+        if let Some(size) = shared
+            .borrow()
+            .as_ref()
+            .filter(|a| a.keeps_size)
+            .and_then(|a| a.ui.prefs.window_size)
+        {
+            opts.viewport = opts.viewport.with_inner_size(size);
+        }
         let result = eframe::run_native(
             "CommSCraft",
-            options.clone(),
+            opts,
             Box::new(move |cc| {
                 ctx_for(cc);
                 let mut slot = sh.borrow_mut();
@@ -1575,6 +1646,14 @@ impl eframe::App for Shell {
     /// its surface any more.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         commscraft_wayland_activation::global().forget();
+        // A size changed just before closing is kept too.
+        if let Some(app) = self.0.borrow_mut().as_mut() {
+            if app.size_changed.take().is_some() {
+                if let Err(e) = prefs::save(&app.ui.prefs) {
+                    eprintln!("preferences: {e}");
+                }
+            }
+        }
     }
 }
 
@@ -1963,8 +2042,13 @@ fn install_models(
 /// The camera's background from the preferences (#249); running calls and the preview follow.
 /// A picture that cannot be read falls back to blurring – the background stays hidden.
 fn apply_video_effect(p: &commscraft_ui::app::Prefs) {
-    use commscraft_video_effects::{load_background, set_effect, Effect};
-    let e = match p.video_effect {
+    commscraft_video_effects::set_effect(effect_of(p));
+}
+
+/// The camera effect the preferences ask for.
+fn effect_of(p: &commscraft_ui::app::Prefs) -> commscraft_video_effects::Effect {
+    use commscraft_video_effects::{load_background, Effect};
+    match p.video_effect {
         0 => Effect::Off,
         1 => Effect::Blur,
         _ if p.video_background.is_empty() => Effect::Blur,
@@ -1975,8 +2059,7 @@ fn apply_video_effect(p: &commscraft_ui::app::Prefs) {
                 Effect::Blur
             }
         },
-    };
-    set_effect(e);
+    }
 }
 
 /// The voice processing of the microphone from the preferences (MCE-01); running calls follow.

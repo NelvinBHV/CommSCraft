@@ -273,6 +273,7 @@ impl Worker {
                 repaint,
                 notes: notes.map(std::sync::Mutex::new),
                 connected: std::sync::atomic::AtomicBool::new(false),
+                peers: std::sync::Mutex::new(Vec::new()),
             };
             out.event(AppEvent::Connection(Connection::Connecting));
             // As the Windows client: a connection lost after the sign-in is built anew by
@@ -347,10 +348,21 @@ struct Out {
     notes: Option<std::sync::Mutex<crate::notify::WorkerNotes>>,
     /// The current sign-in got as far as `Connected` (a later loss is reconnected).
     connected: std::sync::atomic::AtomicBool,
+    /// People a call started with: their presence (and so their name) is fetched (I-19).
+    peers: std::sync::Mutex<Vec<String>>,
 }
 
 impl Out {
     fn event(&self, e: AppEvent) {
+        if let AppEvent::CallStarted { peer, .. } = &e {
+            if peer.starts_with("sip:") {
+                if let Ok(mut p) = self.peers.lock() {
+                    if p.len() < 64 {
+                        p.push(peer.clone());
+                    }
+                }
+            }
+        }
         if matches!(e, AppEvent::Connection(Connection::Connected)) {
             self.connected
                 .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3409,6 +3421,20 @@ impl Session {
                 }
             }
         }
+        // The presence of people a call started with, unless they are contacts with a name: it
+        // brings their name from the contact card (I-19; the subscription skips addresses
+        // already watched).
+        let peers: Vec<String> = out
+            .peers
+            .lock()
+            .map(|mut p| std::mem::take(&mut *p))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| self.contact_name(u).is_none())
+            .collect();
+        if !peers.is_empty() {
+            more.extend(self.engine.command(C::WatchPresence { uris: peers }, now()));
+        }
         if more.is_empty() {
             Ok(None)
         } else {
@@ -3647,6 +3673,19 @@ impl Session {
                     uri: p.uri.clone(),
                     location: p.location.clone().unwrap_or_default(),
                 });
+                // Our own name as the server publishes it in our contact card (I-18): until it
+                // comes, the address's user part stands in.
+                if p.uri == self.engine.aor() {
+                    if let Some(n) = p
+                        .display_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty() && *n != self.profile.name)
+                    {
+                        self.profile.name = n.to_string();
+                        out.event(AppEvent::OwnName(self.profile.name.clone()));
+                    }
+                }
                 out.event(AppEvent::Presence {
                     presence: p
                         .availability
@@ -3848,7 +3887,7 @@ impl Session {
                     .filter(|n| !n.trim().is_empty() && *n != self.profile.name)
                 {
                     self.profile.name = n;
-                    out.event(AppEvent::SignedIn(self.profile.clone()));
+                    out.event(AppEvent::OwnName(self.profile.name.clone()));
                 }
                 let others: Vec<String> = participants
                     .iter()

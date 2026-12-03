@@ -116,6 +116,26 @@ pub fn effect() -> Effect {
         .unwrap_or_default()
 }
 
+/// The effect the camera preview shows while the options are open and not yet confirmed
+/// (`None`: the preview shows the calls' effect). Calls never follow it (issue I-14).
+static PREVIEW: Mutex<Option<Effect>> = Mutex::new(None);
+
+pub fn set_preview_effect(e: Option<Effect>) {
+    if let Ok(mut g) = PREVIEW.lock() {
+        *g = e;
+    }
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The preview's effect: the one being chosen, else the calls' effect.
+pub fn preview_effect() -> Effect {
+    PREVIEW
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_else(effect)
+}
+
 type Plan = Arc<TypedRunnableModel>;
 
 /// The effects of one camera.
@@ -123,6 +143,8 @@ pub struct Effects {
     effect: Effect,
     generation: u32,
     follows: bool,
+    /// Follows the preview's effect instead of the calls' one.
+    preview: bool,
     plan: Option<Plan>,
     /// The smoothed mask (MASK_W × MASK_H, 0 background … 1 person).
     mask: Vec<f32>,
@@ -153,12 +175,22 @@ impl Effects {
         e
     }
 
-    /// Fixed effects (tests, previews).
+    /// The effects of the camera preview: what is being chosen in the options, before it is
+    /// confirmed (issue I-14).
+    pub fn for_preview() -> Self {
+        let mut e = Self::with(preview_effect());
+        e.follows = true;
+        e.preview = true;
+        e
+    }
+
+    /// Fixed effects (tests).
     pub fn with(effect: Effect) -> Self {
         Effects {
             effect,
             generation: GENERATION.load(Ordering::Relaxed),
             follows: false,
+            preview: false,
             plan: None,
             mask: Vec::new(),
             scaled: None,
@@ -173,7 +205,11 @@ impl Effects {
         let g = GENERATION.load(Ordering::Relaxed);
         if self.follows && g != self.generation {
             self.generation = g;
-            let e = effect();
+            let e = if self.preview {
+                preview_effect()
+            } else {
+                effect()
+            };
             if e != self.effect {
                 self.effect = e;
                 self.scaled = None;

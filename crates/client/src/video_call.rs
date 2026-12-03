@@ -892,8 +892,9 @@ pub fn start_preview(device: &str) -> Preview {
                     return;
                 }
             };
-            // The preview shows what would be sent: with the background effect (#249).
-            let mut effects = commscraft_video_effects::Effects::new();
+            // The preview shows what would be sent: with the background effect (#249), the one
+            // being chosen in the options already before it is confirmed (I-14).
+            let mut effects = commscraft_video_effects::Effects::for_preview();
             while !stop1.load(Ordering::Relaxed) {
                 let Ok(mut picture) = camera.next_picture() else {
                     continue;
