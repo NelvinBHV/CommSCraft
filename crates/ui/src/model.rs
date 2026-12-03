@@ -828,6 +828,8 @@ pub enum AppEvent {
     Connection(Connection),
     Capabilities(Capabilities),
     SignedIn(Profile),
+    /// Our own display name as the server knows it (contact card, conference roster).
+    OwnName(String),
     OwnPresence(Presence),
     /// The contact list (replaces the list's members, keeps other sources).
     Contacts(Vec<Contact>),
@@ -1169,6 +1171,9 @@ pub struct AppState {
     pub me: Profile,
     pub contacts: BTreeMap<String, Contact>,
     pub search_results: Vec<Contact>,
+    /// Display names learnt from the presence of people outside the contact list (callers,
+    /// meeting participants), by address in lower case (bounded; I-19).
+    pub known_names: BTreeMap<String, String>,
     pub conversations: Vec<Conversation>,
     pub calls: Vec<Call>,
     /// The running calls' latest figures by call ID (MCE-03).
@@ -1224,6 +1229,7 @@ impl Default for AppState {
             me: Profile::default(),
             contacts: BTreeMap::new(),
             search_results: Vec::new(),
+            known_names: BTreeMap::new(),
             conversations: Vec::new(),
             calls: Vec::new(),
             call_quality: BTreeMap::new(),
@@ -1319,9 +1325,14 @@ impl AppState {
         if uri == self.me.uri && !self.me.name.is_empty() {
             return self.me.name.clone();
         }
-        match self.contacts.get(uri) {
-            Some(c) => c.display_name().to_string(),
-            None => uri.strip_prefix("sip:").unwrap_or(uri).to_string(),
+        let bare = uri.strip_prefix("sip:").unwrap_or(uri);
+        match self.contacts.get(uri).map(Contact::display_name) {
+            Some(n) if n != bare && n != uri => n.to_string(),
+            _ => self
+                .known_names
+                .get(&uri.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_else(|| bare.to_string()),
         }
     }
 
@@ -1555,6 +1566,12 @@ impl AppState {
                 }
             }
             AppEvent::OwnPresence(p) => self.me.presence = p,
+            AppEvent::OwnName(n) => {
+                let n = label(&n);
+                if !n.trim().is_empty() {
+                    self.me.name = n;
+                }
+            }
             AppEvent::Contacts(list) => {
                 let mut presence: BTreeMap<String, (Presence, String)> = BTreeMap::new();
                 for (uri, c) in &self.contacts {
@@ -1599,13 +1616,37 @@ impl AppState {
                         .find(|k| k.eq_ignore_ascii_case(&uri))
                         .cloned()
                 };
+                let bare = uri.strip_prefix("sip:").unwrap_or(&uri).to_string();
+                // A name in the contact card titles conversations still named by the address
+                // – with or without "sip:" – also for people outside the contact list (I-19).
+                if let Some(n) = name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                    let n = label(n);
+                    if n != bare && n != uri {
+                        if self.known_names.len() < MAX_CONTACTS
+                            || self.known_names.contains_key(&uri.to_ascii_lowercase())
+                        {
+                            self.known_names.insert(uri.to_ascii_lowercase(), n.clone());
+                        }
+                        for conv in &mut self.conversations {
+                            if conv
+                                .peer
+                                .as_deref()
+                                .is_some_and(|p| p.eq_ignore_ascii_case(&uri))
+                                && (conv.title == bare || conv.title == uri)
+                            {
+                                conv.title.clone_from(&n);
+                            }
+                        }
+                    }
+                }
                 if let Some(c) = key.and_then(|k| self.contacts.get_mut(&k)) {
                     if let Some(p) = presence {
                         c.presence = p;
                     }
                     c.note = clean(&note, 1024, false);
                     if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
-                        if c.name.trim().is_empty() {
+                        // A contact listed under its address takes the name too.
+                        if c.name.trim().is_empty() || c.name == bare || c.name == uri {
                             c.name = label(&n);
                             // Conversations titled with the bare address take the name.
                             let bare = uri.strip_prefix("sip:").unwrap_or(&uri).to_string();

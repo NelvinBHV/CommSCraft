@@ -2155,3 +2155,30 @@ fn a_transcript_is_asked_for_and_its_state_shown() {
     h.run();
     assert!(h.query_by_label_contains("Mitschrift läuft").is_some());
 }
+
+/// I-19: a call with someone outside the contact list is shown with their name as soon as
+/// their presence brings it – not with the address.
+#[test]
+fn a_caller_outside_the_contacts_gets_the_name_from_the_presence() {
+    let mut ui = online();
+    let peer = "sip:petra.ext@beispiel.invalid";
+    ui.state.apply(AppEvent::CallStarted {
+        id: 9,
+        peer: peer.into(),
+        incoming: false,
+        at: NOW,
+    });
+    assert_eq!(ui.state.name_of(peer), "petra.ext@beispiel.invalid");
+    ui.state.apply(AppEvent::Presence {
+        uri: peer.into(),
+        presence: None,
+        note: String::new(),
+        name: Some("Petra Extern".into()),
+    });
+    assert_eq!(ui.state.name_of(peer), "Petra Extern");
+    // The address in another spelling finds the name too.
+    assert_eq!(
+        ui.state.name_of("sip:Petra.Ext@beispiel.invalid"),
+        "Petra Extern"
+    );
+}

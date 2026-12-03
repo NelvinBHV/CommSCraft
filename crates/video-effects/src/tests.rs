@@ -118,9 +118,13 @@ fn bad_background_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The effect settings are process-wide: the tests that change them run one after the other.
+static SETTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The process-wide setting is followed by `new` effects.
 #[test]
 fn the_setting_is_followed() {
+    let _g = SETTING.lock().unwrap_or_else(|e| e.into_inner());
     set_effect(Effect::Off);
     let mut e = Effects::new();
     let mut p = picture(64, 48);
@@ -128,4 +132,21 @@ fn the_setting_is_followed() {
     set_effect(Effect::Blur);
     assert_eq!(e.apply(64, 48, &mut p), Ok(true));
     set_effect(Effect::Off);
+}
+
+/// I-14: the preview shows the effect being chosen at once; calls keep the confirmed one.
+#[test]
+fn the_preview_shows_the_draft_and_calls_do_not() {
+    let _g = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    set_effect(Effect::Off);
+    set_preview_effect(None);
+    let mut call = Effects::new();
+    let mut preview = Effects::for_preview();
+    let mut p = picture(64, 48);
+    set_preview_effect(Some(Effect::Blur));
+    assert_eq!(call.apply(64, 48, &mut p), Ok(false));
+    assert_eq!(preview.apply(64, 48, &mut p), Ok(true));
+    // The options closed without OK: the preview goes back to the calls' effect.
+    set_preview_effect(None);
+    assert_eq!(preview.apply(64, 48, &mut p), Ok(false));
 }

@@ -78,6 +78,7 @@ pub fn parse(text: &str) -> Prefs {
             "away_group" => p.away_group = v == "true",
             "close_to_tray" => p.close_to_tray = v != "false",
             "auto_sign_in" => p.auto_sign_in = v != "false",
+            "window_size" => p.window_size = window_size(v),
             "show_location" => p.show_location = v != "false",
             // The location and the last ones used (printable, bounded).
             "location" if valid_location(v) => p.location = v.to_string(),
@@ -227,8 +228,18 @@ pub fn parse(text: &str) -> Prefs {
     p
 }
 
+/// A main window size "WxH" within what a screen can hold (points).
+pub fn window_size(v: &str) -> Option<[f32; 2]> {
+    let (w, h) = v.split_once('x')?;
+    let (w, h): (f32, f32) = (w.parse().ok()?, h.parse().ok()?);
+    ((340.0..=7680.0).contains(&w) && (480.0..=4320.0).contains(&h)).then_some([w, h])
+}
+
 pub fn format(p: &Prefs) -> String {
     let mut out = String::from("# CommSCraft desktop preferences (no chat content)\n");
+    if let Some([w, h]) = p.window_size {
+        out.push_str(&format!("window_size={}x{}\n", w.round(), h.round()));
+    }
     out.push_str(&format!("high_contrast={}\n", p.high_contrast));
     out.push_str(&format!("context_open={}\n", p.context_open));
     out.push_str(&format!("scale={}\n", p.scale));
@@ -417,6 +428,17 @@ pub fn save(p: &Prefs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_size_round_trip_and_bounds() {
+        assert_eq!(parse("").window_size, None);
+        let p = parse("window_size=900x700\n");
+        assert_eq!(p.window_size, Some([900.0, 700.0]));
+        assert_eq!(parse(&format(&p)).window_size, Some([900.0, 700.0]));
+        for bad in ["10x10", "99999x700", "900", "axb", "900x-1", "NaNx700"] {
+            assert_eq!(window_size(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn auto_sign_in_is_on_by_default_and_can_be_switched_off() {
