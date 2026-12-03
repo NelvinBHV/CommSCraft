@@ -1399,6 +1399,10 @@ fn main() {
             std::env::args().skip(2),
         ));
     }
+    // The sandboxed process of the local models (captions, translation).
+    if std::env::args().nth(1).as_deref() == Some(commscraft_client::infer::COMMAND) {
+        std::process::exit(commscraft_client::infer::helper_main());
+    }
     // Wayland only (owner decision of 2026-12-03): X11 is not supported.
     if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty()) {
         eprintln!("commscraft: CommSCraft needs a Wayland session (WAYLAND_DISPLAY is not set)");

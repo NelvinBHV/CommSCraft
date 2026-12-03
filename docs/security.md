@@ -125,7 +125,15 @@ This page lists the rules every crate follows and how each is enforced. The gene
   regular file, never through a symbolic link (issue #320). Before a model is parsed, its
   installed files are checked against the manifest – regular files of the listed size, then
   the SHA-256 once per program start – and a changed or damaged model is not loaded (issue
-  #316). The model files are then parsed by tract within the size limits of the manifest.
+  #316). The model files are then parsed by tract within the size limits of the manifest – for
+  captions and their translation not in the client but in a process of their own (`<client>
+  infer-captions`, `client::infer`): before it reads a model it confines itself with Landlock
+  (read only the system's files, `/sys` and the models' directory; no other file of the home
+  directory, no device, no TCP) and the seccomp filter (no socket, no program), fail closed like
+  the video helpers. It gets audio as numbered streams over a `commscraft-helper-ipc` channel and
+  sends back only bounded text; the client drops audio when the helper is behind, the helper
+  drops the queue of a stream that ended (issue #318) and ends with the client
+  (`PR_SET_PDEATHSIG`).
 - **Local state files:** the per-account trust file and the endpoint ID are written to a new
   0600 file that is renamed into place, never through a symbolic link, and read only as regular
   files; their directory is a real directory set to 0700 (issue #320).

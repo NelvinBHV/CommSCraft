@@ -107,7 +107,24 @@ impl Channel {
     pub fn send(&self, m: &Message) -> Result<(), Error> {
         let (kind, body, fds) = m.encode()?;
         let borrowed: Vec<BorrowedFd<'_>> = fds.iter().map(|f| f.as_fd()).collect();
-        self.send_raw(kind, &body, &borrowed)
+        self.send_flags(kind, &body, &borrowed, SendFlags::NOSIGNAL)
+    }
+
+    /// Sends a typed message without waiting: `Ok(false)` when the other end is behind and the
+    /// socket full (the message is not sent; a real-time sender drops it).
+    pub fn try_send(&self, m: &Message) -> Result<bool, Error> {
+        let (kind, body, fds) = m.encode()?;
+        let borrowed: Vec<BorrowedFd<'_>> = fds.iter().map(|f| f.as_fd()).collect();
+        match self.send_flags(
+            kind,
+            &body,
+            &borrowed,
+            SendFlags::NOSIGNAL | SendFlags::DONTWAIT,
+        ) {
+            Ok(()) => Ok(true),
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Receives a typed message.
@@ -117,6 +134,16 @@ impl Channel {
 
     /// Sends `body` and `fds` as one message of `kind`.
     pub fn send_raw(&self, kind: u8, body: &[u8], fds: &[BorrowedFd<'_>]) -> Result<(), Error> {
+        self.send_flags(kind, body, fds, SendFlags::NOSIGNAL)
+    }
+
+    fn send_flags(
+        &self,
+        kind: u8,
+        body: &[u8],
+        fds: &[BorrowedFd<'_>],
+        flags: SendFlags,
+    ) -> Result<(), Error> {
         if body.len() > MAX_BODY {
             return Err(Error::Protocol("body too large"));
         }
@@ -134,9 +161,9 @@ impl Channel {
         }
         let length = u32::try_from(body.len()).map_err(|_| Error::Protocol("body too large"))?;
         let count = u8::try_from(fds.len()).map_err(|_| Error::Protocol("descriptors"))?;
-        let flags = if memfd.is_some() { FLAG_MEMFD_BODY } else { 0 };
+        let body_flags = if memfd.is_some() { FLAG_MEMFD_BODY } else { 0 };
         let mut header = Vec::with_capacity(HEADER);
-        header.extend_from_slice(&[VERSION, kind, count, flags]);
+        header.extend_from_slice(&[VERSION, kind, count, body_flags]);
         header.extend_from_slice(&length.to_be_bytes());
         let inline: &[u8] = if memfd.is_some() { &[] } else { body };
         let iov = [IoSlice::new(&header), IoSlice::new(inline)];
@@ -145,7 +172,7 @@ impl Channel {
         if !all.is_empty() && !control.push(SendAncillaryMessage::ScmRights(&all)) {
             return Err(Error::Protocol("control data"));
         }
-        let sent = rustix::net::sendmsg(&self.socket, &iov, &mut control, SendFlags::NOSIGNAL)?;
+        let sent = rustix::net::sendmsg(&self.socket, &iov, &mut control, flags)?;
         if sent != HEADER + inline.len() {
             return Err(Error::Protocol("short send"));
         }
@@ -280,3 +307,10 @@ pub fn read_sealed(fd: &OwnedFd, length: usize) -> Result<Vec<u8>, Error> {
 
 #[cfg(test)]
 mod tests;
+
+/// A helper ends when the process that started it ends (`PR_SET_PDEATHSIG`), so no helper keeps
+/// working for a client that is gone. Called first thing in a helper.
+pub fn die_with_parent() -> Result<(), Error> {
+    rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
+    Ok(())
+}

@@ -13,6 +13,7 @@ pub mod captions;
 pub mod cues;
 pub mod directory;
 pub mod exchange;
+pub mod infer;
 pub mod meeting_content;
 pub mod models;
 pub mod photos;
