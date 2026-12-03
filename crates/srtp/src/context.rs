@@ -196,6 +196,8 @@ pub struct Context {
     streams: HashMap<u32, Stream>,
     /// Sender: next SRTCP index. Receiver: replay window of SRTCP.
     rtcp_index: u32,
+    /// Sender: the last SRTCP index (2^31 − 1) was used, the key may protect no more RTCP.
+    rtcp_exhausted: bool,
     rtcp_replay: Replay,
     /// Number of rejected packets (MS-SRTP §3.1.5.1.2: count, do not log each).
     pub failures: u64,
@@ -221,6 +223,7 @@ impl Context {
             mki,
             streams: HashMap::new(),
             rtcp_index: 0,
+            rtcp_exhausted: false,
             rtcp_replay: Replay::default(),
             failures: 0,
         }
@@ -229,6 +232,7 @@ impl Context {
     /// Sets the next SRTCP index of a send context (RFC 3711 §3.4 starts at 0).
     pub fn set_rtcp_index(&mut self, index: u32) {
         self.rtcp_index = index & SRTCP_INDEX_MASK;
+        self.rtcp_exhausted = false;
     }
 
     fn trailer_len(&self) -> usize {
@@ -394,8 +398,17 @@ impl Context {
             return Err(SrtpError::MalformedHeader);
         }
         let ssrc = be32(packet, 4)?;
+        // The index never wraps: a repeated index would repeat the keystream (issue #321;
+        // RFC 3711 §9.2 – the key's lifetime ends after 2^31 SRTCP packets).
+        if self.rtcp_exhausted {
+            return Err(SrtpError::KeyExhausted);
+        }
         let i = self.rtcp_index;
-        self.rtcp_index = (i + 1) & SRTCP_INDEX_MASK;
+        if i == SRTCP_INDEX_MASK {
+            self.rtcp_exhausted = true;
+        } else {
+            self.rtcp_index = i + 1;
+        }
         let mut out = packet.to_vec();
         let (_, rest) = out.split_at_mut(8);
         aes_cm(

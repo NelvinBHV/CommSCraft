@@ -18,21 +18,69 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 fn private_dir(dir: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Not followed: a symbolic link in place of the directory is refused (issue #320).
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a directory", dir.display()));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The text of a regular file, never through a symbolic link (issue #320).
+pub(crate) fn read_regular(path: &std::path::Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    meta.is_file()
+        .then(|| std::fs::read_to_string(path).ok())
+        .flatten()
+}
+
+/// Writes `data` to a new 0600 file next to `path` and renames it over `path`: an existing
+/// symbolic link there is replaced, never written through (issue #320).
+pub(crate) fn replace_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no directory"))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| std::io::Error::other("no file name"))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(data)?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Persistent EPID (RE-02): 64 random bits, stored with mode 0600 under the user's config dir.
 pub fn load_or_create_epid(rng: &mut OsRandom) -> Result<String, String> {
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = config_dir().ok_or("no HOME")?;
     private_dir(&dir)?;
     let path = dir.join("epid");
-    if let Ok(s) = std::fs::read_to_string(&path) {
+    if let Some(s) = read_regular(&path) {
         let s = s.trim().to_string();
         if !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(s);
@@ -41,14 +89,7 @@ pub fn load_or_create_epid(rng: &mut OsRandom) -> Result<String, String> {
     let mut b = [0u8; 8];
     rng.fill(&mut b);
     let epid: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
-    f.write_all(epid.as_bytes()).map_err(|e| e.to_string())?;
+    replace_private(&path, epid.as_bytes()).map_err(|e| e.to_string())?;
     Ok(epid)
 }
 
@@ -72,7 +113,7 @@ impl Trust {
         let file = Self::file_of(config, account);
         let mut domains: Vec<String> = file
             .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|f| read_regular(f))
             .map(|s| s.lines().filter_map(commscraft_url::dns_host).collect())
             .unwrap_or_default();
         domains.extend(extra.iter().filter_map(|d| commscraft_url::dns_host(d)));
@@ -117,23 +158,24 @@ impl Trust {
         }
     }
 
-    /// Trusts a domain from now on and remembers it in the file (mode 0600). Returns the file
-    /// it was written to.
+    /// Trusts a domain from now on and remembers it in the file (mode 0600, written anew and
+    /// renamed into place, never through a symbolic link). Returns the file it was written to.
     pub fn remember(&mut self, domain: &str) -> Option<PathBuf> {
         let domain = commscraft_url::dns_host(domain)?;
         self.domains.push(domain.clone());
         let f = self.file.clone()?;
-        use std::os::unix::fs::OpenOptionsExt;
         if let Some(dir) = f.parent() {
             private_dir(dir).ok()?;
         }
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&f)
-            .ok()?;
-        writeln!(file, "{domain}").ok()?;
+        let mut lines: Vec<String> = read_regular(&f)
+            .map(|s| s.lines().filter_map(commscraft_url::dns_host).collect())
+            .unwrap_or_default();
+        if !lines.contains(&domain) {
+            lines.push(domain);
+        }
+        let mut text = lines.join("\n");
+        text.push('\n');
+        replace_private(&f, text.as_bytes()).ok()?;
         Some(f)
     }
 }
@@ -390,6 +432,32 @@ mod trust_tests {
         assert!(Trust::load_in(Some(&dir), "nobody", &[])
             .remember("x.example")
             .is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #320: the trust file is never written or read through a symbolic link.
+    #[test]
+    fn the_trust_file_does_not_follow_symbolic_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("commscraft-trust-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut a = Trust::load_in(Some(&dir), "sip:alice@contoso.test", &[]);
+        let file = a.remember("one.example").unwrap();
+        let victim = dir.join("victim");
+        std::fs::write(&victim, "evil.example\n").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&victim, &file).unwrap();
+        // A link in place of the file is not read …
+        assert!(!Trust::load_in(Some(&dir), "sip:alice@contoso.test", &[]).trusts("evil.example"));
+        // … and not written through: the link is replaced by a file of our own.
+        assert!(a.remember("two.example").is_some());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "evil.example\n");
+        let meta = std::fs::symlink_metadata(&file).unwrap();
+        assert!(meta.is_file());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        let again = Trust::load_in(Some(&dir), "sip:alice@contoso.test", &[]);
+        assert!(again.trusts("x.two.example") && !again.trusts("evil.example"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

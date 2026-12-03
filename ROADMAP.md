@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (captions: lock order, nothing transcribed after switching off)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (local files and models hardened, SRTCP key lifetime)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **849 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **853 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-03 | Local files and models hardened: model downloads, the trust file and the endpoint ID never write or read through symbolic links (new 0600 file renamed into place); a model download must finish within size / 50 KB/s + 5 min; installed models are checked against the manifest (size, then SHA-256 once per start) before they are parsed; the SRTCP index of a key never wraps (after 2^31 packets the key protects no more RTCP). Version 0.92.13-beta. |
 | 2026-12-03 | Captions hardening: the language and model locks are never held together (no deadlock when the language changes during a load), and speech still queued when captions or the transcript are switched off is dropped instead of transcribed – also after switching on again. Version 0.92.12-beta. |
 | 2026-12-03 | Automatic sign-in at the start when the keyring holds the password of the last address (as the Windows client; Options → can be switched off); "keep the password" stays ticked; a failed sign-in shows the sign-in page with its reason. Version 0.92.11-beta. |
 | 2026-12-01 | Transcript of the live captions with the consent of all participants: a request in the call's chat (German and English), writing only while every present participant answered yes, paused when someone joins until they agree, ended and discarded on "stopp"/"stop" or a late "nein"; the captions of all speakers – the others and the own microphone, transcribed on the device only while the transcript runs and not while muted or on hold – with time and speaker to a text file in Documents/CommSCraft; status at the top of the call's stage (`client::transcript`, desktop client; `tested-in-lab`: the request reached the other side, after its "ja" the captions were written, "ended" was announced). No summary and no language model (owner decision). Version 0.92.10-beta. |

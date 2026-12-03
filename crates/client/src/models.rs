@@ -244,6 +244,52 @@ fn unhex(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+/// Model directories whose files were checked against the manifest in this run (issue #316:
+/// the SHA-256 is computed once per program start, before the model is first loaded).
+static VERIFIED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Checks the installed files of `m` in `dir` against the manifest before they are parsed:
+/// each a regular file (not a symbolic link) of the manifest's size and SHA-256. A model
+/// changed on disk, damaged or placed by hand in another version is not loaded (issue #316).
+pub fn verify_in(dir: &Path, m: &Model) -> Result<(), String> {
+    let again = || {
+        format!(
+            "set up the model \"{}\" again in the setup assistant",
+            m.name
+        )
+    };
+    for f in m.files {
+        let path = dir.join(f.local);
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|_| format!("{} is missing – {}", f.local, again()))?;
+        if !meta.is_file() || meta.len() != f.size {
+            return Err(format!("{} is damaged (size) – {}", f.local, again()));
+        }
+    }
+    if VERIFIED.lock().is_ok_and(|v| v.iter().any(|d| d == dir)) {
+        return Ok(());
+    }
+    for f in m.files {
+        let want = unhex(f.sha256).ok_or_else(|| format!("manifest: {}", f.local))?;
+        let have = commscraft_net::download::file_sha256(&dir.join(f.local))
+            .map_err(|e| format!("{}: {e}", f.local))?;
+        if have != want {
+            return Err(format!("{} is damaged (checksum) – {}", f.local, again()));
+        }
+    }
+    if let Ok(mut v) = VERIFIED.lock() {
+        v.push(dir.to_path_buf());
+    }
+    Ok(())
+}
+
+/// [`verify_in`] for the model `name` installed below [`root`].
+pub fn verify(name: &str) -> Result<(), String> {
+    let m = model(name).ok_or_else(|| format!("no model {name} in the manifest"))?;
+    let root = root().ok_or("no data directory")?;
+    verify_in(&root.join(m.name), m)
+}
+
 /// Only the model host and its CDN.
 pub fn allowed_host(h: &str) -> bool {
     h == "huggingface.co" || h.ends_with(".hf.co")
@@ -419,6 +465,21 @@ mod tests {
         );
         assert!(!root.join("test.partial").exists());
         assert_eq!(status_in(&root, &m), Status::Current);
+        // Issue #316: the installed files pass the check …
+        assert!(verify_in(&root.join("test"), &m).is_ok());
+        // … a copy changed on disk (same size, other bytes), cut short or replaced by a link
+        // does not.
+        let bad = root.join("bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("config.json"), &bodies[0]).unwrap();
+        std::fs::write(bad.join("tokenizer.json"), b"tak").unwrap();
+        assert!(verify_in(&bad, &m).is_err_and(|e| e.contains("checksum")));
+        std::fs::write(bad.join("tokenizer.json"), b"t").unwrap();
+        assert!(verify_in(&bad, &m).is_err_and(|e| e.contains("size")));
+        std::fs::remove_file(bad.join("tokenizer.json")).unwrap();
+        std::os::unix::fs::symlink(root.join("test/tokenizer.json"), bad.join("tokenizer.json"))
+            .unwrap();
+        assert!(verify_in(&bad, &m).is_err());
         let newer = Model {
             revision: "9999999999999999999999999999999999999999",
             ..m

@@ -63,9 +63,10 @@ fn translator(from: &str, to: &str) -> Result<Arc<commscraft_translate::Translat
         .ok_or("no data directory")?
         .join(format!("opus-mt-{pair}"));
     let t = if commscraft_translate::model_present(&dir) {
-        commscraft_translate::Translator::load(&dir)
+        // Checked against the manifest before it is parsed (issue #316).
+        crate::models::verify(&format!("opus-mt-{pair}"))
+            .and_then(|()| commscraft_translate::Translator::load(&dir).map_err(|e| e.to_string()))
             .map(Arc::new)
-            .map_err(|e| e.to_string())
     } else {
         Err(format!(
             "no translation model {from} to {to} (set it up in the setup assistant)"
@@ -139,9 +140,17 @@ fn model() -> Result<Arc<Mutex<Transcriber>>, String> {
     }
     let dir = model_dir().ok_or("no data directory")?;
     let loaded = if model_present(&dir) {
-        Transcriber::load(&dir, lang.as_deref())
+        // The model the setup assistant installed is checked against the manifest before it
+        // is parsed (issue #316); a directory given in COMMSCRAFT_WHISPER_DIR is the user's own
+        // choice for diagnostics and is loaded as it is.
+        let checked = if std::env::var_os("COMMSCRAFT_WHISPER_DIR").is_some() {
+            Ok(())
+        } else {
+            crate::models::verify("whisper")
+        };
+        checked
+            .and_then(|()| Transcriber::load(&dir, lang.as_deref()).map_err(|e| e.to_string()))
             .map(|t| Arc::new(Mutex::new(t)))
-            .map_err(|e| e.to_string())
     } else {
         Err(format!(
             "the model files (config.json, tokenizer.json, model.safetensors) are not in {}",

@@ -289,3 +289,21 @@ fn ssrtp_receive() {
     );
     assert_eq!(rx.failures, 5);
 }
+
+/// Issue #321: after the last SRTCP index the key protects no more RTCP (no wrap to 0).
+#[test]
+fn srtcp_index_is_never_reused() {
+    let mut tx = Context::new(&[1; 16], &[2; 14], Some(1));
+    let rtcp = hex("81C8000BCAFEBABE ABABABABABABABABABABABABABABABAB");
+    tx.set_rtcp_index(0x7FFF_FFFE);
+    assert!(tx.protect_rtcp(&rtcp).is_ok());
+    let last = tx.protect_rtcp(&rtcp).unwrap();
+    // The E bit and index 2^31 − 1 are in the trailer.
+    let n = last.len();
+    assert_eq!(
+        last.get(n - 15..n - 11),
+        Some(&[0xFF, 0xFF, 0xFF, 0xFF][..])
+    );
+    assert_eq!(tx.protect_rtcp(&rtcp), Err(SrtpError::KeyExhausted));
+    assert_eq!(tx.protect_rtcp(&rtcp), Err(SrtpError::KeyExhausted));
+}
