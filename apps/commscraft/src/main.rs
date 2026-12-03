@@ -152,6 +152,18 @@ pub(crate) fn now() -> u64 {
 }
 
 /// The language from LC_ALL, LC_MESSAGES or LANG.
+/// The sign-in to start with: the last address, when its password is in the keyring, automatic
+/// sign-in is on and the start is not a demo or screenshot run (the keyring's password is filled
+/// in when the intent is handled).
+fn auto_sign_in_form(ui: &CommsUi, quiet: bool) -> Option<commscraft_ui::app::SignIn> {
+    let account = ui.stored_password_for.as_deref()?;
+    (!quiet && ui.prefs.auto_sign_in && !account.is_empty()).then(|| commscraft_ui::app::SignIn {
+        address: account.to_string(),
+        remember: true,
+        ..Default::default()
+    })
+}
+
 fn system_lang() -> Lang {
     for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(var) {
@@ -1436,6 +1448,7 @@ fn main() {
             if !last.is_empty() {
                 ui.set_sign_in_address(last.trim_start_matches("sip:"));
                 if vault::has(&last) {
+                    ui.set_sign_in_remember(true);
                     ui.stored_password_for = Some(last);
                 }
             }
@@ -1496,6 +1509,10 @@ fn main() {
         if args.demo {
             app.start_demo();
         } else if let Some(form) = args.sign_in {
+            app.handle(UiIntent::SignIn(form));
+        } else if let Some(form) = auto_sign_in_form(&app.ui, quiet_desktop) {
+            // The keyring holds the last address's password: sign in at once (a failure
+            // shows the sign-in page with its reason).
             app.handle(UiIntent::SignIn(form));
         }
         app
@@ -1980,6 +1997,23 @@ fn apply_voice(p: &commscraft_ui::app::Prefs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_sign_in_only_with_a_stored_password() {
+        let mut ui = CommsUi::new(Lang::En, 0);
+        assert!(auto_sign_in_form(&ui, false).is_none());
+        ui.stored_password_for = Some("sip:mara@beispiel.invalid".into());
+        let form = auto_sign_in_form(&ui, false);
+        assert_eq!(
+            form.as_ref().map(|f| f.address.as_str()),
+            Some("sip:mara@beispiel.invalid")
+        );
+        assert!(form.is_some_and(|f| f.remember && f.password.is_empty()));
+        // Not in demo or screenshot runs, and not when switched off.
+        assert!(auto_sign_in_form(&ui, true).is_none());
+        ui.prefs.auto_sign_in = false;
+        assert!(auto_sign_in_form(&ui, false).is_none());
+    }
 
     #[test]
     fn utc_offsets() {

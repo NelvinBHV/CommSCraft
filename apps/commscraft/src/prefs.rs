@@ -77,6 +77,7 @@ pub fn parse(text: &str) -> Prefs {
             "sort_by_availability" => p.sort_by_availability = v == "true",
             "away_group" => p.away_group = v == "true",
             "close_to_tray" => p.close_to_tray = v != "false",
+            "auto_sign_in" => p.auto_sign_in = v != "false",
             "show_location" => p.show_location = v != "false",
             // The location and the last ones used (printable, bounded).
             "location" if valid_location(v) => p.location = v.to_string(),
@@ -259,6 +260,7 @@ pub fn format(p: &Prefs) -> String {
         ("sort_by_availability", p.sort_by_availability),
         ("away_group", p.away_group),
         ("close_to_tray", p.close_to_tray),
+        ("auto_sign_in", p.auto_sign_in),
         ("show_location", p.show_location),
         ("favorites_group", p.favorites_group),
         ("meeting_audio_ask", p.meeting_audio_ask),
@@ -415,6 +417,14 @@ pub fn save(p: &Prefs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_sign_in_is_on_by_default_and_can_be_switched_off() {
+        assert!(parse("").auto_sign_in);
+        let off = parse("auto_sign_in=false\n");
+        assert!(!off.auto_sign_in);
+        assert!(!parse(&format(&off)).auto_sign_in);
+    }
 
     #[test]
     fn idle_limits_are_bounded() {

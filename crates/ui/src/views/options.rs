@@ -352,6 +352,7 @@ fn page_ui(
                 ));
                 ui.checkbox(&mut p.autostart, t.opt_autostart);
                 ui.checkbox(&mut p.close_to_tray, t.opt_close_to_tray);
+                ui.checkbox(&mut p.auto_sign_in, t.opt_auto_sign_in);
             });
             group(ui, pal, t.opt_exchange, |ui| {
                 note(ui, pal, t.opt_exchange_body)
