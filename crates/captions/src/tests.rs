@@ -85,20 +85,58 @@ fn utterances_are_cut_at_pauses() {
     assert!(Segmenter::new().push(&[1, 2, 3], 44_100).is_none());
 }
 
-/// A long monologue is cut at the maximum length.
+/// A long monologue is cut at the longest utterance (I-21: within seconds, not after 12 s).
 #[test]
 fn long_speech_is_cut() {
     let mut s = Segmenter::new();
     let loud: Vec<i16> = (0..320)
         .map(|i| if i % 2 == 0 { 9000 } else { -9000 })
         .collect();
-    let mut cuts = 0;
-    for _ in 0..(MAX_SEGMENT_S * 50 * 2 + 10) {
-        if s.push(&loud, 16_000).is_some() {
-            cuts += 1;
+    let mut cuts = Vec::new();
+    // 20 ms frames, 20 s of talk without a pause.
+    for i in 0..1000 {
+        if let Some(u) = s.push(&loud, 16_000) {
+            cuts.push((i, u.len()));
         }
     }
-    assert_eq!(cuts, 2);
+    assert_eq!(cuts.len(), 2);
+    assert!(cuts.iter().all(|(_, n)| *n == segment::HARD_MAX_MS * 16));
+    const { assert!(segment::HARD_MAX_MS < MAX_SEGMENT_S * 1000) };
+}
+
+/// I-21: after a few seconds of talk a short breath ends the utterance; before that only a
+/// real pause does.
+#[test]
+fn a_breath_ends_a_long_utterance() {
+    let loud: Vec<i16> = (0..320)
+        .map(|i| if i % 2 == 0 { 9000 } else { -9000 })
+        .collect();
+    let quiet = vec![0i16; 320];
+    let talk = |s: &mut Segmenter, ms: usize| -> Option<Vec<f32>> {
+        let mut out = None;
+        for _ in 0..ms / 20 {
+            out = out.or(s.push(&loud, 16_000));
+        }
+        out
+    };
+    let breath = |s: &mut Segmenter, ms: usize| -> Option<Vec<f32>> {
+        let mut out = None;
+        for _ in 0..ms / 20 {
+            out = out.or(s.push(&quiet, 16_000));
+        }
+        out
+    };
+    // 2 s of talk, a breath: no cut yet.
+    let mut s = Segmenter::new();
+    assert!(talk(&mut s, 2000).is_none());
+    assert!(breath(&mut s, segment::BREATH_MS).is_none());
+    // On to 6 s, then a breath: cut.
+    assert!(talk(&mut s, 4000).is_none());
+    assert!(breath(&mut s, segment::BREATH_MS).is_some());
+    // A real pause ends a short one.
+    let mut s = Segmenter::new();
+    assert!(talk(&mut s, 1000).is_none());
+    assert!(breath(&mut s, segment::PAUSE_MS).is_some());
 }
 
 /// Missing model files are an error, not a crash; the directory is found from XDG_DATA_HOME.

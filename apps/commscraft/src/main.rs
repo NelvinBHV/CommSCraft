@@ -1668,6 +1668,9 @@ struct Transcript {
     writer: Option<commscraft_client::transcript::Writer>,
     /// The captions were off before (switched off again when it ends).
     captions_were_off: bool,
+    /// In a meeting: the poll that asks for the consent (its question, and its ID once the
+    /// meeting content reports it; I-23).
+    poll: Option<(String, Option<i64>)>,
 }
 
 impl DesktopApp {
@@ -1720,10 +1723,35 @@ impl DesktopApp {
             return;
         }
         let me = self.ui.state.name_of(&self.ui.state.me.uri.clone());
-        self.handle(UiIntent::SendMessage {
-            key,
-            text: request_text(&me),
-        });
+        // In a meeting a poll asks everyone (I-23); a two-party call has no polls, there the
+        // chat asks.
+        let meeting = self
+            .ui
+            .state
+            .conversation(key)
+            .is_some_and(|c| c.focus.is_some());
+        let poll = if meeting {
+            use commscraft_client::transcript::{poll_choices, poll_note, poll_question};
+            let question = poll_question(&me);
+            self.handle(UiIntent::CreateContent {
+                key,
+                content: commscraft_ui::content::NewContent::Poll {
+                    question: question.clone(),
+                    choices: poll_choices(),
+                },
+            });
+            self.handle(UiIntent::SendMessage {
+                key,
+                text: poll_note(&me),
+            });
+            Some((question, None))
+        } else {
+            self.handle(UiIntent::SendMessage {
+                key,
+                text: request_text(&me),
+            });
+            None
+        };
         let consent = Consent::new(others.iter().map(String::as_str));
         let captions_were_off = !commscraft_client::captions::enabled();
         commscraft_client::captions::set_enabled(true);
@@ -1734,6 +1762,7 @@ impl DesktopApp {
                 consent,
                 writer: None,
                 captions_were_off,
+                poll,
             },
         );
         self.transcript_status(call);
@@ -1886,6 +1915,44 @@ impl DesktopApp {
                                 }
                             }
                         }
+                    }
+                }
+            }
+            // The consent poll of a meeting: its ID when it appears, then its counts (I-23).
+            AppEvent::Content { session, change } => {
+                use commscraft_ui::content::ContentChange as Ch;
+                let key = self.ui.state.key_of_session(*session);
+                for (call, t) in self.transcripts.iter_mut() {
+                    if Some(t.key) != key {
+                        continue;
+                    }
+                    let Some((question, id)) = t.poll.as_mut() else {
+                        continue;
+                    };
+                    match change {
+                        // The server may change spacing or cut the text: our poll is the first
+                        // that starts like the question asked.
+                        Ch::PollQuestion {
+                            id: p, question: q, ..
+                        } if id.is_none()
+                            && q.trim().starts_with(
+                                question.split(':').next().unwrap_or(question.as_str()),
+                            ) =>
+                        {
+                            *id = Some(*p)
+                        }
+                        Ch::PollResults { id: p, results } if *id == Some(*p) => {
+                            let count = |i: usize| {
+                                results
+                                    .get(i)
+                                    .and_then(|n| usize::try_from(*n).ok())
+                                    .unwrap_or(0)
+                            };
+                            if let Some(c) = t.consent.on_poll(count(0), count(1)) {
+                                changes.push((*call, c));
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }

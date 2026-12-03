@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (setup assistant as a window with the sign-in)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (faster captions, transcript consent by poll)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **861 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **863 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-03 | Live captions follow continuous talk within seconds: an utterance ends after a 0.5 s pause, after 5 s of talk already at a short breath, and at 8 s at the latest (before: only after a pause, or 12 s); the verbose log shows speech length and the time to write it out (lab: 3.1 s of speech in 0.8 s). In a meeting the transcript's consent is asked with a poll (yes/no): it runs only when as many voted yes as others are present, any no ends it; in two-party calls the chat still asks (`tested-offline`). Version 0.92.18-beta. |
 | 2026-12-03 | The setup assistant is a window of its own with little text: it takes the sign-in (address and password, "Advanced" for user name, domain, server, Kerberos, TLS-DSK and compression) and offers the local features with what each does and its size (licence and source under "Details"); the buttons stay at the bottom. The sign-in screen shows the same fields. Version 0.92.17-beta. |
 | 2026-12-03 | Offline and away contacts show for how long, as the Windows client ("Offline 24 days", "Away 20 mins"), from the aggregateState's `lastActive` ([MS-PRES] §2.2.2.7.1); contact lists that name contacts only by "sip:…" (Exchange) show the name from the presence and keep it across list updates, never "sip:" (`tested-in-lab`). Version 0.92.16-beta. |
 | 2026-12-03 | A server outside the SIP domain gets the sign-in only after the user agreed once in a prompt, as the Windows client asks – for servers named by Autodiscover and for Exchange addresses in colleagues' contact cards (no silent trust any more; earlier answers stay valid). While a call runs the own state shows "In a call" (phoneState, `on-the-phone`), in a meeting's audio `in-a-conference`; removed when the call ends (`tested-in-lab`). Version 0.92.15-beta. |
