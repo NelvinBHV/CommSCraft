@@ -1344,7 +1344,7 @@ impl CommsUi {
             Connection::SignedOut | Connection::Connecting | Connection::Failed(_)
         ) && !self.demo;
         views::signin::trust_dialog(self, ctx, &pal);
-        views::setup::assistant(self, ctx, &pal);
+        views::setup::window(self, ctx, &pal);
         if signed_out {
             self.windows.clear();
             views::shell::statusbar(self, ui, &pal);

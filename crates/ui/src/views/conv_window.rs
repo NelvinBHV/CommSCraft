@@ -25,7 +25,7 @@ pub fn viewport_of(w: Win) -> ViewportId {
 
 /// A window of its own; embedded (tests, systems without separate windows) an egui window
 /// beside the main window. Returns whether the user closed it.
-fn window(
+pub(crate) fn window(
     ctx: &egui::Context,
     id: ViewportId,
     builder: ViewportBuilder,
