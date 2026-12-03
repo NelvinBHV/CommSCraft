@@ -85,6 +85,10 @@ pub struct Relay {
     /// The TURN user name and password, Base64-decoded from MRAS (TU-30).
     pub username: Vec<u8>,
     pub password: zeroize::Zeroizing<Vec<u8>>,
+    /// Ask the relay for IPv4 only: the A/V conferencing server of a meeting refuses an offer
+    /// with IPv6 relayed candidates (lab: 488, ms-diagnostics 7014 "Invalid ICE transport
+    /// candidates"; observed, inference that it is the IPv6 ones – IPv4 alone is accepted).
+    pub ipv4_only: bool,
 }
 
 /// The component a STUN binding request names in its PRIORITY attribute (0x0024): the low byte
@@ -311,10 +315,12 @@ fn turn_client(r: &Relay, transport: turn::Transport, stream: turn::Stream) -> t
         stream,
         Box::new(os_random),
     );
-    // Diagnosis (lab tests): one address family only, `4` or `6`; by default both.
+    // Diagnosis (lab tests): one address family only, `4` or `6`; by default both – IPv4
+    // only for a meeting's media.
     match std::env::var("COMMSCRAFT_RELAY_FAMILY").as_deref() {
         Ok("4") => c.set_family(Some(1)),
         Ok("6") => c.set_family(Some(2)),
+        _ if r.ipv4_only => c.set_family(Some(1)),
         _ => {}
     }
     c

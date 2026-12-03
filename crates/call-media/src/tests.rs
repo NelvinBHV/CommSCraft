@@ -271,6 +271,7 @@ fn tcp_relay_allocation_and_check() {
         tcp_server: Some(listener.local_addr().unwrap()),
         username: "user".into(),
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
+        ipv4_only: false,
     };
     let server = mock_tcp_turn(listener, relayed);
     let ip: IpAddr = "127.0.0.1".parse().unwrap();
@@ -355,6 +356,7 @@ fn tcp_write_buffer_bounded() {
         tcp_server: None,
         username: "u".into(),
         password: zeroize::Zeroizing::new(b"p".to_vec()),
+        ipv4_only: false,
     };
     let mut t = TcpRelay {
         stream,
@@ -562,6 +564,7 @@ fn bwm_stream(answer: CheckAnswer, peer: Option<sdp::Ice>, video: bool) -> BwmSe
         tcp_server: None,
         username: "user".into(),
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
+        ipv4_only: false,
     };
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handle = mock_udp_turn_bwm(
@@ -1031,6 +1034,7 @@ fn dual_family_udp_allocation() {
         tcp_server: None,
         username: "user".into(),
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
+        ipv4_only: false,
     };
     let v4: SocketAddr = "192.0.2.40:50000".parse().unwrap();
     let v6: SocketAddr = "[2001:db8::40]:50001".parse().unwrap();

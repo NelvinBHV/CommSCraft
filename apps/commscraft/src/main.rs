@@ -1260,6 +1260,10 @@ impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.keep_window_size(&ctx);
+        if !self.transcripts.is_empty() {
+            self.transcript_poll_fallback();
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         while let Ok(p) = self.background_pick.1.try_recv() {
             // Into the open options (applied with OK), else at once.
             let path = p.to_string_lossy().to_string();
@@ -1669,8 +1673,9 @@ struct Transcript {
     /// The captions were off before (switched off again when it ends).
     captions_were_off: bool,
     /// In a meeting: the poll that asks for the consent (its question, and its ID once the
-    /// meeting content reports it; I-23).
+    /// meeting content reports it; I-23), and when it was asked for.
     poll: Option<(String, Option<i64>)>,
+    poll_asked: std::time::Instant,
 }
 
 impl DesktopApp {
@@ -1763,9 +1768,35 @@ impl DesktopApp {
                 writer: None,
                 captions_were_off,
                 poll,
+                poll_asked: std::time::Instant::now(),
             },
         );
         self.transcript_status(call);
+    }
+
+    /// A meeting without web conferencing has no polls: when the consent poll has not appeared
+    /// after a while, the chat asks instead (its answers count anyway; I-23).
+    fn transcript_poll_fallback(&mut self) {
+        let late: Vec<(u32, commscraft_ui::model::ConvKey)> = self
+            .transcripts
+            .iter()
+            .filter(|(_, t)| {
+                !t.consent.over()
+                    && matches!(t.poll, Some((_, None)))
+                    && t.poll_asked.elapsed() >= std::time::Duration::from_secs(15)
+            })
+            .map(|(c, t)| (*c, t.key))
+            .collect();
+        for (call, key) in late {
+            if let Some(t) = self.transcripts.get_mut(&call) {
+                t.poll = None;
+            }
+            let me = self.ui.state.name_of(&self.ui.state.me.uri.clone());
+            self.handle(UiIntent::SendMessage {
+                key,
+                text: commscraft_client::transcript::request_text(&me),
+            });
+        }
     }
 
     /// The interface's view of a transcript.

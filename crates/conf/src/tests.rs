@@ -584,7 +584,11 @@ mod scheduling {
             .elements()
             .filter_map(|e| e.attr("entity"))
             .collect();
-        assert_eq!(views, ["chat", "audio-video"]);
+        // As an ad-hoc meeting with sharing: content (polls, whiteboards) needs data-conf.
+        assert_eq!(
+            views,
+            ["chat", "audio-video", "applicationsharing", "data-conf"]
+        );
     }
 
     /// Hostile or broken values are refused before anything is sent.

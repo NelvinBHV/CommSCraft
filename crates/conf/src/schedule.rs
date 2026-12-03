@@ -198,7 +198,10 @@ pub fn schedule_static(
 }
 
 /// The MCUs of a scheduled meeting: IM and audio (PV-12).
-const MEETING_VIEW: &str = "<msci:conference-view><msci:entity-view entity=\"chat\"/><msci:entity-view entity=\"audio-video\"/></msci:conference-view>";
+/// The MCUs of a scheduled meeting: as an ad-hoc meeting with sharing (chat, audio and video,
+/// application sharing, web conferencing for polls and whiteboards); without `data-conf` a
+/// meeting has no content (lab 2026-12-03: "no web conferencing MCU").
+const MEETING_VIEW: &str = "<msci:conference-view><msci:entity-view entity=\"chat\"/><msci:entity-view entity=\"audio-video\"/><msci:entity-view entity=\"applicationsharing\"/><msci:entity-view entity=\"data-conf\"/></msci:conference-view>";
 
 /// addConference for a scheduled meeting (PV-06, PV-09; §2.2.2.1, p. 19; example §4.1, p. 41):
 /// entity empty, the conference ID, subject, expiry time, admission policy, IM and A/V MCU.

@@ -3374,7 +3374,15 @@ fn interactive(
                     }
                     // Function 43: view what is shared in a meeting (receive-only video).
                     Some(conversation) => {
-                        let relay = engine.media_relay().and_then(calls::relay_from);
+                        // A meeting's media: IPv4 relay only (the conferencing server refuses IPv6).
+                        let relay =
+                            engine
+                                .media_relay()
+                                .and_then(calls::relay_from)
+                                .map(|mut r| {
+                                    r.ipv4_only = true;
+                                    r
+                                });
                         let vid = next_media;
                         next_media = next_media.wrapping_add(1).max(1);
                         video_handles.insert(
@@ -3909,7 +3917,15 @@ fn interactive(
                 }
                 "/confaudio" | "/confvideo" => match current {
                     Some(conversation) => {
-                        let relay = engine.media_relay().and_then(calls::relay_from);
+                        // A meeting's media: IPv4 relay only (the conferencing server refuses IPv6).
+                        let relay =
+                            engine
+                                .media_relay()
+                                .and_then(calls::relay_from)
+                                .map(|mut r| {
+                                    r.ipv4_only = true;
+                                    r
+                                });
                         let id = next_media;
                         next_media = next_media.wrapping_add(1).max(1);
                         let h = calls::spawn(
