@@ -91,6 +91,7 @@ fn conflict_slot(p: &Purpose) -> Option<usize> {
         Purpose::PublishBlock => Some(4),
         Purpose::PublishCalendar(_) => Some(5),
         Purpose::PublishNote(_) => Some(6),
+        Purpose::PublishPhoneState(_) => Some(7),
         Purpose::ResetStatus => Some(1),
         _ => None,
     }
@@ -348,6 +349,8 @@ pub enum Command {
     /// Also watch the presence of these addresses (members of a distribution group the user
     /// opened): they join the batch subscriptions of the contact list, at most
     /// [`MAX_WATCHED`] of them.
+    /// The own `phoneState` while in a call or a meeting's audio (`None`: none any more).
+    PhoneState(Option<pres::PhoneActivity>),
     WatchPresence {
         uris: Vec<String>,
     },
@@ -737,6 +740,7 @@ enum Purpose {
     Subscribe(usize),
     Refresh(usize),
     PublishEndpoint,
+    PublishPhoneState(Option<pres::PhoneActivity>),
     Provisioning,
     PublishStatus(pres::UserStatus),
     PublishCalendar(Box<pres::calendar::Calendar>),
@@ -830,7 +834,10 @@ pub struct Engine<R: Random> {
     delegates: Option<pres::Delegates>,
     /// 409 retries per kind of operation since its last success (issues #67, #70: bounded and
     /// kept apart – endpoint, status, routing, delegates).
-    conflict_retries: [u8; 7],
+    conflict_retries: [u8; 8],
+    /// Versions of the `phoneState` instance in containers 2 and 3, and what was published.
+    phone_versions: [u32; 2],
+    phone_state: Option<pres::PhoneActivity>,
     /// Versions of the personal note in [`pres::NOTE_CONTAINERS`] (PR-05).
     note_versions: [u32; 3],
     /// The own picture card from the self subscription.
@@ -973,7 +980,9 @@ impl<R: Random> Engine<R> {
             status_versions: [0, 0],
             routing_versions: [0; 5],
             delegates: None,
-            conflict_retries: [0; 7],
+            conflict_retries: [0; 8],
+            phone_versions: [0, 0],
+            phone_state: None,
             note_versions: [0; 3],
             picture_card: None,
             picture_wanted: None,
@@ -1290,6 +1299,26 @@ impl<R: Random> Engine<R> {
         self.reg
             .http_ntlm(negotiate, challenge, now, server_certificate)
             .map_err(|e| format!("{e:?}"))
+    }
+
+    /// I-17: the own phone state for calls and meetings ([MS-PRES] §2.2.2.7.1).
+    fn publish_phone_state(
+        &mut self,
+        activity: Option<pres::PhoneActivity>,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
+        let endpoint = self.reg.instance().to_string();
+        let Ok(body) =
+            pres::publish_phone_state_body(&self.cfg.aor, &endpoint, activity, self.phone_versions)
+        else {
+            return;
+        };
+        let aor = self.cfg.aor.clone();
+        let mut m = self.request("SERVICE", &aor, &aor);
+        m.push_header("Content-Type", "application/msrtc-category-publish+xml");
+        m.body = body.into_bytes();
+        self.send_request(m, Purpose::PublishPhoneState(activity), now, out);
     }
 
     fn publish_endpoint(&mut self, now: u64, out: &mut Vec<Output>) {
@@ -2460,6 +2489,12 @@ impl<R: Random> Engine<R> {
             },
             Command::SetDelegate { uri, add } => self.set_delegate(&uri, add, now, &mut out),
             Command::EditContacts(edit) => self.edit_contacts(edit, now, &mut out),
+            Command::PhoneState(a) => {
+                if a != self.phone_state {
+                    self.phone_state = a;
+                    self.publish_phone_state(a, now, &mut out);
+                }
+            }
             Command::WatchPresence { uris } => {
                 // New addresses get a batch subscription of their own; the existing
                 // subscriptions stay (no teardown, so no late answers to ended dialogs).
@@ -2714,6 +2749,12 @@ impl<R: Random> Engine<R> {
                 if let Some(retry) = self.on_conflict(&p, resp) {
                     match retry {
                         Purpose::PublishEndpoint => self.publish_endpoint(now, out),
+                        Purpose::PublishPhoneState(a) => {
+                            // Only if it is still what should be published.
+                            if a == self.phone_state {
+                                self.publish_phone_state(a, now, out)
+                            }
+                        }
                         Purpose::PublishStatus(s) => self.publish_status(s, now, out),
                         Purpose::PublishCalendar(c) => self.publish_calendar(*c, now, out),
                         Purpose::PublishRouting(f) => self.publish_routing(*f, now, out),
@@ -2844,6 +2885,7 @@ impl<R: Random> Engine<R> {
         let conflicts = pres::parse_fault(body).ok()?;
         let target = match p.purpose {
             Purpose::PublishEndpoint => &mut self.endpoint_versions,
+            Purpose::PublishPhoneState(_) => &mut self.phone_versions,
             Purpose::PublishStatus(_) | Purpose::ResetStatus => &mut self.status_versions[..],
             Purpose::PublishNote(_) => &mut self.note_versions[..],
             Purpose::PublishRouting(_) => &mut self.routing_versions[..],
@@ -2905,6 +2947,9 @@ impl<R: Random> Engine<R> {
             }
             Purpose::PublishEndpoint => {
                 self.endpoint_versions = self.endpoint_versions.map(|v| v + 1)
+            }
+            Purpose::PublishPhoneState(_) => {
+                self.phone_versions = self.phone_versions.map(|v| v + 1)
             }
             Purpose::Provisioning => match prov::from_message(resp) {
                 Ok(Some(p)) => {
@@ -3156,6 +3201,9 @@ impl<R: Random> Engine<R> {
             )))),
             Purpose::PublishEndpoint => out.push(Output::Event(Event::Notice(format!(
                 "endpoint publication failed ({code})"
+            )))),
+            Purpose::PublishPhoneState(_) => out.push(Output::Event(Event::Notice(format!(
+                "the own phone state was not published ({code})"
             )))),
             Purpose::MediaRelay(_) => {
                 // Retry later; calls then work only without the relay.

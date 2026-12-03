@@ -1130,3 +1130,54 @@ fn picture_card() {
     );
     assert!(publish_picture_body("not an address", true, &v).is_err());
 }
+
+/// I-17: the own phone state for a call goes into containers 2 and 3 as a `phoneState`, and is
+/// removed again with `expires="0"` ([MS-PRES] v20250520 §2.2.2.7.1, §3.8.5.1.1).
+#[test]
+fn phone_state_publication_and_removal() {
+    let ep = "a1b2c3d4-0000-1111-2222-333344445555";
+    let body = publish_phone_state_body(
+        "sip:alice@contoso.com",
+        ep,
+        Some(PhoneActivity::OnThePhone),
+        [3, 4],
+    )
+    .unwrap();
+    let root = commscraft_xml::parse(&body, &Limits::default()).unwrap();
+    let pubs: Vec<&Element> = root
+        .child("publications")
+        .unwrap()
+        .children_named("publication")
+        .collect();
+    assert_eq!(pubs.len(), 2);
+    let instance = phone_state_instance(ep).to_string();
+    for (p, (container, version)) in pubs.iter().zip([("2", "3"), ("3", "4")]) {
+        assert_eq!(p.attr("categoryName"), Some("state"));
+        assert_eq!(p.attr("container"), Some(container));
+        assert_eq!(p.attr("version"), Some(version));
+        assert_eq!(p.attr("instance"), Some(instance.as_str()));
+        assert_eq!(p.attr("expireType"), Some("endpoint"));
+        let st = p.child("state").unwrap();
+        assert_eq!(st.attr("xsi:type"), Some("phoneState"));
+        assert_eq!(st.child("availability").unwrap().text(), "6500");
+        assert_eq!(
+            st.child("activity").unwrap().attr("token"),
+            Some("on-the-phone")
+        );
+    }
+    // A meeting's audio says so.
+    assert!(publish_phone_state_body(
+        "sip:alice@contoso.com",
+        ep,
+        Some(PhoneActivity::InAConference),
+        [0, 0]
+    )
+    .unwrap()
+    .contains("token=\"in-a-conference\""));
+    // Removed when the call ends.
+    let gone = publish_phone_state_body("sip:alice@contoso.com", ep, None, [5, 6]).unwrap();
+    assert_eq!(gone.matches("expires=\"0\"").count(), 2);
+    assert!(!gone.contains("phoneState"));
+    // Not with a hostile endpoint ID.
+    assert!(publish_phone_state_body("sip:alice@contoso.com", "x\"y", None, [0, 0]).is_err());
+}

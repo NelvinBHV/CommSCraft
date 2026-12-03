@@ -760,6 +760,73 @@ pub fn endpoint_instances(endpoint_id: &str) -> (u32, u32) {
     (device, device ^ 0x0000_5a5a)
 }
 
+/// What a call makes of the own state ([MS-PRES] v20250520 §2.2.2.7.1, p. 51: the client
+/// publishes a `phoneState` instance for the voice or video conversations the user is in).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneActivity {
+    /// In a call: "on-the-phone".
+    OnThePhone,
+    /// In a meeting's audio: "in-a-conference".
+    InAConference,
+}
+
+impl PhoneActivity {
+    /// The activity token (§7.2 schema, `activityTokenEnum`).
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::OnThePhone => "on-the-phone",
+            Self::InAConference => "in-a-conference",
+        }
+    }
+}
+
+/// The instance ID of this endpoint's `phoneState` publication: derived from the endpoint like
+/// the device and machineState instances (the specification fixes no value; inference).
+pub fn phone_state_instance(endpoint_id: &str) -> u32 {
+    endpoint_instances(endpoint_id).0 ^ 0x0000_a5a5
+}
+
+/// Body of the SERVICE that publishes (`Some`) or removes (`None`) this endpoint's
+/// `phoneState` in containers 2 and 3, where the server aggregates the state
+/// ([MS-PRES] v20250520 §3.8.5.1.1, p. 117). Availability 6500 (busy) with the activity, valid
+/// between 6500 and 8999 like the calendar's "in-a-meeting": the aggregation takes the highest
+/// availability and the activity with the highest `minAvailability` (§3.8.5.1.2.2–3,
+/// pp. 120–121); the values themselves are inference. `expireType="endpoint"`: the state ends
+/// with this endpoint.
+pub fn publish_phone_state_body(
+    aor: &str,
+    endpoint_id: &str,
+    activity: Option<PhoneActivity>,
+    versions: [u32; 2],
+) -> Result<String, Error> {
+    let aor = checked_sip_uri(aor)?;
+    if endpoint_id.is_empty()
+        || !endpoint_id
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+    {
+        return Err(Error::UnsafeUri);
+    }
+    let instance = phone_state_instance(endpoint_id);
+    let a = escape(&aor);
+    let mut b = format!("<publish xmlns=\"{NS_PUBLISH}\"><publications uri=\"{a}\">");
+    for (container, version) in [2, 3].into_iter().zip(versions) {
+        match activity {
+            Some(act) => b.push_str(&format!(
+                "<publication categoryName=\"state\" instance=\"{instance}\" container=\"{container}\" version=\"{version}\" expireType=\"endpoint\" endpointId=\"{endpoint_id}\">\
+<state xmlns=\"{NS_STATE}\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" manual=\"false\" xsi:type=\"phoneState\">\
+<availability>6500</availability><activity token=\"{}\" minAvailability=\"6500\" maxAvailability=\"8999\"/></state></publication>",
+                act.token()
+            )),
+            None => b.push_str(&format!(
+                "<publication categoryName=\"state\" instance=\"{instance}\" container=\"{container}\" version=\"{version}\" expireType=\"endpoint\" endpointId=\"{endpoint_id}\" expires=\"0\"/>"
+            )),
+        }
+    }
+    b.push_str("</publications></publish>");
+    Ok(b)
+}
+
 /// How active this endpoint is, as its `machineState` says: active 3500, idle 5000, away 15500
 /// (the values of the specification's machineState examples: §2.2.2.7.1, p. 52; §4.3.1.1,
 /// p. 145; §4.3.4, p. 163 of v20180427). The client watches keyboard and mouse to choose it
