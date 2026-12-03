@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-11-29 · **Change:** major (beta, native packages)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-03 · **Change:** minor (pinned build inputs)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -44,6 +44,12 @@ The packages contain the desktop client, `commscraft-cli`, the desktop entry, Ap
 icons. They contain no FFmpeg: H.264 comes from the distribution (Fedora's and openSUSE's own
 FFmpeg leave H.264 out; RPM Fusion or Packman provide it). Spell checking uses the distribution's
 Hunspell dictionaries (recommended, not required). Checksums: `sha256sum -c SHA256SUMS.txt`.
+
+Build inputs are fixed (issue #322): each container image is pinned by its digest, Rust is a
+fixed version (the one the CI tests with), and the rustup installer is a fixed release checked
+against its SHA-256. The job summary of each package lists image, `rustc`, `cargo`, rustup and
+the craft-fonts commit. The rolling distributions (Tumbleweed, Arch) and the toolchain move on
+only through a pull request that changes the digest or version.
 
 ## Flatpak
 - The Rust crates are built offline from checksum-verified sources that

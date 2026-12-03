@@ -19,6 +19,11 @@ env:
   # The craft-fonts faces are required in a release (apps/commscraft/build.rs); the same pinned
   # commit as the Flatpak manifest.
   CRAFT_FONTS_COMMIT: 26a79230872f9b2acd3dd68500677e294350ab94
+  # Fixed build inputs (issue #322): the Rust toolchain the CI tests with, installed by a rustup
+  # release whose binary is checked against its SHA-256. Raised on purpose in a pull request.
+  RUST_TOOLCHAIN: "1.100.1"
+  RUSTUP_VERSION: "1.29.3"
+  RUSTUP_SHA256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 jobs:
   package:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -27,13 +32,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Images pinned by digest (issue #322); the rolling distributions (Tumbleweed, Arch) are
+        # moved to a new digest on purpose in a pull request. Digests from Docker Hub, 2026-12-03.
         include:
-          - { image: "debian:13", format: deb, family: apt }
-          - { image: "ubuntu:24.04", format: deb, family: apt }
-          - { image: "ubuntu:26.04", format: deb, family: apt }
-          - { image: "fedora:latest", format: rpm, family: dnf }
-          - { image: "opensuse/tumbleweed", format: rpm, family: zypper }
-          - { image: "archlinux:latest", format: arch, family: pacman }
+          - { image: "debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2", format: deb, family: apt }
+          - { image: "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", format: deb, family: apt }
+          - { image: "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd", format: deb, family: apt }
+          - { image: "fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c", format: rpm, family: dnf }
+          - { image: "opensuse/tumbleweed@sha256:2c58fc1107c741f8384cd5245ad91274aea85362699c870e1cefd0627006fb59", format: rpm, family: zypper }
+          - { image: "archlinux:latest@sha256:2c5ac1ad1892a11f26b77c0de62d15556ab4b11e97c166db9706f13e35ab77a7", format: arch, family: pacman }
     container: ${{ matrix.image }}
     steps:
       - name: Build tools and libraries
@@ -63,10 +70,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Rust (stable, as the CI)
+      - name: Rust (fixed version, checked rustup)
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain stable
+          curl --proto '=https' --tlsv1.2 -sSfo /tmp/rustup-init \
+            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
+          echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
+          rm -f /tmp/rustup-init
           # Not through GITHUB_PATH: an image without its own PATH (openSUSE) would then get
           # only this directory; the build step loads ~/.cargo/env instead.
       - name: craft-fonts
@@ -80,6 +91,16 @@ jobs:
         run: |
           . "$HOME/.cargo/env"
           cargo build --release --locked -p commscraft -p commscraft-cli
+      - name: Build inputs
+        run: |
+          . "$HOME/.cargo/env"
+          {
+            echo "image: ${{ matrix.image }}"
+            rustc --version
+            cargo --version
+            echo "rustup-init ${RUSTUP_VERSION} sha256 ${RUSTUP_SHA256}"
+            echo "craft-fonts ${CRAFT_FONTS_COMMIT}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
