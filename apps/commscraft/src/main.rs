@@ -1399,6 +1399,11 @@ fn main() {
             std::env::args().skip(2),
         ));
     }
+    // Wayland only (owner decision of 2026-12-03): X11 is not supported.
+    if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty()) {
+        eprintln!("commscraft: CommSCraft needs a Wayland session (WAYLAND_DISPLAY is not set)");
+        std::process::exit(1);
+    }
     // Received video is shown in the conversation window, as in the Windows client (the decoder
     // stays in its sandboxed process and hands the pictures back).
     commscraft_client::video_window::set_embedded(true);

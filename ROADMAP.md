@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (meeting media over IPv4 relays, meeting content in own meetings)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (video decoder and window in separate processes, Wayland only)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **864 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **55 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **872 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-03 | Received video in two sandboxed processes (issue #315): a decoder with the one GPU chosen for video but no window and no socket, and a window with only its Wayland connection but no GPU and no decoder; pictures go between them as file descriptors (DMA-BUF without copying, sealed memfd for CPU pictures) over the new `commscraft-helper-ipc` channel, GPU pictures come back when the compositor is done. New `commscraft-gpu-select` (render nodes, vendor, one choice for video and later the local models). Wayland only: the X11 video path (FFmpeg `xv`) and the desktop client's X11 backend are gone. `tested-in-lab`: 558 pictures on the GPU path, none lost. Version 0.92.21-beta. |
 | 2026-12-03 | Meetings: the audio and video of a meeting ask the media relay for IPv4 only – the A/V conferencing server refused offers with IPv6 relayed candidates (488, 7014 "Invalid ICE transport candidates") once the edge offered IPv6; meetings CommSCraft schedules get web conferencing and application sharing too, so polls and whiteboards work in them; the transcript's consent asks in the chat when no poll appears (attendees may not add content). `tested-in-lab`: meeting audio, poll created by a presenter, a yes vote starts the transcript. Version 0.92.20-beta. |
 | 2026-12-03 | Video sandbox (issue #315): on the GPU path in a Wayland session the helper connects to the compositor before its sandbox and can then open or connect no socket at all (no D-Bus or other session service), with Landlock closing abstract sockets and signals; the CPU path keeps its profile. Received video needs the full Landlock (Linux 6.12 or newer); a sandbox the kernel enforces only in part counts as none (`tested-in-lab`: 592 pictures on the GPU path, none lost). Version 0.92.19-beta. |
 | 2026-12-03 | Live captions follow continuous talk within seconds: an utterance ends after a 0.5 s pause, after 5 s of talk already at a short breath, and at 8 s at the latest (before: only after a pause, or 12 s); the verbose log shows speech length and the time to write it out (lab: 3.1 s of speech in 0.8 s). In a meeting the transcript's consent is asked with a poll (yes/no): it runs only when as many voted yes as others are present, any no ends it; in two-party calls the chat still asks (`tested-offline`). Version 0.92.18-beta. |

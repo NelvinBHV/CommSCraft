@@ -187,12 +187,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
-name = "as-raw-xcb-connection"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
-
-[[package]]
 name = "ashpd"
 version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -788,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -833,28 +827,28 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -862,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-ice",
@@ -879,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "serde_json",
  "tract-hir",
@@ -889,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -931,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -942,7 +936,9 @@ dependencies = [
  "commscraft-discovery",
  "commscraft-dlx",
  "commscraft-ews",
+ "commscraft-gpu-select",
  "commscraft-h264uc",
+ "commscraft-helper-ipc",
  "commscraft-media",
  "commscraft-net",
  "commscraft-ntlm",
@@ -979,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -988,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -996,29 +992,33 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-g722"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
+
+[[package]]
+name = "commscraft-gpu-select"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1028,15 +1028,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
+
+[[package]]
+name = "commscraft-helper-ipc"
+version = "0.92.21-beta"
+dependencies = [
+ "rustix 1.1.6",
+]
 
 [[package]]
 name = "commscraft-ice"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1044,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1053,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1065,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1079,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "hmac 0.12.1",
  "md-5 0.10.6",
@@ -1090,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1098,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1106,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1114,7 +1121,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1123,18 +1130,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-qoe"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1147,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1159,11 +1166,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1172,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1180,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1198,18 +1205,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "sha1 0.10.7",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-sipae"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1219,11 +1226,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-srtp"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "aes 0.8.4",
  "hmac 0.12.1",
@@ -1233,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-ice",
  "hmac 0.12.1",
@@ -1245,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1262,11 +1269,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-translate"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1275,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1283,11 +1290,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1296,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1304,11 +1311,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1316,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-h264uc",
  "ffmpeg-next",
@@ -1324,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1334,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1344,14 +1351,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "0.92.20-beta"
+version = "0.92.21-beta"
 
 [[package]]
 name = "concurrent-queue"
@@ -2438,7 +2445,6 @@ dependencies = [
  "cgl",
  "dispatch2",
  "glutin_egl_sys",
- "glutin_glx_sys",
  "glutin_wgl_sys",
  "libloading",
  "objc2 0.6.5",
@@ -2449,7 +2455,6 @@ dependencies = [
  "raw-window-handle",
  "wayland-sys",
  "windows-sys 0.52.0",
- "x11-dl",
 ]
 
 [[package]]
@@ -2472,16 +2477,6 @@ checksum = "4c4680ba6195f424febdc3ba46e7a42a0e58743f2edb115297b86d7f8ecc02d2"
 dependencies = [
  "gl_generator",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "glutin_glx_sys"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a7bb2938045a88b612499fbcba375a77198e01306f52272e692f8c1f3751185"
-dependencies = [
- "gl_generator",
- "x11-dl",
 ]
 
 [[package]]
@@ -6341,7 +6336,6 @@ dependencies = [
  "atomic-waker",
  "bitflags 2.13.2",
  "block2 0.5.1",
- "bytemuck",
  "calloop 0.13.0",
  "cfg_aliases",
  "concurrent-queue",
@@ -6358,7 +6352,6 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "objc2-ui-kit 0.2.2",
  "orbclient",
- "percent-encoding",
  "pin-project",
  "raw-window-handle",
  "redox_syscall 0.4.1",
@@ -6377,8 +6370,6 @@ dependencies = [
  "web-sys",
  "web-time",
  "windows-sys 0.52.0",
- "x11-dl",
- "x11rb",
  "xkbcommon-dl",
 ]
 
@@ -6434,27 +6425,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "x11-dl"
-version = "2.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38735924fedd5314a6e548792904ed8c6de6636285cb9fec04d5b1db85c1516f"
-dependencies = [
- "libc",
- "once_cell",
- "pkg-config",
-]
-
-[[package]]
 name = "x11rb"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
 dependencies = [
- "as-raw-xcb-connection",
  "gethostname",
- "libc",
- "libloading",
- "once_cell",
  "rustix 1.1.6",
  "x11rb-protocol",
 ]

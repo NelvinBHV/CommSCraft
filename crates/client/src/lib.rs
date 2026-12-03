@@ -24,6 +24,7 @@ pub mod tlsdsk;
 pub mod transcript;
 pub mod ucwa;
 pub mod video_call;
+pub mod video_split;
 pub mod video_window;
 pub mod voice;
 pub mod xdg;
