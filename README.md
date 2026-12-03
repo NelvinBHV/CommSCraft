@@ -88,6 +88,9 @@ captions of all speakers (the others and your own microphone) go with time and s
 ## Building and running
 
 Requirements: Rust (stable) and the ALSA development files (`libasound2-dev` / `alsa-lib`).
+Received video needs **Linux 6.12 or newer** with Landlock enabled: its decoder runs only in the
+full kernel sandbox (on an older kernel, e.g. Ubuntu 24.04's 6.8, use its newer HWE kernel;
+`COMMSCRAFT_VIDEO_UNCONFINED=1` decodes without the sandbox at your own risk).
 The Flatpak takes the camera through the desktop's Camera portal: PipeWire needs camera
 support (standard in most distributions; on Gentoo `media-video/pipewire[v4l]`).
 The notification area icon needs a StatusNotifierItem host: built into KDE Plasma, Xfce,
