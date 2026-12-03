@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (model downloads)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (local files and models, SRTCP key lifetime)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -58,7 +58,7 @@ This page lists the rules every crate follows and how each is enforced. The gene
 | Credentials only to the user's servers over HTTPS | Address book search uses only provisioned HTTPS URLs in the user's SIP domain or a trusted domain; NTLM over HTTP stays on one verified TLS connection and is bound to it with `tls-server-end-point` channel bindings (issue #42), the password never leaves the registrar; the search text is bounded and escaped, the SOAP answer parsed without DTD, SIP URIs checked, display text stripped of control characters | `dlx`, `net`, `register` |
 | Conferences only on the user's command | A conference is created or joined only by a user command; invitations are reported, never auto-joined; focus/MCU URIs and roster entries are checked SIP URIs; the roster is bounded (250 participants, 16 endpoints each); delivery notifications only match our own Message-Ids and time out after 10 s | `conf`, `session` |
 | Audio devices behind one adapter | Only `audio-alsa` links a system audio library; device name checked; only mono 16-bit at the codec rates; the negotiated rate must equal the requested one; bounded buffers; nothing from the network is interpreted there | `audio-alsa` |
-| Media authenticated before use | SRTP/SRTCP: tag checked in constant time before decryption and before any state change; 64-entry replay window per SSRC and for SRTCP; wrong MKI refused; at most 32 streams per context; failures counted, never logged with content; keys zeroised. RTP/RTCP parsers bounded (1500 octets, 16 compound parts, 10 report blocks) | `srtp`, `rtp` |
+| Media authenticated before use | SRTP/SRTCP: tag checked in constant time before decryption and before any state change; 64-entry replay window per SSRC and for SRTCP; wrong MKI refused; at most 32 streams per context; failures counted, never logged with content; keys zeroised. The SRTCP index of a key never wraps: after 2^31 packets the key protects no more RTCP (RFC 3711 §9.2, issue #321). RTP/RTCP parsers bounded (1500 octets, 16 compound parts, 10 report blocks) | `srtp`, `rtp` |
 | No silent plaintext media | SDP: only AES_CM_128_HMAC_SHA1_80 with inline 30-octet keys and 1-byte MKI; an encrypted offer without usable key is refused; a plaintext answer or offer is accepted only by explicit policy (`Encryption::Off` / `allow_plaintext`); a peer reusing our key is refused; keys never printed, zeroised; SDP parsing bounded | `sdp` |
 | STUN integrity first | STUN: ≤ 1500 octets, ≤ 32 attributes, lengths checked; MESSAGE-INTEGRITY compared in constant time and accepted only as the last attribute (FINGERPRINT may follow) | `stun` |
 | Devices only during a call | CLI: microphone and speaker are opened only for an answered call and closed when it ends; queues between media and device threads are bounded (frames dropped, never piled up); the relay password is passed to the media thread once | `commscraft-cli` |
@@ -120,8 +120,15 @@ This page lists the rules every crate follows and how each is enforced. The gene
   the manifest of the release at a pinned repository revision; the body may not exceed the size,
   the response head is bounded, and a file is used only after both match (a mismatch deletes
   it). The model is moved into place only when all its files passed (`net::download`,
-  `client::models`). The model files are then parsed by tract within the size limits of the
-  manifest.
+  `client::models`). A download must finish within its size at 50 KB/s plus five minutes, so a
+  trickling server cannot hold it open (issue #319); the destination is written only as a
+  regular file, never through a symbolic link (issue #320). Before a model is parsed, its
+  installed files are checked against the manifest – regular files of the listed size, then
+  the SHA-256 once per program start – and a changed or damaged model is not loaded (issue
+  #316). The model files are then parsed by tract within the size limits of the manifest.
+- **Local state files:** the per-account trust file and the endpoint ID are written to a new
+  0600 file that is renamed into place, never through a symbolic link, and read only as regular
+  files; their directory is a real directory set to 0700 (issue #320).
 - **Dependency advisories (issue #147):** the CI job `advisories` checks every crate in
   `Cargo.lock` against the RustSec database (`cargo audit --deny warnings`, pinned version),
   unmaintained and unsound crates included. The native FFmpeg, ALSA and Kerberos libraries are

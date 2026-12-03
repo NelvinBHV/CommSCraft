@@ -42,6 +42,9 @@ pub enum SrtpError {
     TooManyStreams,
     /// The HMAC key could not be set up.
     Key,
+    /// The SRTCP index space of the master key is used up: nothing more is sent with this
+    /// key, new keys are needed (RFC 3711 §9.2: at most 2^31 SRTCP packets per key).
+    KeyExhausted,
 }
 
 impl std::fmt::Display for SrtpError {
@@ -54,6 +57,7 @@ impl std::fmt::Display for SrtpError {
             Self::UnknownMki => f.write_str("unknown master key identifier"),
             Self::TooManyStreams => f.write_str("too many streams"),
             Self::Key => f.write_str("bad key"),
+            Self::KeyExhausted => f.write_str("SRTCP key used up, new keys needed"),
         }
     }
 }

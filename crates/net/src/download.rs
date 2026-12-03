@@ -19,6 +19,16 @@ pub const MAX_REDIRECTS: usize = 5;
 /// The largest response head read (bytes).
 const MAX_HEAD: usize = 32 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// The slowest transfer accepted (bytes per second) and the extra time on top: a file of `n`
+/// bytes must arrive within `n / MIN_RATE + SLACK`, so a server that trickles a byte now and
+/// then cannot hold a download open for ever (issue #319; design).
+const MIN_RATE: u64 = 50 * 1024;
+const SLACK: Duration = Duration::from_secs(5 * 60);
+
+/// The time a file of `size` bytes may take at most.
+pub fn deadline_for(size: u64) -> Duration {
+    SLACK.saturating_add(Duration::from_secs(size / MIN_RATE))
+}
 
 #[derive(Debug)]
 pub enum DownloadError {
@@ -31,6 +41,8 @@ pub enum DownloadError {
     /// Size or SHA-256 differ from what is expected: the file was deleted.
     Check(String),
     Cancelled,
+    /// The file did not arrive in time (the partial file stays for a later try).
+    TooSlow,
 }
 
 impl std::fmt::Display for DownloadError {
@@ -42,6 +54,9 @@ impl std::fmt::Display for DownloadError {
             DownloadError::Redirect(e) => write!(f, "redirect refused: {e}"),
             DownloadError::Check(e) => write!(f, "check failed: {e}"),
             DownloadError::Cancelled => f.write_str("cancelled"),
+            DownloadError::TooSlow => {
+                f.write_str("too slow: the server did not send the file in time")
+            }
         }
     }
 }
@@ -231,6 +246,30 @@ pub fn download(
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(), DownloadError> {
+    download_within(connector, fetch, dest, progress, deadline_for(fetch.size))
+}
+
+/// The destination is written only as a regular file, never through a symbolic link (or onto
+/// another kind of file) placed there (issue #320).
+fn check_destination(dest: &Path) -> Result<(), DownloadError> {
+    match std::fs::symlink_metadata(dest) {
+        Ok(m) if !m.is_file() => Err(DownloadError::Io(std::io::Error::other(format!(
+            "{} is not a regular file",
+            dest.display()
+        )))),
+        _ => Ok(()),
+    }
+}
+
+fn download_within(
+    connector: &dyn Connector,
+    fetch: &Fetch<'_>,
+    dest: &Path,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+    budget: Duration,
+) -> Result<(), DownloadError> {
+    let started = std::time::Instant::now();
+    check_destination(dest)?;
     // A complete file from before: only checked.
     let have = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
     if have > fetch.size {
@@ -305,6 +344,7 @@ pub fn download(
                             fetch.size
                         )));
                     }
+                    check_destination(dest)?;
                     let mut file = std::fs::OpenOptions::new()
                         .create(true)
                         .truncate(false)
@@ -329,6 +369,10 @@ pub fn download(
                             file.flush()?;
                             return Err(DownloadError::Cancelled);
                         }
+                        if started.elapsed() > budget {
+                            file.flush()?;
+                            return Err(DownloadError::TooSlow);
+                        }
                         let n = s.recv(&mut buf)?;
                         if n == 0 {
                             file.flush()?;
@@ -352,6 +396,7 @@ pub fn download(
             }
         }
     }
+    check_destination(dest)?;
     let len = std::fs::metadata(dest)?.len();
     let sum = file_sha256(dest)?;
     if len != fetch.size || sum != fetch.sha256 {
@@ -606,5 +651,68 @@ mod tests {
         let partial = std::fs::metadata(&dest).unwrap().len();
         assert!(partial > 0 && partial < 100);
         let _ = std::fs::remove_file(&dest);
+    }
+
+    /// A server too slow for the deadline: the download stops, the partial file stays.
+    #[test]
+    fn a_trickling_server_runs_into_the_deadline() {
+        let body = vec![7u8; 100];
+        let m = Mock::default();
+        m.responses.lock().unwrap().push((
+            "huggingface.co".into(),
+            [
+                b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n".to_vec(),
+                body.clone(),
+            ]
+            .concat(),
+        ));
+        let dest = tmp("slow");
+        let f = Fetch {
+            url: "https://huggingface.co/f",
+            size: 100,
+            sha256: sha(&body),
+            user_agent: "t",
+            allow: &allow,
+        };
+        let r = download_within(&m, &f, &dest, &mut |_, _| true, Duration::ZERO);
+        assert!(matches!(r, Err(DownloadError::TooSlow)));
+        assert!(dest.exists(), "the partial file stays for a later try");
+        let _ = std::fs::remove_file(&dest);
+        // The budget grows with the size: about 1.5 GB may take a few hours, not for ever.
+        assert!(deadline_for(1_500_000_000) > Duration::from_secs(8 * 3600));
+        assert!(deadline_for(1_500_000_000) < Duration::from_secs(10 * 3600));
+    }
+
+    /// A symbolic link at the destination is never written through.
+    #[test]
+    fn a_symbolic_link_at_the_destination_is_refused() {
+        let victim = tmp("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        let dest = tmp("link");
+        std::os::unix::fs::symlink(&victim, &dest).unwrap();
+        let body = vec![7u8; 4];
+        let m = Mock::default();
+        m.responses.lock().unwrap().push((
+            "huggingface.co".into(),
+            [
+                b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n".to_vec(),
+                body.clone(),
+            ]
+            .concat(),
+        ));
+        let f = Fetch {
+            url: "https://huggingface.co/f",
+            size: 4,
+            sha256: sha(&body),
+            user_agent: "t",
+            allow: &allow,
+        };
+        assert!(matches!(
+            download(&m, &f, &dest, &mut |_, _| true),
+            Err(DownloadError::Io(_))
+        ));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        let _ = std::fs::remove_file(&dest);
+        let _ = std::fs::remove_file(&victim);
     }
 }
