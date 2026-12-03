@@ -173,6 +173,8 @@ pub enum ToWorker {
     },
     /// Back to the automatic state.
     ResetStatus,
+    /// The user's answer to the trust question shown last (issues #313, #314).
+    AnswerTrust(bool),
     /// Join a meeting by its https link.
     JoinMeetingLink(String),
     /// Read the Conversation History folder.
@@ -713,6 +715,8 @@ struct Session {
     pending_conf: BTreeMap<u32, u32>,
     /// The audio call of each meeting (conversation → call), for recording it.
     conf_call: BTreeMap<u32, u32>,
+    /// The own phone state last asked for (I-17).
+    phone_state: Option<pres::PhoneActivity>,
     pending_in: BTreeMap<u32, u32>,
     /// SD-51: media prepared while a call rings (media ID → call) and the early answer of a
     /// call (call → media ID, local), sent again in the 200.
@@ -778,6 +782,13 @@ struct Session {
     join_scheduled: bool,
     tls: TlsClient,
     trust: setup::Trust,
+    /// Domains the user was asked about in this run (asked once; issue #313).
+    trust_asked: Vec<String>,
+    /// EWS endpoints from colleagues' contact cards waiting for the user's yes, by domain.
+    trust_pending: Vec<(String, String)>,
+    /// The domain of the question on screen, and the questions after it (domain, host).
+    trust_asking: Option<String>,
+    trust_queue: Vec<(String, String)>,
 }
 
 /// A contact list change asked for by the interface.
@@ -1170,6 +1181,24 @@ pub fn address_book_contacts(found: &[commscraft_abs::book::Entry]) -> Vec<Conta
         .collect()
 }
 
+/// Waits for the user's answer to the trust question before the sign-in (at most five minutes;
+/// signing out or no answer is a no). Other commands cannot apply before the sign-in and are
+/// dropped.
+fn wait_for_trust(cmds: &Receiver<ToWorker>) -> bool {
+    let until = Instant::now() + Duration::from_secs(300);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match cmds.recv_timeout(left) {
+            Ok(ToWorker::AnswerTrust(yes)) => return yes,
+            Ok(ToWorker::SignOut) | Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
+}
+
 fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) -> Result<(), Ended> {
     let fail = |s: String| Ended::Failed(s);
     let aor = form.address.clone();
@@ -1192,16 +1221,29 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
             }
         };
         // A server outside the SIP domain that the user's own Autodiscover named over verified
-        // HTTPS: trusted without asking (as the Windows client with the organisation's trusted
-        // domains) and remembered; servers from anywhere else are never trusted.
+        // HTTPS: used only after the user agreed in the prompt, as the Windows client asks
+        // (its TrustModelData, KB 2531068); the yes is remembered for the account (issues
+        // #313, #314). Servers from anywhere else are never offered.
         let mut confirm =
             |host: &str, _user_domain: &str, named_by: &str, trust: &mut setup::Trust| {
                 let domain = setup::Trust::domain_of(host);
-                if verbose() {
-                    eprintln!("trusting {domain}: named by {named_by} over verified HTTPS");
+                out.event(AppEvent::TrustQuestion(
+                    commscraft_ui::model::TrustQuestion {
+                        host: host.to_string(),
+                        domain: domain.clone(),
+                        user_domain: user_domain.clone(),
+                        named_by: named_by.to_string(),
+                        from_presence: false,
+                    },
+                ));
+                let yes = wait_for_trust(cmds);
+                if yes {
+                    if verbose() {
+                        eprintln!("trusting {domain}: the user agreed (named by {named_by})");
+                    }
+                    trust.remember(&domain);
                 }
-                trust.remember(&domain);
-                true
+                yes
             };
         setup::discover(
             &tls,
@@ -1344,6 +1386,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         pending_out: BTreeMap::new(),
         pending_conf: BTreeMap::new(),
         conf_call: BTreeMap::new(),
+        phone_state: None,
         pending_in: BTreeMap::new(),
         early_in: BTreeMap::new(),
         early_ready: BTreeMap::new(),
@@ -1385,6 +1428,10 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         join_scheduled: false,
         tls,
         trust,
+        trust_asked: Vec::new(),
+        trust_pending: Vec::new(),
+        trust_asking: None,
+        trust_queue: Vec::new(),
     };
     let started = Instant::now();
     let mut outputs = s.engine.start(now());
@@ -2447,10 +2494,65 @@ impl Session {
         session.or_else(|| self.keys.get(&key).copied())
     }
 
+    /// Shows the next trust question for an Exchange address from a colleague's contact card,
+    /// unless one is on screen (one at a time; issue #313).
+    fn ask_trust(&mut self, out: &Out) {
+        if self.trust_asking.is_some() || self.trust_queue.is_empty() {
+            return;
+        }
+        let (domain, host) = self.trust_queue.remove(0);
+        let user_domain = self
+            .engine
+            .aor()
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        self.trust_asking = Some(domain.clone());
+        out.event(AppEvent::TrustQuestion(
+            commscraft_ui::model::TrustQuestion {
+                host,
+                domain,
+                user_domain,
+                named_by: String::new(),
+                from_presence: true,
+            },
+        ));
+    }
+
     fn command(&mut self, c: ToWorker, out: &Out) -> Vec<Output> {
         let t = now();
         match c {
             ToWorker::ResetStatus => self.engine.command(C::ResetStatus, t),
+            ToWorker::AnswerTrust(yes) => {
+                let Some(domain) = self.trust_asking.take() else {
+                    return Vec::new();
+                };
+                let waiting: Vec<String> = self
+                    .trust_pending
+                    .iter()
+                    .filter(|(d, _)| *d == domain)
+                    .map(|(_, u)| u.clone())
+                    .collect();
+                self.trust_pending.retain(|(d, _)| *d != domain);
+                if yes {
+                    self.trust.remember(&domain);
+                    if let Some(photos) = &self.photos {
+                        photos.trust_domain(&domain);
+                        for url in waiting {
+                            if self.ews_hints.len() < 8 && !self.ews_hints.contains(&url) {
+                                photos.ews_hint(&url);
+                                self.ews_hints.push(url);
+                            }
+                        }
+                        if !self.calendar_ok {
+                            self.calendar_next = None;
+                        }
+                    }
+                }
+                self.ask_trust(out);
+                Vec::new()
+            }
             ToWorker::ScheduleMeeting {
                 subject,
                 minutes,
@@ -3435,6 +3537,23 @@ impl Session {
         if !peers.is_empty() {
             more.extend(self.engine.command(C::WatchPresence { uris: peers }, now()));
         }
+        // I-17: while a call runs the own state says "on the phone", in a meeting's audio "in a
+        // conference" – published as this endpoint's phoneState, removed when the last call ends.
+        let phone = if self
+            .conf_call
+            .values()
+            .any(|c| self.media_of_call.contains_key(c))
+        {
+            Some(pres::PhoneActivity::InAConference)
+        } else if !self.media_of_call.is_empty() {
+            Some(pres::PhoneActivity::OnThePhone)
+        } else {
+            None
+        };
+        if phone != self.phone_state && self.signed_in {
+            self.phone_state = phone;
+            more.extend(self.engine.command(C::PhoneState(phone), now()));
+        }
         if more.is_empty() {
             Ok(None)
         } else {
@@ -3642,21 +3761,33 @@ impl Session {
                     let colleague = same_organisation(&p.uri, &own);
                     match host {
                         Some(h) if colleague => {
-                            if !commscraft_url::in_domain(&h, &own) && !self.trust.trusts(&h) {
-                                let domain = setup::Trust::domain_of(&h);
-                                if verbose() {
-                                    eprintln!("trusting {domain}: Exchange named by a colleague's presence");
+                            if commscraft_url::in_domain(&h, &own) || self.trust.trusts(&h) {
+                                if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url)
+                                {
+                                    self.ews_hints.push(ph.ews_url.clone());
+                                    photos.ews_hint(&ph.ews_url);
+                                    // Exchange may be reachable through this endpoint: the
+                                    // appointments not loaded yet are asked for at once.
+                                    if !self.calendar_ok {
+                                        self.calendar_next = None;
+                                    }
                                 }
-                                self.trust.remember(&domain);
-                                photos.trust_domain(&domain);
-                            }
-                            if self.ews_hints.len() < 8 && !self.ews_hints.contains(&ph.ews_url) {
-                                self.ews_hints.push(ph.ews_url.clone());
-                                photos.ews_hint(&ph.ews_url);
-                                // Exchange may be reachable through this endpoint: the
-                                // appointments not loaded yet are asked for at once.
-                                if !self.calendar_ok {
-                                    self.calendar_next = None;
+                            } else {
+                                // Outside the SIP domain and not agreed to yet: the user is
+                                // asked once, as the Windows client asks (issue #313); the
+                                // endpoint waits for the answer.
+                                let domain = setup::Trust::domain_of(&h);
+                                if self.trust_pending.len() < 8
+                                    && !self.trust_pending.iter().any(|(_, u)| u == &ph.ews_url)
+                                {
+                                    self.trust_pending
+                                        .push((domain.clone(), ph.ews_url.clone()));
+                                }
+                                if !self.trust_asked.contains(&domain) && self.trust_asked.len() < 8
+                                {
+                                    self.trust_asked.push(domain.clone());
+                                    self.trust_queue.push((domain, h.clone()));
+                                    self.ask_trust(out);
                                 }
                             }
                         }
@@ -4504,6 +4635,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// Issues #313/#314: before the sign-in only the user's answer decides; signing out or a
+    /// closed channel is a no, other commands do not answer.
+    #[test]
+    fn the_trust_question_waits_for_the_users_answer() {
+        let (tx, rx) = mpsc::sync_channel(8);
+        tx.send(ToWorker::ResetStatus).unwrap();
+        tx.send(ToWorker::AnswerTrust(true)).unwrap();
+        assert!(wait_for_trust(&rx));
+        tx.send(ToWorker::AnswerTrust(false)).unwrap();
+        assert!(!wait_for_trust(&rx));
+        tx.send(ToWorker::SignOut).unwrap();
+        assert!(!wait_for_trust(&rx));
+        drop(tx);
+        assert!(!wait_for_trust(&rx));
+    }
 
     #[test]
     fn servers() {

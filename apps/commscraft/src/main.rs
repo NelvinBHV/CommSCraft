@@ -885,8 +885,6 @@ impl DesktopApp {
                 Some(ToWorker::SignOut)
             }
             UiIntent::SearchDirectory { text } => Some(ToWorker::Search { text }),
-            // No trust question is asked any more (own organisation trusted, others not).
-            UiIntent::AnswerTrust(_) => None,
             UiIntent::PrefsChanged => {
                 if let Err(e) = prefs::save(&self.ui.prefs) {
                     eprintln!("preferences not saved: {e}");
@@ -958,6 +956,7 @@ impl DesktopApp {
             UiIntent::AcknowledgeSubscriber { uri } => {
                 Some(ToWorker::Contacts(ContactChange::Acknowledge { uri }))
             }
+            UiIntent::AnswerTrust(yes) => Some(ToWorker::AnswerTrust(yes)),
             UiIntent::ForgetPassword => {
                 if let Some(account) = self.ui.stored_password_for.take() {
                     if let Err(e) = vault::forget(&account) {
