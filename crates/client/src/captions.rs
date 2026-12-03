@@ -256,6 +256,8 @@ fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>, live:
             return;
         }
         if let Some(utterance) = seg.push(&frame, rate) {
+            let started = std::time::Instant::now();
+            let spoken_ms = utterance.len() / 16;
             let text = match model.lock() {
                 Ok(mut t) => t
                     .transcribe(&utterance)
@@ -270,6 +272,13 @@ fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>, live:
                     with_translation(t, lang.as_deref())
                 }
             });
+            // Diagnosis of slow captions (I-21): speech length and the time to write it out.
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!(
+                    "captions: {spoken_ms} ms of speech written out in {} ms",
+                    started.elapsed().as_millis()
+                );
+            }
             if !live.holds() {
                 // Switched off while this utterance was transcribed: it is not handed on.
                 return;
