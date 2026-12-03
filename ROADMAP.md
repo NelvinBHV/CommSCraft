@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (translation of the captions)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (transcript with consent)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **838 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **53 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **843 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-01 | Transcript of the live captions with the consent of all participants: a request in the call's chat (German and English), writing only while every present participant answered yes, paused when someone joins until they agree, ended and discarded on "stopp"/"stop" or a late "nein"; the captions of all speakers – the others and the own microphone, transcribed on the device only while the transcript runs and not while muted or on hold – with time and speaker to a text file in Documents/CommSCraft; status at the top of the call's stage (`client::transcript`, desktop client; `tested-in-lab`: the request reached the other side, after its "ja" the captions were written, "ended" was announced). No summary and no language model (owner decision). Version 0.92.10-beta. |
 | 2026-11-30 | Translation of the captions (MCE-04, second part): OPUS-MT of the University of Helsinki (de→en Apache-2.0, en→de CC-BY-4.0; ONNX exports, set up by the assistant at pinned revisions, about 0.6 GB per pair) run by tract with the decoder's cache, sentence by sentence (the model stops after the first sentence otherwise); the text cut by an own SentencePiece unigram tokenizer (Viterbi over `tokenizer.json`); the language of each caption as Whisper detected it; the translation shown below the caption (`translate`, `client::captions`; call window More → translate captions into English / German; `/translate` in the CLI; `tested-in-lab`: German speech over a G.722 call came out as captions with their English translation, about 0.5 s per caption). Version 0.92.9-beta. |
 | 2026-11-30 | Live captions with a real voice `tested-in-lab` (the owner speaking at the Windows client, captions at CommSCraft over a G.722 call: well understandable); Whisper's descriptions of sounds ("[Klicken]", "[Musik]", "(Lachen)") are left out of the captions. Version 0.92.8-beta. |
 | 2026-11-30 | Setup assistant for the local models: at the first start (and when a release brings new model revisions) the desktop client lists the functions that compute on the device with model, size, licence and source; it downloads only after the user's confirmation, from the official repository at the revision and SHA-256 per file a manifest in each release fixes, over verified HTTPS with redirects only to the model host and its CDN, streamed to disk, continued after an interruption (Range), every file checked before the model is moved into place; cancellable; models can be removed (`net::download`, `client::models`, `ui::views::setup`; options page Audio device → Local models; `commscraft-cli models list|install|remove`; tested against Hugging Face: 1.5 GB in about 20 s, all checks passed). Version 0.92.7-beta. |

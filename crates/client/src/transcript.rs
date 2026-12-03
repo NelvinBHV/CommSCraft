@@ -1,0 +1,429 @@
+//! The transcript of a call's live captions (owner decisions of 2026-12-01): only with the
+//! consent of all participants. Asking is a chat message into the call's conversation; every
+//! other participant answers "ja"/"yes" or "nein"/"no"; the transcript runs only while all
+//! present participants agreed; someone joining later pauses it until they agree; "nein" before
+//! the start ends the request, "stopp"/"stop" from anyone ends the transcript and discards what
+//! was written. The captions of all speakers – the others and the own microphone – go with
+//! time and speaker to a text file in `Documents/CommSCraft`.
+//!
+//! [`Consent`] is the state machine (no I/O); [`Writer`] the file.
+
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// The request posted into the chat (German and English: the others may use either).
+pub fn request_text(me: &str) -> String {
+    format!(
+        "{me} möchte eine Mitschrift dieses Gesprächs anlegen (die Live-Untertitel aller Sprecher, nur auf dem eigenen Gerät gespeichert). Bitte mit „ja“ zustimmen oder mit „nein“ ablehnen; „stopp“ beendet sie jederzeit. / {me} would like to keep a transcript of this conversation (the live captions of all speakers, stored on their own device only). Please reply \"yes\" to agree or \"no\" to decline; \"stop\" ends it at any time."
+    )
+}
+
+pub fn started_text() -> &'static str {
+    "Alle haben zugestimmt: die Mitschrift läuft. / Everyone agreed: the transcript is running."
+}
+
+pub fn ended_text() -> &'static str {
+    "Die Mitschrift ist beendet. / The transcript has ended."
+}
+
+pub fn discarded_text() -> &'static str {
+    "Die Mitschrift wurde beendet und verworfen. / The transcript was ended and discarded."
+}
+
+/// What an answer in the chat means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    Stop,
+}
+
+/// The answer in a chat message: the message alone is the word (case and punctuation ignored).
+pub fn answer(text: &str) -> Option<Answer> {
+    let w: String = text
+        .trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    match w.as_str() {
+        "ja" | "yes" | "j" | "y" | "ok" | "einverstanden" | "agree" => Some(Answer::Yes),
+        "nein" | "no" | "n" => Some(Answer::No),
+        "stopp" | "stop" => Some(Answer::Stop),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// Waiting for answers: who has not agreed yet.
+    Asking {
+        missing: BTreeSet<String>,
+    },
+    Recording,
+    /// Someone present has not agreed (joined later).
+    Paused {
+        missing: BTreeSet<String>,
+    },
+    /// Over: declined, stopped (discard) or ended by us.
+    Declined {
+        by: String,
+    },
+    Stopped {
+        by: String,
+    },
+    Ended,
+}
+
+/// The consent of a call's participants.
+#[derive(Debug, Clone)]
+pub struct Consent {
+    present: BTreeSet<String>,
+    agreed: BTreeSet<String>,
+    state: State,
+}
+
+/// What a change means for the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// Start (or resume) writing.
+    Start,
+    /// Stop writing for now (someone has not agreed).
+    Pause,
+    /// Over; `discard`: delete what was written.
+    End { discard: bool },
+}
+
+fn norm(uri: &str) -> String {
+    uri.trim().trim_start_matches("sip:").to_ascii_lowercase()
+}
+
+impl Consent {
+    /// Asks the `others` (the participants but us).
+    pub fn new<'a>(others: impl IntoIterator<Item = &'a str>) -> Self {
+        let present: BTreeSet<String> = others.into_iter().map(norm).collect();
+        let state = State::Asking {
+            missing: present.clone(),
+        };
+        Consent {
+            present,
+            agreed: BTreeSet::new(),
+            state,
+        }
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn recording(&self) -> bool {
+        self.state == State::Recording
+    }
+
+    pub fn over(&self) -> bool {
+        matches!(
+            self.state,
+            State::Declined { .. } | State::Stopped { .. } | State::Ended
+        )
+    }
+
+    fn missing(&self) -> BTreeSet<String> {
+        self.present.difference(&self.agreed).cloned().collect()
+    }
+
+    /// Re-evaluates after a change of answers or participants.
+    fn settle(&mut self) -> Option<Change> {
+        if self.over() {
+            return None;
+        }
+        let missing = self.missing();
+        let was_recording = self.recording();
+        let started = !matches!(self.state, State::Asking { .. });
+        if missing.is_empty() && !self.present.is_empty() {
+            self.state = State::Recording;
+            (!was_recording).then_some(Change::Start)
+        } else if started {
+            self.state = State::Paused { missing };
+            was_recording.then_some(Change::Pause)
+        } else {
+            self.state = State::Asking { missing };
+            None
+        }
+    }
+
+    /// A chat message from `from`.
+    pub fn on_message(&mut self, from: &str, text: &str) -> Option<Change> {
+        if self.over() {
+            return None;
+        }
+        let from = norm(from);
+        match answer(text)? {
+            Answer::Stop => {
+                self.state = State::Stopped { by: from };
+                Some(Change::End { discard: true })
+            }
+            Answer::No if matches!(self.state, State::Asking { .. }) => {
+                self.state = State::Declined { by: from };
+                Some(Change::End { discard: true })
+            }
+            // "No" once it runs: as stop (the person withdraws).
+            Answer::No => {
+                self.state = State::Stopped { by: from };
+                Some(Change::End { discard: true })
+            }
+            Answer::Yes if self.present.contains(&from) => {
+                self.agreed.insert(from);
+                self.settle()
+            }
+            Answer::Yes => None,
+        }
+    }
+
+    /// The participants but us, as they are now.
+    pub fn on_participants<'a>(
+        &mut self,
+        others: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Change> {
+        self.present = others.into_iter().map(norm).collect();
+        self.settle()
+    }
+
+    /// We end it (switched off, call over): what was written stays.
+    pub fn end(&mut self) -> Option<Change> {
+        if self.over() {
+            return None;
+        }
+        self.state = State::Ended;
+        Some(Change::End { discard: false })
+    }
+}
+
+/// `$XDG_DOCUMENTS_DIR/CommSCraft` (from `user-dirs.dirs`) or `~/Documents/CommSCraft`;
+/// `COMMSCRAFT_TRANSCRIPT_DIR` for lab tests.
+pub fn folder() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("COMMSCRAFT_TRANSCRIPT_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let docs = std::fs::read_to_string(config.join("user-dirs.dirs"))
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("XDG_DOCUMENTS_DIR="))
+                .map(|v| {
+                    v.trim_matches('"')
+                        .replace("$HOME", &home.to_string_lossy())
+                })
+        })
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join("Documents"));
+    Some(docs.join("CommSCraft"))
+}
+
+/// The transcript file of one call.
+pub struct Writer {
+    pub path: PathBuf,
+    file: std::fs::File,
+}
+
+/// "2026-12-01 14:05" style local time from Unix seconds and an offset.
+fn stamp(at: u64, offset_s: i64, with_date: bool) -> String {
+    let t = at as i64 + offset_s;
+    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if !with_date {
+        return format!("{h:02}:{m:02}:{s:02}");
+    }
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(mo <= 2);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
+}
+
+/// A file name part from a title: letters, digits, "-" and "_" only.
+fn safe(title: &str) -> String {
+    let s: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(60)
+        .collect();
+    s.trim_matches('-').to_string()
+}
+
+impl Writer {
+    /// Opens a new transcript in `dir` for a call with `title` started at `at`.
+    pub fn create(dir: &Path, title: &str, at: u64, offset_s: i64) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let when = stamp(at, offset_s, true).replace([' ', ':'], "-");
+        let base = format!("Mitschrift-{when}-{}", safe(title));
+        let mut path = dir.join(format!("{base}.txt"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{base}-{n}.txt"));
+            n += 1;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
+        writeln!(
+            file,
+            "Mitschrift (Live-Untertitel, auf diesem Gerät erzeugt) – {title} – {}\n",
+            stamp(at, offset_s, true)
+        )?;
+        Ok(Writer { path, file })
+    }
+
+    /// One caption line.
+    pub fn line(
+        &mut self,
+        at: u64,
+        offset_s: i64,
+        speaker: &str,
+        text: &str,
+    ) -> std::io::Result<()> {
+        let clean = |s: &str| -> String {
+            s.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        writeln!(
+            self.file,
+            "[{}] {}: {}",
+            stamp(at, offset_s, false),
+            clean(speaker),
+            clean(text)
+        )?;
+        self.file.flush()
+    }
+
+    /// Ends the file; `discard` deletes it.
+    pub fn finish(self, discard: bool) -> std::io::Result<Option<PathBuf>> {
+        drop(self.file);
+        if discard {
+            std::fs::remove_file(&self.path)?;
+            Ok(None)
+        } else {
+            Ok(Some(self.path))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers() {
+        assert_eq!(answer(" Ja! "), Some(Answer::Yes));
+        assert_eq!(answer("yes."), Some(Answer::Yes));
+        assert_eq!(answer("Nein"), Some(Answer::No));
+        assert_eq!(answer("STOPP"), Some(Answer::Stop));
+        assert_eq!(
+            answer("ja, aber nur kurz"),
+            None,
+            "only the word alone counts"
+        );
+        assert_eq!(answer("Hallo"), None);
+    }
+
+    /// All must agree; a later joiner pauses; "stopp" ends and discards.
+    #[test]
+    fn consent_of_all() {
+        let mut c = Consent::new(["sip:Anna@b.invalid", "sip:tim@b.invalid"]);
+        assert_eq!(c.on_message("sip:anna@b.invalid", "ja"), None);
+        assert!(matches!(c.state(), State::Asking { missing } if missing.len() == 1));
+        // Someone not asked agreeing does not count.
+        assert_eq!(c.on_message("sip:eve@b.invalid", "ja"), None);
+        assert_eq!(
+            c.on_message("sip:tim@b.invalid", "yes"),
+            Some(Change::Start)
+        );
+        assert!(c.recording());
+        // Lena joins: paused until she agrees.
+        assert_eq!(
+            c.on_participants([
+                "sip:anna@b.invalid",
+                "sip:tim@b.invalid",
+                "sip:lena@b.invalid"
+            ]),
+            Some(Change::Pause)
+        );
+        assert!(
+            matches!(c.state(), State::Paused { missing } if missing.contains("lena@b.invalid"))
+        );
+        assert_eq!(
+            c.on_message("sip:lena@b.invalid", "Ja"),
+            Some(Change::Start)
+        );
+        // Lena leaves: still recording.
+        assert_eq!(
+            c.on_participants(["sip:anna@b.invalid", "sip:tim@b.invalid"]),
+            None
+        );
+        assert!(c.recording());
+        assert_eq!(
+            c.on_message("sip:tim@b.invalid", "stopp"),
+            Some(Change::End { discard: true })
+        );
+        assert!(matches!(c.state(), State::Stopped { by } if by == "tim@b.invalid"));
+        assert_eq!(c.on_message("sip:tim@b.invalid", "ja"), None, "over");
+    }
+
+    #[test]
+    fn declined_and_ended() {
+        let mut c = Consent::new(["sip:anna@b.invalid"]);
+        assert_eq!(
+            c.on_message("sip:anna@b.invalid", "nein"),
+            Some(Change::End { discard: true })
+        );
+        assert!(c.over());
+        let mut c = Consent::new(["sip:anna@b.invalid"]);
+        c.on_message("sip:anna@b.invalid", "ja");
+        assert_eq!(c.end(), Some(Change::End { discard: false }));
+        assert_eq!(c.end(), None);
+    }
+
+    #[test]
+    fn writer() {
+        let dir = std::env::temp_dir().join(format!("cc-transcript-{}", std::process::id()));
+        // 2026-12-01 13:05:09 UTC, shown at UTC+1.
+        let at = 1_796_130_309;
+        let mut w = Writer::create(&dir, "Anna Weber / Budget", at, 3600).unwrap();
+        assert!(w
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Mitschrift-2026-12-01-14-05-Anna-Weber---Budget"));
+        w.line(at, 3600, "Anna Weber", "Guten Morgen\nzusammen")
+            .unwrap();
+        w.line(at + 5, 3600, "ich", "Morgen!").unwrap();
+        let path = w.finish(false).unwrap().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[14:05:09] Anna Weber: Guten Morgen zusammen"));
+        assert!(text.contains("[14:05:14] ich: Morgen!"));
+        let w2 = Writer::create(&dir, "Anna Weber / Budget", at, 3600).unwrap();
+        assert!(w2.path.to_string_lossy().ends_with("-2.txt"));
+        assert_eq!(w2.finish(true).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

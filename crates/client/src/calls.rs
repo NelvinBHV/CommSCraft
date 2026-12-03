@@ -62,6 +62,8 @@ pub enum FromMedia {
     Quality(u32, Box<cm::QualitySnapshot>),
     /// A caption of what the other side said (MCE-04, local), or once why there are none.
     Caption(u32, Result<String, String>),
+    /// What we said, transcribed on the device (only for a transcript everyone agreed to).
+    OwnCaption(u32, String),
     /// The figures so far, every few seconds while the call runs (the call window's view; MCE-03),
     /// and whether we hold the call (the other side then sends nothing).
     Live(u32, Box<cm::QualitySnapshot>, bool),
@@ -238,6 +240,10 @@ fn run(
     // Live captions of the other side (MCE-04; local), when switched on.
     let (caption_tx, caption_rx) = mpsc::channel();
     let mut captions = crate::captions::Feed::new(caption_tx);
+    // The own microphone, for a transcript (never while muted).
+    let (own_tx, own_rx) = mpsc::channel();
+    let mut own_captions = crate::captions::Feed::own(own_tx);
+    let mut muted = false;
     // The final offer (IC-07) is a re-INVITE: only once the call is answered.
     let mut answered = !early;
     let mut selected_early = false;
@@ -302,6 +308,7 @@ fn run(
                 }
             }
             Ok(ToMedia::Mute(m)) => {
+                muted = m;
                 hold_media.set_user_muted(m);
                 media.set_muted(hold_media.muted());
             }
@@ -349,6 +356,11 @@ fn run(
         while let Ok(c) = caption_rx.try_recv() {
             let _ = events.send(FromMedia::Caption(id, c));
         }
+        while let Ok(c) = own_rx.try_recv() {
+            if let Ok(text) = c {
+                let _ = events.send(FromMedia::OwnCaption(id, text));
+            }
+        }
         // The live figures for the call window (MCE-03), every few seconds.
         if now >= live_at {
             live_at = now + LIVE_EVERY_MS;
@@ -364,6 +376,9 @@ fn run(
         }
         while let Ok(mut frame) = cap_rx.try_recv() {
             voice.capture(&mut frame);
+            if !muted && !held {
+                own_captions.feed(&frame, rate);
+            }
             // The microphone paces the frames; while we hold with music, only the music is sent.
             let sent = hold_media.frame(&frame);
             if let Some(r) = recorder.as_mut() {

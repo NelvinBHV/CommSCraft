@@ -663,6 +663,22 @@ pub struct VideoFrame {
     pub seq: u64,
 }
 
+/// Where a call's transcript stands (owner decisions of 2026-12-01: consent of all).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TranscriptStatus {
+    /// Asked in the chat; these have not agreed yet (names).
+    Asking(Vec<String>),
+    Recording,
+    /// Paused until these agree (they joined later).
+    Paused(Vec<String>),
+    Declined(String),
+    /// Stopped by someone: what was written is discarded.
+    Stopped(String),
+    /// Ended and saved in this file.
+    Saved(String),
+    Failed(String),
+}
+
 /// What a local model is for (the setup assistant's rows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFunction {
@@ -927,6 +943,16 @@ pub enum AppEvent {
     },
     /// The model downloads ended (done, failed or cancelled).
     ModelsDone,
+    /// What we said, transcribed for a transcript (not shown).
+    OwnCaption {
+        id: u32,
+        text: String,
+    },
+    /// A call's transcript changed.
+    Transcript {
+        id: u32,
+        status: TranscriptStatus,
+    },
     /// A caption of what the other side said (MCE-04, computed on this device).
     Caption {
         id: u32,
@@ -1149,6 +1175,8 @@ pub struct AppState {
     pub call_quality: BTreeMap<u32, CallQuality>,
     /// The local models of this release (setup assistant).
     pub models: Vec<ModelInfo>,
+    /// The calls' transcripts.
+    pub transcripts: BTreeMap<u32, TranscriptStatus>,
     /// The latest captions per call (a few lines), or why there are none (MCE-04).
     pub captions: BTreeMap<u32, Result<VecDeque<String>, String>>,
     pub call_history: VecDeque<CallRecord>,
@@ -1201,6 +1229,7 @@ impl Default for AppState {
             call_quality: BTreeMap::new(),
             captions: BTreeMap::new(),
             models: Vec::new(),
+            transcripts: BTreeMap::new(),
             call_history: VecDeque::new(),
             meetings: Vec::new(),
             invitations: Vec::new(),
@@ -1876,7 +1905,29 @@ impl AppState {
             AppEvent::Models(list) => {
                 self.models = list.into_iter().take(16).collect();
             }
-            AppEvent::ModelsDone => {}
+            AppEvent::ModelsDone | AppEvent::OwnCaption { .. } => {}
+            AppEvent::Transcript { id, status } => {
+                let clip = |v: Vec<String>| -> Vec<String> {
+                    v.into_iter()
+                        .take(50)
+                        .map(|s| clean(&s, 120, false))
+                        .collect()
+                };
+                let status = match status {
+                    TranscriptStatus::Asking(v) => TranscriptStatus::Asking(clip(v)),
+                    TranscriptStatus::Paused(v) => TranscriptStatus::Paused(clip(v)),
+                    TranscriptStatus::Declined(s) => {
+                        TranscriptStatus::Declined(clean(&s, 120, false))
+                    }
+                    TranscriptStatus::Stopped(s) => {
+                        TranscriptStatus::Stopped(clean(&s, 120, false))
+                    }
+                    TranscriptStatus::Saved(s) => TranscriptStatus::Saved(clean(&s, 500, false)),
+                    TranscriptStatus::Failed(s) => TranscriptStatus::Failed(clean(&s, 300, false)),
+                    TranscriptStatus::Recording => TranscriptStatus::Recording,
+                };
+                self.transcripts.insert(id, status);
+            }
             AppEvent::ModelStatus { name, status } => {
                 if let Some(m) = self.models.iter_mut().find(|m| m.name == name) {
                     m.status = match status {

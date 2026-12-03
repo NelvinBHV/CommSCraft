@@ -266,6 +266,14 @@ texts! {
     opt_models: "Lokale Modelle", "Local models";
     opt_models_manage: "Einrichtungsassistent öffnen …", "Open the setup assistant …";
     captions_toggle: "Live-Untertitel (auf diesem Gerät)", "Live captions (on this device)";
+    transcript_toggle: "Mitschrift speichern (mit Zustimmung aller)", "Save a transcript (with everyone's consent)";
+    transcript_asking: "Mitschrift: warte auf Zustimmung von", "Transcript: waiting for the consent of";
+    transcript_recording: "Mitschrift läuft (alle haben zugestimmt)", "Transcript running (everyone agreed)";
+    transcript_paused: "Mitschrift pausiert – Zustimmung fehlt von", "Transcript paused – consent missing from";
+    transcript_declined: "Mitschrift abgelehnt von", "Transcript declined by";
+    transcript_stopped: "Mitschrift beendet und verworfen von", "Transcript ended and discarded by";
+    transcript_saved: "Mitschrift gespeichert:", "Transcript saved:";
+    transcript_failed: "Mitschrift fehlgeschlagen:", "Transcript failed:";
     captions_on: "Untertitel an", "Captions on";
     captions_waiting: "Untertitel an – warte auf Sprache …", "Captions on – waiting for speech …";
     captions_unavailable: "Untertitel nicht verfügbar", "Captions not available";

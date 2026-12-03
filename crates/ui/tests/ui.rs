@@ -2111,3 +2111,47 @@ fn the_setup_assistant_offers_and_installs_the_local_models() {
         .iter()
         .any(|i| matches!(i, UiIntent::SetupSeen)));
 }
+
+#[test]
+fn a_transcript_is_asked_for_and_its_state_shown() {
+    use commscraft_ui::model::TranscriptStatus;
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 8,
+        peer: "sip:tim@beispiel.invalid".into(),
+        incoming: false,
+        at: NOW,
+    });
+    ui.state.apply(AppEvent::CallConnected { id: 8, at: NOW });
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    h.get_all_by_label("Weitere Optionen")
+        .last()
+        .expect("the call's More button")
+        .click();
+    h.run();
+    h.get_by_label("Mitschrift speichern (mit Zustimmung aller)")
+        .click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::Transcript { call: 8, on: true })));
+    // The state as the desktop client reports it, at the top of the stage.
+    h.state_mut().ui.state.apply(AppEvent::Transcript {
+        id: 8,
+        status: TranscriptStatus::Asking(vec!["Tim Becker".into()]),
+    });
+    h.run();
+    assert!(h
+        .query_by_label_contains("warte auf Zustimmung von Tim Becker")
+        .is_some());
+    h.state_mut().ui.state.apply(AppEvent::Transcript {
+        id: 8,
+        status: TranscriptStatus::Recording,
+    });
+    h.run();
+    assert!(h.query_by_label_contains("Mitschrift läuft").is_some());
+}

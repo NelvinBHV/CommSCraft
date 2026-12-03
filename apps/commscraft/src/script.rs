@@ -371,6 +371,15 @@ pub fn run(app: &mut DesktopApp, line: &str) {
                 })
             }
         }
+        // The transcript of the active call: asks everyone in the chat (on), ends it (off).
+        "transcript" => {
+            if let Some(c) = app.ui.state.active_call().cloned() {
+                app.handle(UiIntent::Transcript {
+                    call: c.id,
+                    on: arg.trim() != "off",
+                });
+            }
+        }
         "call" => {
             app.ui.set_view(View::Calls);
             app.handle(UiIntent::CallUser {

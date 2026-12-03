@@ -13,6 +13,18 @@ use std::sync::{Arc, Mutex};
 use commscraft_captions::{model_dir, model_present, Segmenter, Transcriber};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// The own microphone is transcribed as well (only while a transcript with everyone's consent
+/// runs, owner decision of 2026-12-01).
+static OWN: AtomicBool = AtomicBool::new(false);
+
+/// Transcribe the own microphone too (for the transcript).
+pub fn set_own(on: bool) {
+    OWN.store(on, Ordering::Relaxed);
+}
+
+pub fn own() -> bool {
+    OWN.load(Ordering::Relaxed)
+}
 /// The language to transcribe in ("de", "en", …), or `None` to detect it.
 static LANGUAGE: Mutex<Option<String>> = Mutex::new(None);
 /// The process's model once loaded (or why it could not be).
@@ -129,6 +141,8 @@ const QUEUE: usize = 500;
 /// A call's feed into the captions.
 pub struct Feed {
     tx: Option<SyncSender<(Vec<i16>, u32)>>,
+    /// Fed with the own microphone: runs only while [`own`] is set.
+    mine: bool,
     /// Captions of this call (or a notice when they cannot be made).
     out: Sender<Result<String, String>>,
 }
@@ -136,12 +150,25 @@ pub struct Feed {
 impl Feed {
     /// `out` receives the captions (`Ok`) and, once, why there are none (`Err`).
     pub fn new(out: Sender<Result<String, String>>) -> Self {
-        Feed { tx: None, out }
+        Feed {
+            tx: None,
+            mine: false,
+            out,
+        }
+    }
+
+    /// The feed of the own microphone (transcript only, never shown as a caption).
+    pub fn own(out: Sender<Result<String, String>>) -> Self {
+        Feed {
+            tx: None,
+            mine: true,
+            out,
+        }
     }
 
     /// One frame of what the speaker plays (the other side), at `rate` Hz.
     pub fn feed(&mut self, frame: &[i16], rate: u32) {
-        if !enabled() {
+        if !enabled() || (self.mine && !own()) {
             // Switched off: the thread ends when its queue goes away.
             self.tx = None;
             return;

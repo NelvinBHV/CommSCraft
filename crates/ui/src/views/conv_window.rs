@@ -1386,6 +1386,28 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let Some(c) = app.state.conversation(key).cloned() else {
         return;
     };
+    // A transcript only with everyone's consent (asked in the chat).
+    let call_here = app
+        .state
+        .calls
+        .iter()
+        .find(|call| app.state.conversation_of_call(call) == Some(key))
+        .map(|c| c.id);
+    if let Some(call) = call_here {
+        let running = app.state.transcripts.get(&call).is_some_and(|s| {
+            matches!(
+                s,
+                crate::model::TranscriptStatus::Asking(_)
+                    | crate::model::TranscriptStatus::Recording
+                    | crate::model::TranscriptStatus::Paused(_)
+            )
+        });
+        let mut on = running;
+        if ui.checkbox(&mut on, t.transcript_toggle).changed() {
+            app.emit(UiIntent::Transcript { call, on });
+            ui.close();
+        }
+    }
     // Live captions of a call (MCE-04): computed on this device, nothing is sent or kept.
     if app
         .state
@@ -1623,6 +1645,41 @@ fn video_texture(app: &CommsUi, ui: &Ui, call: u32) -> Option<egui::TextureHandl
 }
 
 /// The stage: the received video (or the peer's picture), name, state and the call controls.
+/// Where the call's transcript stands, at the top of the stage (always visible while it runs).
+fn transcript_badge(app: &CommsUi, ui: &mut Ui, call: &Call, rect: egui::Rect) {
+    use crate::model::TranscriptStatus as T;
+    let t = app.t;
+    let Some(s) = app.state.transcripts.get(&call.id) else {
+        return;
+    };
+    let text = match s {
+        T::Asking(m) => format!("{} {}", t.transcript_asking, m.join(", ")),
+        T::Recording => t.transcript_recording.to_string(),
+        T::Paused(m) => format!("{} {}", t.transcript_paused, m.join(", ")),
+        T::Declined(by) => format!("{} {by}", t.transcript_declined),
+        T::Stopped(by) => format!("{} {by}", t.transcript_stopped),
+        T::Saved(p) => format!("{} {p}", t.transcript_saved),
+        T::Failed(e) => format!("{} {e}", t.transcript_failed),
+    };
+    let width = (rect.width() - 24.0).max(60.0);
+    let band = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 8.0), egui::vec2(width, 26.0));
+    let colour = match s {
+        T::Recording => egui::Color32::from_rgba_unmultiplied(160, 20, 20, 210),
+        _ => egui::Color32::from_black_alpha(170),
+    };
+    ui.painter()
+        .rect_filled(band, egui::CornerRadius::same(6), colour);
+    ui.put(
+        band.shrink2(egui::vec2(8.0, 4.0)),
+        egui::Label::new(
+            RichText::new(text)
+                .size(theme::text::SMALL)
+                .color(egui::Color32::WHITE),
+        )
+        .truncate(),
+    );
+}
+
 /// The captions over the lower part of the stage (MCE-04): the last lines on a dark band, and
 /// that captions are on (also while nothing was said yet) or why they are not available.
 fn captions_overlay(app: &CommsUi, ui: &mut Ui, call: &Call, rect: egui::Rect) {
@@ -1868,6 +1925,7 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
     );
     let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
     captions_overlay(app, ui, call, rect);
+    transcript_badge(app, ui, call, rect);
     match video_texture(app, ui, call.id) {
         Some(tex) => {
             // The picture as large as fits, aspect kept, centred.
