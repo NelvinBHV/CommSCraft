@@ -3703,6 +3703,20 @@ impl Session {
                     l.contacts.len(),
                     l.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>()
                 ));
+                // Diagnosis (I-15): which contacts are expected, to compare with the presence
+                // lines; whether the list names them only by the address.
+                if verbose() {
+                    for c in &l.contacts {
+                        let named = !c.name.trim().is_empty()
+                            && c.name != c.uri
+                            && c.name != c.uri.trim_start_matches("sip:");
+                        eprintln!(
+                            "contact: {} name {}",
+                            c.uri,
+                            if named { "yes" } else { "address only" }
+                        );
+                    }
+                }
                 // A list the server marks as migrated to Exchange is its copy ([MS-OXWSCOS],
                 // interop: the server still sends it); changes and their identifiers come from
                 // Exchange, so the list is read there – and kept in Exchange's numbering.
@@ -3739,6 +3753,22 @@ impl Session {
                 ),
             },
             E::Presence(p) => {
+                // Diagnosis of "presence unknown" (I-15): what the server computed for this
+                // contact – availability, activity, whether a name came (no note
+                // text, no name text).
+                if verbose() {
+                    eprintln!(
+                        "presence: {}: availability {} activity {} name {}",
+                        p.uri,
+                        p.availability.map_or("none".into(), |a| a.to_string()),
+                        p.activity.as_deref().unwrap_or("none"),
+                        if p.display_name.is_some() {
+                            "yes"
+                        } else {
+                            "no"
+                        },
+                    );
+                }
                 if let Some(n) = &p.photo_note {
                     if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
                         eprintln!("presence: {}: contactCard photo: {n}", p.uri);
@@ -3830,12 +3860,19 @@ impl Session {
                     uri: p.uri,
                 })
             }
-            E::PresenceUnavailable { uri, .. } => out.event(AppEvent::Presence {
-                uri,
-                presence: Some(Presence::Unknown),
-                note: String::new(),
-                name: None,
-            }),
+            E::PresenceUnavailable { uri, state } => {
+                // Diagnosis of "presence unknown" (I-15): the server ended or refused the
+                // subscription of this contact.
+                if verbose() {
+                    eprintln!("presence: {uri}: subscription {state} – shown as unknown");
+                }
+                out.event(AppEvent::Presence {
+                    uri,
+                    presence: Some(Presence::Unknown),
+                    note: String::new(),
+                    name: None,
+                })
+            }
             E::OwnStatus(s) => out.event(AppEvent::OwnPresence(presence_of(
                 s.availability(),
                 s.activity(),
