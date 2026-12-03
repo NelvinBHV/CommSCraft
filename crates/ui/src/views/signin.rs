@@ -66,10 +66,9 @@ pub(crate) fn fields(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool) 
         t.sign_in_address,
         &mut f.address,
         "name@firma.example",
-        false,
         busy,
     );
-    let pw_id = field(ui, pal, t.sign_in_password, &mut f.password, "", true, busy);
+    let pw_id = password_field(ui, pal, t.sign_in_password, &mut f.password, busy);
     ui.checkbox(&mut f.remember, t.sign_in_remember)
         .on_hover_text(t.sign_in_remember_tip);
     if app.stored_password_for.is_some()
@@ -97,7 +96,6 @@ pub(crate) fn fields(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool) 
                 t.sign_in_user,
                 &mut f.user,
                 t.sign_in_user_hint,
-                false,
                 busy,
             );
             field(
@@ -106,7 +104,6 @@ pub(crate) fn fields(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool) 
                 t.sign_in_domain,
                 &mut f.domain,
                 t.sign_in_domain_hint,
-                false,
                 busy,
             );
             field(
@@ -115,7 +112,6 @@ pub(crate) fn fields(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool) 
                 t.sign_in_server,
                 &mut f.server,
                 t.sign_in_server_hint,
-                false,
                 busy,
             );
             ui.checkbox(&mut f.kerberos, t.sign_in_kerberos)
@@ -167,13 +163,13 @@ pub(crate) fn button(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool, 
     }
 }
 
+/// A text field with its caption (never a secret: the password has [`password_field`]).
 fn field(
     ui: &mut Ui,
     pal: &Palette,
     label: &str,
     value: &mut String,
     hint: &str,
-    password: bool,
     busy: bool,
 ) -> egui::Id {
     ui.label(RichText::new(label).size(theme::text::SMALL).color(pal.ink));
@@ -181,7 +177,28 @@ fn field(
         !busy,
         egui::TextEdit::singleline(value)
             .hint_text(hint)
-            .password(password)
+            .char_limit(256)
+            .desired_width(f32::INFINITY),
+    );
+    let name = label.to_string();
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !busy, &name));
+    ui.add_space(4.0);
+    r.id
+}
+
+/// The password field: shown as dots, without a hint.
+fn password_field(
+    ui: &mut Ui,
+    pal: &Palette,
+    label: &str,
+    value: &mut String,
+    busy: bool,
+) -> egui::Id {
+    ui.label(RichText::new(label).size(theme::text::SMALL).color(pal.ink));
+    let r = ui.add_enabled(
+        !busy,
+        egui::TextEdit::singleline(value)
+            .password(true)
             .char_limit(256)
             .desired_width(f32::INFINITY),
     );
