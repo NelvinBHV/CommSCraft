@@ -6,7 +6,7 @@
 //! Nothing is sent or stored: the text goes to the interface only. Without the model files the
 //! call says once where they belong.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
@@ -16,10 +16,17 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// The own microphone is transcribed as well (only while a transcript with everyone's consent
 /// runs, owner decision of 2026-12-01).
 static OWN: AtomicBool = AtomicBool::new(false);
+/// Raised whenever captions or the own microphone are switched off: a captioning thread started
+/// before stops at its next utterance and drops what is still queued, so nothing said before
+/// the switch is transcribed afterwards (issue #318).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Transcribe the own microphone too (for the transcript).
 pub fn set_own(on: bool) {
-    OWN.store(on, Ordering::Relaxed);
+    if !on {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
+    OWN.store(on, Ordering::SeqCst);
 }
 
 pub fn own() -> bool {
@@ -85,7 +92,10 @@ fn with_translation(text: String, from: Option<&str>) -> String {
 
 /// Captions on or off for running and later calls.
 pub fn set_enabled(on: bool) {
-    ENABLED.store(on, Ordering::Relaxed);
+    if !on {
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
+    ENABLED.store(on, Ordering::SeqCst);
 }
 
 pub fn enabled() -> bool {
@@ -95,14 +105,20 @@ pub fn enabled() -> bool {
 /// The language of the captions (`None`: detected per utterance). Takes effect for a model
 /// loaded afterwards.
 pub fn set_language(l: Option<&str>) {
-    if let Ok(mut g) = LANGUAGE.lock() {
-        let new = l.map(str::to_string);
-        if *g != new {
+    let new = l.map(str::to_string);
+    // LANGUAGE is released before MODEL is taken: the two are never held together, in either
+    // order (issue #317: `model()` takes MODEL first).
+    let changed = match LANGUAGE.lock() {
+        Ok(mut g) if *g != new => {
             *g = new;
-            // Loaded again with the new language on the next use.
-            if let Ok(mut m) = MODEL.lock() {
-                *m = None;
-            }
+            true
+        }
+        _ => false,
+    };
+    if changed {
+        // Loaded again with the new language on the next use.
+        if let Ok(mut m) = MODEL.lock() {
+            *m = None;
         }
     }
 }
@@ -113,6 +129,8 @@ pub fn available() -> bool {
 }
 
 fn model() -> Result<Arc<Mutex<Transcriber>>, String> {
+    // The language is read before MODEL is taken, never while holding it (issue #317).
+    let lang = LANGUAGE.lock().ok().and_then(|l| l.clone());
     let mut g = MODEL
         .lock()
         .map_err(|_| "captions model lock".to_string())?;
@@ -120,7 +138,6 @@ fn model() -> Result<Arc<Mutex<Transcriber>>, String> {
         return m.clone();
     }
     let dir = model_dir().ok_or("no data directory")?;
-    let lang = LANGUAGE.lock().ok().and_then(|l| l.clone());
     let loaded = if model_present(&dir) {
         Transcriber::load(&dir, lang.as_deref())
             .map(|t| Arc::new(Mutex::new(t)))
@@ -176,22 +193,44 @@ impl Feed {
         if self.tx.is_none() {
             let (tx, rx) = mpsc::sync_channel(QUEUE);
             let out = self.out.clone();
+            let live = Live {
+                generation: GENERATION.load(Ordering::SeqCst),
+                mine: self.mine,
+            };
             if std::thread::Builder::new()
                 .name("captions".into())
-                .spawn(move || run(rx, out))
+                .spawn(move || run(rx, out, live))
                 .is_ok()
             {
                 self.tx = Some(tx);
             }
         }
         if let Some(tx) = &self.tx {
-            // A full queue (the CPU is behind): the frame is dropped.
-            let _ = tx.try_send((frame.to_vec(), rate));
+            // A full queue (the CPU is behind): the frame is dropped. A thread that stopped
+            // (switched off meanwhile) is replaced with the next frame.
+            if let Err(mpsc::TrySendError::Disconnected(_)) = tx.try_send((frame.to_vec(), rate)) {
+                self.tx = None;
+            }
         }
     }
 }
 
-fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>) {
+/// What a captioning thread was started for: it works only while that still holds.
+#[derive(Clone, Copy)]
+struct Live {
+    generation: u64,
+    mine: bool,
+}
+
+impl Live {
+    /// Captions (and, for the own microphone, the transcript) are still on and were not
+    /// switched off since the thread started.
+    fn holds(self) -> bool {
+        GENERATION.load(Ordering::SeqCst) == self.generation && enabled() && (!self.mine || own())
+    }
+}
+
+fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>, live: Live) {
     let model = match model() {
         Ok(m) => m,
         Err(e) => {
@@ -203,6 +242,10 @@ fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>) {
     };
     let mut seg = Segmenter::new();
     while let Ok((frame, rate)) = rx.recv() {
+        if !live.holds() {
+            // Switched off: what is still queued is dropped, not transcribed (issue #318).
+            return;
+        }
         if let Some(utterance) = seg.push(&frame, rate) {
             let text = match model.lock() {
                 Ok(mut t) => t
@@ -218,6 +261,10 @@ fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>) {
                     with_translation(t, lang.as_deref())
                 }
             });
+            if !live.holds() {
+                // Switched off while this utterance was transcribed: it is not handed on.
+                return;
+            }
             match text {
                 Ok(t) if t.is_empty() => {}
                 Ok(t) => {
@@ -231,5 +278,97 @@ fn run(rx: Receiver<(Vec<i16>, u32)>, out: Sender<Result<String, String>>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// The switches are process-wide: these tests run one after the other.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn switching_off_ends_a_running_thread_for_good() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        set_enabled(true);
+        let live = Live {
+            generation: GENERATION.load(Ordering::SeqCst),
+            mine: false,
+        };
+        assert!(live.holds());
+        set_enabled(false);
+        assert!(!live.holds());
+        // Switched on again: the old thread stays stopped (its queue is not transcribed).
+        set_enabled(true);
+        assert!(!live.holds());
+        set_enabled(false);
+    }
+
+    #[test]
+    fn the_own_microphone_stops_with_the_transcript() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        set_enabled(true);
+        set_own(true);
+        let generation = GENERATION.load(Ordering::SeqCst);
+        let mine = Live {
+            generation,
+            mine: true,
+        };
+        assert!(mine.holds());
+        set_own(false);
+        assert!(!mine.holds());
+        set_own(true);
+        assert!(!mine.holds());
+        set_own(false);
+        set_enabled(false);
+    }
+
+    #[test]
+    fn a_switched_off_thread_drops_its_queue() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        set_enabled(true);
+        let live = Live {
+            generation: GENERATION.load(Ordering::SeqCst),
+            mine: false,
+        };
+        set_enabled(false);
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        for _ in 0..QUEUE {
+            let _ = tx.try_send((vec![1000i16; 320], 16_000));
+        }
+        let (out_tx, out_rx) = mpsc::channel();
+        // The model may be missing here: then the thread reports that once; either way no
+        // caption comes out of the queued speech.
+        let t = std::thread::spawn(move || run(rx, out_tx, live));
+        drop(tx);
+        assert!(t.join().is_ok());
+        assert!(out_rx.try_iter().all(|r| r.is_err()));
+    }
+
+    #[test]
+    fn language_changes_and_model_loads_do_not_deadlock() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (done_tx, done_rx) = mpsc::channel();
+        let a = done_tx.clone();
+        std::thread::spawn(move || {
+            for i in 0..400 {
+                set_language(if i % 2 == 0 { Some("de") } else { Some("en") });
+            }
+            let _ = a.send(());
+        });
+        std::thread::spawn(move || {
+            for _ in 0..400 {
+                // Without model files this fails fast, taking the same locks as a real load.
+                let _ = model();
+            }
+            let _ = done_tx.send(());
+        });
+        for _ in 0..2 {
+            assert!(done_rx.recv_timeout(Duration::from_secs(60)).is_ok());
+        }
+        set_language(None);
     }
 }
