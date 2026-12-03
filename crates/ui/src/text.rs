@@ -243,8 +243,16 @@ texts! {
     audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
     opt_voice: "Sprachverbesserung", "Voice enhancement";
-    setup_title: "Einrichtung: Funktionen auf diesem Gerät", "Setup: features on this device";
-    setup_intro: "Einige Funktionen rechnen mit einem Modell auf diesem Gerät – nichts davon geht an einen Dienst. Die Modelle werden einmalig von ihrer offiziellen Quelle geladen, jede Datei wird geprüft (SHA-256) und nur auf diesem Gerät abgelegt. Mit einer neuen CommSCraft-Version wird ein Update angeboten.", "Some features compute with a model on this device – none of it goes to a service. The models are downloaded once from their official source, every file is checked (SHA-256) and kept on this device only. A new CommSCraft version offers an update.";
+    setup_title: "CommSCraft einrichten", "Set up CommSCraft";
+    setup_intro: "Anmelden und Zusatzfunktionen wählen.", "Sign in and choose extra features.";
+    setup_sign_in: "Anmeldung", "Sign-in";
+    setup_signed_in: "Angemeldet als", "Signed in as";
+    setup_features: "Funktionen auf diesem Gerät", "Features on this device";
+    setup_local: "Läuft nur auf diesem Gerät – nichts geht an einen Dienst. Der Download wird geprüft.", "Runs on this device only – nothing goes to a service. The download is checked.";
+    setup_captions_desc: "Schreibt mit, was im Anruf gesprochen wird – in vielen Sprachen. Grundlage für die Mitschrift.", "Writes out what is said in a call – in many languages. The basis of the transcript.";
+    setup_translation_de_en_desc: "Zeigt deutsche Untertitel zusätzlich auf Englisch.", "Shows German captions in English as well.";
+    setup_translation_en_de_desc: "Zeigt englische Untertitel zusätzlich auf Deutsch.", "Shows English captions in German as well.";
+    setup_details: "Details", "Details";
     setup_captions: "Live-Untertitel", "Live captions";
     setup_translation_de_en: "Untertitel übersetzen: Deutsch nach Englisch", "Translate captions: German to English";
     setup_translation_en_de: "Untertitel übersetzen: Englisch nach Deutsch", "Translate captions: English to German";
@@ -731,6 +739,7 @@ texts! {
     signing_in: "Anmeldung läuft …", "Signing in …";
     start_demo: "Demo ansehen", "View demo";
     start_demo_tip: "Oberfläche mit erfundenen Daten, ohne Server", "The interface with made-up data, without a server";
+    sign_in_advanced: "Erweitert", "Advanced";
     sign_in_remember: "Kennwort im Schlüsselbund merken", "Remember the password in the keyring";
     sign_in_remember_tip: "Legt das Kennwort nach erfolgreicher Anmeldung im Schlüsselbund des Systems ab (Secret Service). Löschen: Optionen → Persönlich.", "Keeps the password in the system's keyring (Secret Service) after a successful sign-in. Remove it: Options → Personal.";
     sign_in_password_stored: "Kennwort im Schlüsselbund gespeichert – das Feld darf leer bleiben.", "Password kept in the keyring – the field may stay empty.";

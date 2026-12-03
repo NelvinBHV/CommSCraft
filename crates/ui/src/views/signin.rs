@@ -27,104 +27,10 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                         );
                         ui.label(RichText::new(t.sign_in_body).color(pal.muted));
                         ui.add_space(10.0);
-                        let f = &mut app.sign_in;
-                        field(
-                            ui,
-                            pal,
-                            t.sign_in_address,
-                            &mut f.address,
-                            "name@firma.example",
-                            false,
-                            busy,
-                        );
-                        field(
-                            ui,
-                            pal,
-                            t.sign_in_user,
-                            &mut f.user,
-                            t.sign_in_user_hint,
-                            false,
-                            busy,
-                        );
-                        field(
-                            ui,
-                            pal,
-                            t.sign_in_domain,
-                            &mut f.domain,
-                            t.sign_in_domain_hint,
-                            false,
-                            busy,
-                        );
-                        let pw_id =
-                            field(ui, pal, t.sign_in_password, &mut f.password, "", true, busy);
-                        field(
-                            ui,
-                            pal,
-                            t.sign_in_server,
-                            &mut f.server,
-                            t.sign_in_server_hint,
-                            false,
-                            busy,
-                        );
-                        ui.checkbox(&mut app.sign_in.kerberos, t.sign_in_kerberos)
-                            .on_hover_text(t.sign_in_kerberos_tip);
-                        ui.checkbox(&mut app.sign_in.tls_dsk, t.sign_in_tls_dsk)
-                            .on_hover_text(t.sign_in_tls_dsk_tip);
-                        ui.checkbox(&mut app.sign_in.compression, t.sign_in_compression)
-                            .on_hover_text(t.sign_in_compression_tip);
-                        ui.checkbox(&mut app.sign_in.remember, t.sign_in_remember)
-                            .on_hover_text(t.sign_in_remember_tip);
-                        if app.stored_password_for.as_deref()
-                            == normalise_address(&app.sign_in.address).as_deref()
-                            && app.stored_password_for.is_some()
-                        {
-                            ui.label(
-                                RichText::new(t.sign_in_password_stored)
-                                    .size(theme::text::SMALL)
-                                    .color(pal.muted),
-                            );
-                        }
-                        if let Connection::Failed(why) = &app.state.connection {
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(format!("{}: {why}", t.status_failed))
-                                    .color(pal.error),
-                            );
-                        }
+                        let pw_id = fields(app, ui, pal, busy);
                         ui.add_space(10.0);
-                        let address_ok = normalise_address(&app.sign_in.address).is_some();
-                        let ok = !busy
-                            && address_ok
-                            // A password, or a way without one: the stored certificate
-                            // (TLS-DSK) or the system's Kerberos ticket.
-                            && (!app.sign_in.password.is_empty()
-                                || app.sign_in.tls_dsk
-                                || app.sign_in.kerberos
-                                || app.stored_password_for.as_deref()
-                                    == normalise_address(&app.sign_in.address).as_deref());
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.horizontal(|ui| {
-                            let label = if busy { t.signing_in } else { t.sign_in };
-                            if (widgets::primary(ui, label, ok, pal).clicked() || (enter && ok))
-                                && ok
-                            {
-                                let mut form = std::mem::take(&mut app.sign_in);
-                                form.address = normalise_address(&form.address).unwrap_or_default();
-                                // Keep the non-secret fields for the next attempt.
-                                app.sign_in = SignIn {
-                                    address: form.address.clone(),
-                                    user: form.user.clone(),
-                                    domain: form.domain.clone(),
-                                    password: String::new(),
-                                    server: form.server.clone(),
-                                    kerberos: form.kerberos,
-                                    tls_dsk: form.tls_dsk,
-                                    remember: form.remember,
-                                    compression: form.compression,
-                                };
-                                egui::text_edit::TextEditState::default().store(ui.ctx(), pw_id);
-                                app.emit(UiIntent::SignIn(form));
-                            }
+                            button(app, ui, pal, busy, pw_id);
                             if !busy
                                 && widgets::secondary(ui, t.start_demo, true, pal)
                                     .on_hover_text(t.start_demo_tip)
@@ -146,6 +52,119 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             });
         });
     });
+}
+
+/// The sign-in fields: the address and the password (with "keep it"), everything else under
+/// "Advanced" – used by the sign-in screen and the setup assistant (I-20). Returns the
+/// password field's ID (its undo memory is cleared on sign-in).
+pub(crate) fn fields(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool) -> egui::Id {
+    let t = app.t;
+    let f = &mut app.sign_in;
+    field(
+        ui,
+        pal,
+        t.sign_in_address,
+        &mut f.address,
+        "name@firma.example",
+        false,
+        busy,
+    );
+    let pw_id = field(ui, pal, t.sign_in_password, &mut f.password, "", true, busy);
+    ui.checkbox(&mut f.remember, t.sign_in_remember)
+        .on_hover_text(t.sign_in_remember_tip);
+    if app.stored_password_for.is_some()
+        && app.stored_password_for.as_deref() == normalise_address(&app.sign_in.address).as_deref()
+    {
+        ui.label(
+            RichText::new(t.sign_in_password_stored)
+                .size(theme::text::SMALL)
+                .color(pal.muted),
+        );
+    }
+    // Only when address and password are not enough: another Windows user name, the server,
+    // Kerberos, TLS-DSK, compression.
+    let advanced = !app.sign_in.user.is_empty()
+        || !app.sign_in.domain.is_empty()
+        || !app.sign_in.server.is_empty();
+    egui::CollapsingHeader::new(t.sign_in_advanced)
+        .id_salt("sign-in-advanced")
+        .default_open(advanced)
+        .show(ui, |ui| {
+            let f = &mut app.sign_in;
+            field(
+                ui,
+                pal,
+                t.sign_in_user,
+                &mut f.user,
+                t.sign_in_user_hint,
+                false,
+                busy,
+            );
+            field(
+                ui,
+                pal,
+                t.sign_in_domain,
+                &mut f.domain,
+                t.sign_in_domain_hint,
+                false,
+                busy,
+            );
+            field(
+                ui,
+                pal,
+                t.sign_in_server,
+                &mut f.server,
+                t.sign_in_server_hint,
+                false,
+                busy,
+            );
+            ui.checkbox(&mut f.kerberos, t.sign_in_kerberos)
+                .on_hover_text(t.sign_in_kerberos_tip);
+            ui.checkbox(&mut f.tls_dsk, t.sign_in_tls_dsk)
+                .on_hover_text(t.sign_in_tls_dsk_tip);
+            ui.checkbox(&mut f.compression, t.sign_in_compression)
+                .on_hover_text(t.sign_in_compression_tip);
+        });
+    if let Connection::Failed(why) = &app.state.connection {
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("{}: {why}", t.status_failed)).color(pal.error));
+    }
+    pw_id
+}
+
+/// The sign-in button (and Enter): hands the form over once; the password is cleared.
+pub(crate) fn button(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool, pw_id: egui::Id) {
+    let t = app.t;
+    let address_ok = normalise_address(&app.sign_in.address).is_some();
+    let ok = !busy
+        && address_ok
+        // A password, or a way without one: the stored certificate (TLS-DSK) or the system's
+        // Kerberos ticket.
+        && (!app.sign_in.password.is_empty()
+            || app.sign_in.tls_dsk
+            || app.sign_in.kerberos
+            || app.stored_password_for.as_deref()
+                == normalise_address(&app.sign_in.address).as_deref());
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let label = if busy { t.signing_in } else { t.sign_in };
+    if (widgets::primary(ui, label, ok, pal).clicked() || (enter && ok)) && ok {
+        let mut form = std::mem::take(&mut app.sign_in);
+        form.address = normalise_address(&form.address).unwrap_or_default();
+        // Keep the non-secret fields for the next attempt.
+        app.sign_in = SignIn {
+            address: form.address.clone(),
+            user: form.user.clone(),
+            domain: form.domain.clone(),
+            password: String::new(),
+            server: form.server.clone(),
+            kerberos: form.kerberos,
+            tls_dsk: form.tls_dsk,
+            remember: form.remember,
+            compression: form.compression,
+        };
+        egui::text_edit::TextEditState::default().store(ui.ctx(), pw_id);
+        app.emit(UiIntent::SignIn(form));
+    }
 }
 
 fn field(

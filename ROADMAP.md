@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (offline since, contact names)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (setup assistant as a window with the sign-in)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-03 | The setup assistant is a window of its own with little text: it takes the sign-in (address and password, "Advanced" for user name, domain, server, Kerberos, TLS-DSK and compression) and offers the local features with what each does and its size (licence and source under "Details"); the buttons stay at the bottom. The sign-in screen shows the same fields. Version 0.92.17-beta. |
 | 2026-12-03 | Offline and away contacts show for how long, as the Windows client ("Offline 24 days", "Away 20 mins"), from the aggregateState's `lastActive` ([MS-PRES] §2.2.2.7.1); contact lists that name contacts only by "sip:…" (Exchange) show the name from the presence and keep it across list updates, never "sip:" (`tested-in-lab`). Version 0.92.16-beta. |
 | 2026-12-03 | A server outside the SIP domain gets the sign-in only after the user agreed once in a prompt, as the Windows client asks – for servers named by Autodiscover and for Exchange addresses in colleagues' contact cards (no silent trust any more; earlier answers stay valid). While a call runs the own state shows "In a call" (phoneState, `on-the-phone`), in a meeting's audio `in-a-conference`; removed when the call ends (`tested-in-lab`). Version 0.92.15-beta. |
 | 2026-12-03 | Reports from production: the main window keeps its size across starts and when it opens again from the notification area; the camera preview in the options shows the background effect being chosen at once (calls change only with OK); the own display name comes from the own contact card instead of the address; people outside the contact list are shown with the name from their presence in calls and meetings, never with the address (`tested-in-lab`). Version 0.92.14-beta. |

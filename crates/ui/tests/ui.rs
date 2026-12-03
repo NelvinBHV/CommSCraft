@@ -79,6 +79,9 @@ fn the_sign_in_clears_the_password() {
     let ui = CommsUi::new(Lang::En, 0);
     let mut h = harness(ui, (1280.0, 800.0));
     h.run();
+    // The user name is under "Advanced" (I-20: address and password first).
+    h.get_by_label("Advanced").click();
+    h.run();
     for (label, text) in [
         ("Sign-in address", "mara@beispiel.invalid"),
         ("User name (optional)", "mara"),
@@ -749,6 +752,8 @@ fn the_stored_certificate_signs_in_without_a_password() {
     h.run();
     // Without a password and without a certificate or Kerberos: not yet.
     assert!(button(&h, "Sign in").accesskit_node().is_disabled());
+    h.get_by_label("Advanced").click();
+    h.run();
     h.get_by_label_contains("TLS-DSK").click();
     h.run();
     assert!(!button(&h, "Sign in").accesskit_node().is_disabled());
@@ -2059,12 +2064,27 @@ fn the_setup_assistant_offers_and_installs_the_local_models() {
     ui.open_setup();
     let mut h = harness(ui, BIG);
     h.run();
-    assert!(h
-        .query_by_label_contains("Einrichtung: Funktionen auf diesem Gerät")
-        .is_some());
+    // The window title and the heading in it.
+    assert!(
+        h.query_all_by_label_contains("CommSCraft einrichten")
+            .count()
+            >= 1
+    );
+    // I-20: the assistant takes the sign-in too, and says what each feature does.
+    assert!(h.query_all_by_label("Anmeldung").count() >= 1);
+    assert!(
+        h.query_all_by_label_contains("Funktionen auf diesem Gerät")
+            .count()
+            >= 1
+    );
+    assert!(
+        h.query_all_by_label_contains("Schreibt mit, was im Anruf")
+            .count()
+            >= 1
+    );
     // Preselected (missing), with its size; nothing is downloaded before the confirmation.
     assert!(h
-        .query_by_label_contains("Live-Untertitel – 1,5 GB")
+        .query_by_label_contains("Live-Untertitel (1,5 GB)")
         .is_some());
     assert!(!h
         .state()
