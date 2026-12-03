@@ -21,29 +21,21 @@
 //! them anyway, by the user's explicit choice.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsFd;
-use std::os::unix::fs::MetadataExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
 use commscraft_video_ffmpeg as vf;
-use commscraft_video_wayland::{Error as WindowError, Frame, Plane, Window};
+use commscraft_video_wayland::Window;
 
 use crate::video_call::FromVideo;
 
 /// The command of the helper process.
 pub const COMMAND: &str = "video-window";
 /// What a window needs from the environment.
-const ENVIRONMENT: [&str; 4] = [
-    "WAYLAND_DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "DISPLAY",
-    "XAUTHORITY",
-];
+const ENVIRONMENT: [&str; 2] = ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"];
 /// Longest message of the helper that is passed on, and how many of them.
 const MAX_NOTICE: usize = 200;
 const MAX_NOTICES: usize = 16;
@@ -135,52 +127,6 @@ pub fn scaled_bgrx(w: u16, h: u16, rgba: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         }
     }
     Some((ow, oh, out))
-}
-
-/// BGRX pixels as an I420 picture for the software window, no larger than `max_w × max_h`
-/// (aspect kept, nearest sampling, even sides); BT.601 limited range, chroma from each 2×2
-/// block's top left pixel. `None` for a size the window cannot show.
-fn i420_of_bgrx(w: u32, h: u32, bgrx: &[u8], max_w: u32, max_h: u32) -> Option<vf::Picture> {
-    if w == 0 || h == 0 || bgrx.len() != w as usize * h as usize * 4 {
-        return None;
-    }
-    let (ow, oh) = fit(w, h, max_w, max_h);
-    let (ow, oh) = (ow & !1, oh & !1);
-    if ow < 16 || oh < 16 {
-        return None;
-    }
-    let pixel = |x: u32, y: u32| -> (i32, i32, i32) {
-        let sx = (u64::from(x) * u64::from(w) / u64::from(ow)) as usize;
-        let sy = (u64::from(y) * u64::from(h) / u64::from(oh)) as usize;
-        let i = (sy * w as usize + sx) * 4;
-        match bgrx.get(i..i + 3) {
-            Some([b, g, r]) => (i32::from(*r), i32::from(*g), i32::from(*b)),
-            _ => (0, 0, 0),
-        }
-    };
-    let clamp = |v: i32| v.clamp(0, 255) as u8;
-    let (uw, uh) = (ow / 2, oh / 2);
-    let mut data = Vec::with_capacity(vf::Picture::i420_len(ow, oh));
-    for y in 0..oh {
-        for x in 0..ow {
-            let (r, g, b) = pixel(x, y);
-            data.push(clamp(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16));
-        }
-    }
-    let mut v_plane = Vec::with_capacity((uw * uh) as usize);
-    for y in 0..uh {
-        for x in 0..uw {
-            let (r, g, b) = pixel(x * 2, y * 2);
-            data.push(clamp(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128));
-            v_plane.push(clamp(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128));
-        }
-    }
-    data.extend(v_plane);
-    Some(vf::Picture {
-        width: ow,
-        height: oh,
-        data,
-    })
 }
 
 /// The raw mode of the helper: pictures as they come, shown in the Wayland window from shared
@@ -332,71 +278,6 @@ fn embed_main(raw: bool) -> i32 {
     0
 }
 
-fn raw_main(title: &str) -> i32 {
-    let units = read_units(MAX_RAW_UNIT);
-    let mut wayland: Option<Window> = None;
-    let mut use_wayland = Window::in_wayland_session();
-    let mut window: Option<vf::Display> = None;
-    let mut size = (0, 0);
-    let mut closed = false;
-    while let Some(unit) = next_unit(&units, wayland.as_mut(), &mut closed) {
-        let Some((width, height, pixels)) = raw_of(&unit) else {
-            continue;
-        };
-        if size != (width, height) {
-            println!("the shared window is {width}x{height}");
-            size = (width, height);
-            window = None;
-        }
-        if closed {
-            continue;
-        }
-        if use_wayland {
-            let shown = match wayland.as_mut() {
-                Some(w) => w.show_pixels(width, height, pixels),
-                None => Window::open(title).and_then(|mut w| {
-                    let r = w.show_pixels(width, height, pixels);
-                    wayland = Some(w);
-                    r
-                }),
-            };
-            match shown {
-                Ok(_) => continue,
-                Err(WindowError::Closed) => {
-                    closed = true;
-                    continue;
-                }
-                Err(e) => {
-                    println!("no Wayland window: {e:?}");
-                    wayland = None;
-                    use_wayland = false;
-                }
-            }
-        }
-        let Some(p) = i420_of_bgrx(width, height, pixels, vf::MAX_WIDTH, vf::MAX_HEIGHT) else {
-            continue;
-        };
-        if window.is_none() {
-            match vf::Display::open(title, p.width, p.height) {
-                Ok(w) => window = Some(w),
-                Err(e) => {
-                    println!("no window: {e:?}");
-                    return 2;
-                }
-            }
-        }
-        if let Some(w) = window.as_mut() {
-            if w.show(&p).is_err() {
-                window = None;
-            }
-        }
-    }
-    0
-}
-
-/// How often the window handles the user's input while no picture comes (a still screen).
-const IDLE: Duration = Duration::from_millis(50);
-
 /// The units of the pipe, read by a thread of their own into a bounded queue (two units: the
 /// pipe and the client wait when the window is behind).
 fn read_units(max: usize) -> Receiver<Vec<u8>> {
@@ -410,28 +291,6 @@ fn read_units(max: usize) -> Receiver<Vec<u8>> {
         }
     });
     rx
-}
-
-/// The next unit; meanwhile the window follows the user (resize, maximize, move, close).
-/// `None` at the end of the pipe.
-fn next_unit(
-    units: &Receiver<Vec<u8>>,
-    mut window: Option<&mut Window>,
-    closed: &mut bool,
-) -> Option<Vec<u8>> {
-    loop {
-        match units.recv_timeout(IDLE) {
-            Ok(unit) => return Some(unit),
-            Err(RecvTimeoutError::Disconnected) => return None,
-            Err(RecvTimeoutError::Timeout) => {
-                if let Some(w) = window.as_deref_mut().filter(|_| !*closed) {
-                    if w.idle() == Err(WindowError::Closed) {
-                        *closed = true;
-                    }
-                }
-            }
-        }
-    }
 }
 
 fn read_bounded(input: &mut impl Read, max: usize) -> std::io::Result<Option<Vec<u8>>> {
@@ -459,76 +318,53 @@ fn clean_notice(line: &str) -> String {
 }
 
 /// A GPU picture in the window; the window keeps it until the compositor is done with it.
-fn show_surface(window: &mut Window, surface: vf::DmaBuf) -> Result<(), WindowError> {
-    let surface = Rc::new(surface);
-    // The memory's inode tells whether the window knows this buffer already.
-    let first = surface.planes.first().ok_or(WindowError::Unsupported)?;
-    let key = first
-        .fd
-        .try_clone()
-        .and_then(|fd| std::fs::File::from(fd).metadata())
-        .map_err(|e| WindowError::Connection(e.to_string()))?
-        .ino();
-    let planes: Vec<Plane<'_>> = surface
-        .planes
-        .iter()
-        .map(|p| Plane {
-            fd: p.fd.as_fd(),
-            offset: p.offset,
-            stride: p.stride,
-        })
-        .collect();
-    let frame = Frame {
-        width: surface.width,
-        height: surface.height,
-        fourcc: surface.fourcc,
-        modifier: surface.modifier,
-        planes: &planes,
-        key,
-    };
-    window.show(&frame, Box::new(Rc::clone(&surface)))?;
-    Ok(())
-}
-
 /// Read-only for the helper: programs, libraries, drivers and system configuration.
 const READ_ONLY: [&str; 4] = ["/usr", "/lib", "/lib64", "/etc"];
 /// Of `/proc` only the helper itself and what the C library and decoders read about the system
 /// (issue #207: no other process's files): `/proc/self` is resolved to the helper's own
 /// directory when the rules are made, its threads lie beneath it.
 const PROC_READ: [&str; 4] = ["/proc/self", "/proc/sys", "/proc/cpuinfo", "/proc/meminfo"];
-/// What the kernel tells about devices: the GPU drivers of a window need it.
+/// What the kernel tells about devices: the GPU drivers of the decoder need it.
 const SYS_READ: [&str; 1] = ["/sys"];
-/// The GPU's render devices: open, read, write and control.
-const DEVICES: [&str; 1] = ["/dev/dri"];
 /// Single device files libraries read.
 const DEVICE_FILES: [&str; 3] = ["/dev/null", "/dev/zero", "/dev/urandom"];
 
-/// What the helper is started for, which decides how tightly it is confined (issue #207).
+/// What the helper is started for, which decides how tightly it is confined (issues #207,
+/// #315). In every profile: no socket can be opened or connected, no abstract Unix socket, no
+/// signal outside the sandbox, no program started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
-    /// Pictures go back over standard output, decoded on the CPU: no window, no GPU, no
-    /// socket, nothing of the session's runtime directory.
+    /// Pictures go back over standard output, decoded on the CPU: no window, no GPU, nothing of
+    /// the session's runtime directory.
     Embedded,
-    /// A window of its own: the GPU devices, `/sys`, Unix sockets to the Wayland or X server and
-    /// the X authority file – but not the rest of the runtime directory. The CPU path, whose
-    /// window is an X (XWayland) window that connects anew on every size change.
-    Window,
-    /// The GPU path in a Wayland session (issue #315): the connection to the compositor is made
-    /// before the sandbox; afterwards no socket can be opened or connected at all (no D-Bus, no
-    /// other service of the session), no abstract socket, no X authority – the GPU devices and
-    /// `/sys` only.
-    Surfaces,
+    /// The decoder: `/sys` and the one GPU chosen for video (its render node), no window.
+    Decode,
+    /// The window: its connection to the compositor, made before the sandbox – no GPU, no
+    /// decoder, no `/sys`.
+    Present,
 }
 
 impl Profile {
     /// The profile for the helper's mode argument.
     pub fn of_mode(mode: Option<&str>) -> Profile {
         match mode {
-            Some(m) if m.starts_with("embed") => Profile::Embedded,
-            Some("gpu") if Window::in_wayland_session() => Profile::Surfaces,
-            _ => Profile::Window,
+            Some("decode-gpu") | Some("decode-cpu") => Profile::Decode,
+            Some("present") => Profile::Present,
+            _ => Profile::Embedded,
         }
     }
+}
+
+/// The device files of the GPU chosen for video (the render node, for NVIDIA also its control
+/// devices); empty without a usable GPU.
+fn video_gpu_files() -> Vec<std::path::PathBuf> {
+    commscraft_gpu_select::choose(
+        &commscraft_gpu_select::list(),
+        &commscraft_gpu_select::Preference::Automatic,
+        commscraft_gpu_select::Purpose::Video,
+    )
+    .map(|g| g.device_files())
+    .unwrap_or_default()
 }
 
 /// How far the sandbox could be applied.
@@ -548,28 +384,21 @@ fn readable_paths(profile: Profile) -> Vec<String> {
         .chain(PROC_READ.iter())
         .map(|p| p.to_string())
         .collect();
-    if profile == Profile::Surfaces {
+    if profile == Profile::Decode {
         readable.extend(SYS_READ.iter().map(|p| p.to_string()));
-    }
-    if profile == Profile::Window {
-        readable.extend(SYS_READ.iter().map(|p| p.to_string()));
-        // Of the session: only the X authority file. The Wayland socket needs no file access
-        // (Landlock does not govern connecting to a Unix socket).
-        if let Ok(x) = std::env::var("XAUTHORITY") {
-            if !x.is_empty() {
-                readable.push(x);
-            }
-        }
     }
     readable
 }
 
 /// Restricts this process for good (Landlock, no new privileges): reading only the paths of
-/// [`readable_paths`], in the window profile the GPU devices in full, no other file access, no
-/// TCP, no signals to processes outside the sandbox; in the embedded profile also no abstract
-/// Unix sockets (its system call filter refuses every socket). A kernel without Landlock leaves
-/// the process as it is; scopes the kernel does not know make the sandbox partial.
-pub fn sandbox(profile: Profile) -> Result<Sandbox, landlock::RulesetError> {
+/// [`readable_paths`], full access only to the `devices` given (the decoder's GPU), no other
+/// file access, no TCP, no signals to processes and no abstract Unix sockets outside the
+/// sandbox. A kernel without Landlock leaves the process as it is; rules the kernel does not
+/// know make the sandbox partial (refused: Linux 6.12 or newer is required).
+pub fn sandbox(
+    profile: Profile,
+    devices: &[std::path::PathBuf],
+) -> Result<Sandbox, landlock::RulesetError> {
     use landlock::{
         path_beneath_rules, Access, AccessFs, AccessNet, Ruleset, RulesetAttr, RulesetCreatedAttr,
         RulesetStatus, Scope, ABI,
@@ -577,11 +406,7 @@ pub fn sandbox(profile: Profile) -> Result<Sandbox, landlock::RulesetError> {
     let abi = ABI::V6;
     let read = AccessFs::from_read(abi);
     let readable = readable_paths(profile);
-    let scopes = match profile {
-        Profile::Embedded | Profile::Surfaces => Scope::from_all(abi),
-        // X clients reach the server through an abstract socket first.
-        Profile::Window => Scope::Signal.into(),
-    };
+    let scopes = Scope::from_all(abi);
     let ruleset = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))?
         .handle_access(AccessNet::from_all(abi))?
@@ -589,8 +414,14 @@ pub fn sandbox(profile: Profile) -> Result<Sandbox, landlock::RulesetError> {
         .create()?
         .add_rules(path_beneath_rules(&readable, read))?
         .add_rules(path_beneath_rules(DEVICE_FILES, read | AccessFs::WriteFile))?;
-    let ruleset = if profile != Profile::Embedded {
-        ruleset.add_rules(path_beneath_rules(DEVICES, AccessFs::from_all(abi)))?
+    let ruleset = if profile == Profile::Decode && !devices.is_empty() {
+        // libdrm lists `/dev/dri` to name the device: listing only, no other node in it.
+        ruleset
+            .add_rules(path_beneath_rules(
+                ["/dev/dri"],
+                landlock::BitFlags::from(AccessFs::ReadDir),
+            ))?
+            .add_rules(path_beneath_rules(devices, AccessFs::from_all(abi)))?
     } else {
         ruleset
     };
@@ -651,52 +482,26 @@ const DENIED_SYSCALLS: &[libc::c_long] = &[
     libc::SYS_acct,
     libc::SYS_quotactl,
 ];
-/// Socket families the window may open: only local (Unix) sockets for the Wayland or X server.
-/// Every other family (IP, raw packets, netlink, …) is refused.
-const ALLOWED_SOCKET_FAMILY: libc::c_long = libc::AF_UNIX as libc::c_long;
-
-/// The system call filter of the helper (seccomp-BPF): the calls of [`DENIED_SYSCALLS`] and sockets
-/// other than Unix sockets fail with EPERM, everything else is allowed. A deny list on top of
-/// Landlock (design: the GPU drivers' system calls differ by driver and version, an allow list
-/// would break video on some systems).
+/// The system call filter of the helper (seccomp-BPF): the calls of [`DENIED_SYSCALLS`] and
+/// opening or connecting any socket fail with EPERM, everything else is allowed. A deny list on
+/// top of Landlock (design: the GPU drivers' system calls differ by driver and version, an allow
+/// list would break video on some systems).
 // `c_long` is `i64` on the 64-bit targets seccompiler knows; the conversion keeps other widths
 // compiling.
 #[allow(clippy::useless_conversion)]
 fn syscall_program(profile: Profile) -> Result<seccompiler::BpfProgram, String> {
-    use seccompiler::{
-        SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
-        SeccompRule, TargetArch,
-    };
+    use seccompiler::{SeccompAction, SeccompFilter, SeccompRule, TargetArch};
     let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|e| e.to_string())?;
     let mut rules: std::collections::BTreeMap<i64, Vec<SeccompRule>> = DENIED_SYSCALLS
         .iter()
         .map(|&n| (i64::from(n), Vec::new()))
         .collect();
-    let other_family = SeccompCondition::new(
-        0,
-        SeccompCmpArgLen::Dword,
-        SeccompCmpOp::Ne,
-        ALLOWED_SOCKET_FAMILY as u64,
-    )
-    .and_then(|c| SeccompRule::new(vec![c]))
-    .map_err(|e| e.to_string())?;
-    match profile {
-        // Embedded: no socket at all (an empty rule list matches every call).
-        Profile::Embedded => {
-            rules.insert(i64::from(libc::SYS_socket), Vec::new());
-            rules.insert(i64::from(libc::SYS_socketpair), Vec::new());
-        }
-        // GPU path: the compositor's connection exists already; no new socket and no
-        // connecting (issue #315).
-        Profile::Surfaces => {
-            rules.insert(i64::from(libc::SYS_socket), Vec::new());
-            rules.insert(i64::from(libc::SYS_socketpair), Vec::new());
-            rules.insert(i64::from(libc::SYS_connect), Vec::new());
-        }
-        Profile::Window => {
-            rules.insert(i64::from(libc::SYS_socket), vec![other_family]);
-        }
-    }
+    // Every profile: no new socket and no connecting (the window's connection to the
+    // compositor and the channels exist before the filter; issue #315).
+    let _ = profile;
+    rules.insert(i64::from(libc::SYS_socket), Vec::new());
+    rules.insert(i64::from(libc::SYS_socketpair), Vec::new());
+    rules.insert(i64::from(libc::SYS_connect), Vec::new());
     let filter = SeccompFilter::new(
         rules,
         SeccompAction::Allow,
@@ -757,161 +562,88 @@ fn confinement(
 
 /// The helper process. Messages for the user go to standard output, one per line.
 pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
-    // The arguments are only strings; the profile follows from the mode (issue #207).
+    // The arguments are only strings; the profile follows from the mode (issues #207, #315).
     let id = args.next().unwrap_or_default();
-    let mode = args.next();
-    let mut profile = Profile::of_mode(mode.as_deref());
-    // The GPU path connects to the compositor before the sandbox forbids new sockets (issue
-    // #315); without a compositor it is the CPU path's profile.
+    let mode = args.next().unwrap_or_default();
+    let profile = Profile::of_mode(Some(&mode));
+    // The decoder writes its messages to standard error (its standard output is the channel to
+    // the window); the others to standard output.
+    let say = |text: &str| {
+        if profile == Profile::Decode {
+            eprintln!("{text}");
+        } else {
+            println!("{text}");
+        }
+    };
+    // Made before the sandbox: the window's connection to the compositor (afterwards no socket
+    // can be opened), the decoder's GPU (its render node is the only device it may use).
     let mut compositor = None;
-    if profile == Profile::Surfaces {
-        match Window::connect() {
+    let mut devices = Vec::new();
+    match mode.as_str() {
+        "present" => match Window::connect() {
             Ok(c) => compositor = Some(c),
             Err(e) => {
-                println!("no direct video window: {e:?}");
-                profile = Profile::Window;
+                say(&format!("no video window: {e:?}"));
+                return 2;
+            }
+        },
+        "decode-gpu" => {
+            devices = video_gpu_files();
+            if let Some(node) = devices.first().and_then(|d| d.to_str()) {
+                let _ = vf::set_vaapi_device(node);
             }
         }
+        _ => {}
     }
     // Before any received video is read (issue #144: fail closed).
     let allow = std::env::var(UNCONFINED).is_ok_and(|v| v.trim() == "1");
     match confinement(
-        sandbox(profile).map_err(|e| e.to_string()),
+        sandbox(profile, &devices).map_err(|e| e.to_string()),
         syscall_filter(profile),
         allow,
     ) {
-        Ok(notes) => notes.iter().for_each(|n| println!("{n}")),
+        Ok(notes) => notes.iter().for_each(|n| say(n)),
         Err(refusal) => {
-            println!("{refusal}");
+            say(&refusal);
             return EXIT_UNCONFINED;
         }
     }
     let title = format!("CommSCraft – call {}", clean_notice(&id));
-    if mode.as_deref() == Some("raw") {
-        return raw_main(&title);
+    match (mode.as_str(), compositor) {
+        ("present", Some(c)) => crate::video_split::present_main(c, &title),
+        ("decode-gpu", _) => crate::video_split::decode_main(!devices.is_empty()),
+        ("decode-cpu", _) => crate::video_split::decode_main(false),
+        ("embed-raw", _) => embed_main(true),
+        _ => embed_main(false),
     }
-    if let Some(m) = mode.as_deref().filter(|m| m.starts_with("embed")) {
-        return embed_main(m == "embed-raw");
-    }
-    let surfaces = profile == Profile::Surfaces;
-    let mut decoder = match vf::init().and_then(|()| vf::Decoder::with_hardware(surfaces)) {
-        Ok(d) => d,
-        Err(e) => {
-            println!("no video decoder: {e:?}");
-            return 2;
-        }
-    };
-    let units = read_units(vf::MAX_ACCESS_UNIT);
-    let mut surface_window: Option<Window> = None;
-    let mut window: Option<vf::Display> = None;
-    let mut failed = false;
-    let mut announced = false;
-    let mut closed = false;
-    let mut size = (0, 0);
-    while let Some(unit) = next_unit(&units, surface_window.as_mut(), &mut closed) {
-        let decoded = if surfaces {
-            decoder.decode_to_surfaces(&unit)
-        } else {
-            decoder
-                .decode(&unit)
-                .map(|p| p.into_iter().map(vf::Decoded::Picture).collect())
-        };
-        let Ok(decoded) = decoded else {
-            continue;
-        };
-        for d in decoded {
-            let p = match d {
-                vf::Decoded::Surface(s) => {
-                    if closed {
-                        continue;
-                    }
-                    if !announced {
-                        announced = true;
-                        println!(
-                            "receiving video {}x{}, decoded on the GPU, shown directly",
-                            s.width, s.height
-                        );
-                    } else if size != (s.width, s.height) {
-                        println!("the video is now {}x{}", s.width, s.height);
-                    }
-                    size = (s.width, s.height);
-                    let shown = match (surface_window.as_mut(), compositor.take()) {
-                        (Some(w), _) => show_surface(w, s),
-                        (None, Some(conn)) => Window::open_on(conn, &title).and_then(|mut w| {
-                            let r = show_surface(&mut w, s);
-                            surface_window = Some(w);
-                            r
-                        }),
-                        (None, None) => Err(WindowError::Closed),
-                    };
-                    match shown {
-                        Ok(()) => {}
-                        Err(WindowError::Closed) => {
-                            closed = true;
-                            surface_window = None;
-                        }
-                        Err(e) => {
-                            // This process may open no other window (no new sockets): the
-                            // caller starts it again on the CPU path.
-                            println!("no direct video window: {e:?}");
-                            return 2;
-                        }
-                    }
-                    continue;
-                }
-                // The GPU path's sandbox allows no other window: pictures decoded on the CPU
-                // go to the CPU path, started anew by the caller (issue #315).
-                vf::Decoded::Picture(_) if profile == Profile::Surfaces => {
-                    println!("no GPU decoding for this video");
-                    return 2;
-                }
-                vf::Decoded::Picture(p) => p,
-            };
-            if announced && size != (p.width, p.height) {
-                println!("the video is now {}x{}", p.width, p.height);
-            }
-            size = (p.width, p.height);
-            if !announced {
-                announced = true;
-                println!(
-                    "receiving video {}x{}, decoded on the {}",
-                    p.width,
-                    p.height,
-                    match decoder.backend() {
-                        vf::Backend::Vaapi => "GPU, copied back",
-                        vf::Backend::Software => "CPU",
-                    }
-                );
-            }
-            if window.as_ref().is_none() && !failed {
-                match vf::Display::open(&title, p.width, p.height) {
-                    Ok(w) => window = Some(w),
-                    Err(e) => {
-                        failed = true;
-                        println!("no video window: {e:?}");
-                    }
-                }
-            }
-            if let Some(w) = window.as_mut() {
-                if w.show(&p).is_err() {
-                    // Another size: a new window.
-                    window = vf::Display::open(&title, p.width, p.height).ok();
-                }
-            }
-        }
-    }
-    0
 }
 
-/// GPU decoding where the pictures can go to the screen directly: copying them back would cost more
-/// than decoding on the CPU (measured, evidence file 23). `COMMSCRAFT_VIDEO_DECODE=cpu` asks for the
-/// CPU.
 fn gpu_wanted() -> bool {
     Window::in_wayland_session()
         && std::env::var("COMMSCRAFT_VIDEO_DECODE").map_or(true, |v| v.trim() != "cpu")
 }
 
 fn start(id: u32, mode: &str) -> std::io::Result<Child> {
+    start_with(
+        id,
+        mode,
+        Stdio::piped(),
+        Stdio::piped(),
+        Stdio::null(),
+        false,
+    )
+}
+
+/// Starts a helper with these standard streams. Only the window (`display`) gets the
+/// environment of the Wayland session; every helper the user's choice about the sandbox.
+fn start_with(
+    id: u32,
+    mode: &str,
+    stdin: Stdio,
+    stdout: Stdio,
+    stderr: Stdio,
+    display: bool,
+) -> std::io::Result<Child> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(COMMAND)
@@ -919,14 +651,41 @@ fn start(id: u32, mode: &str) -> std::io::Result<Child> {
         .arg(mode)
         .env_clear()
         .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    for name in ENVIRONMENT.iter().chain(std::iter::once(&UNCONFINED)) {
+        .stdin(stdin)
+        .stdout(stdout)
+        .stderr(stderr);
+    let names: &[&str] = if display { &ENVIRONMENT } else { &[] };
+    for name in names.iter().chain(std::iter::once(&UNCONFINED)) {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
     }
     command.spawn()
+}
+
+/// Passes the lines of a helper's standard error on (the decoder's messages).
+fn forward_stderr(child: &mut Child, events: &Sender<FromVideo>, id: u32) {
+    let Some(stderr) = child.stderr.take() else {
+        return;
+    };
+    let events = events.clone();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        for _ in 0..MAX_NOTICES {
+            let mut line = Vec::new();
+            match (&mut reader)
+                .take((MAX_NOTICE * 4) as u64)
+                .read_until(b'\n', &mut line)
+            {
+                Ok(n) if n > 0 => {}
+                _ => return,
+            }
+            let text = clean_notice(&String::from_utf8_lossy(&line));
+            let _ = events.send(FromVideo::Notice(id, text));
+        }
+        // Further lines are read and dropped, so the helper never blocks on a full pipe.
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
+    });
 }
 
 /// Passes the helper's messages on.
@@ -1040,42 +799,15 @@ fn spawn_mode(
         let mut input = Some(input);
         let mut restarts = 0;
         loop {
-            let embedded = EMBEDDED.load(Ordering::Relaxed);
-            let mode = match (embedded, raw, gpu) {
-                (true, true, _) => "embed-raw",
-                (true, false, _) => "embed",
-                (false, true, _) => "raw",
-                (false, false, true) => "gpu",
-                (false, false, false) => "cpu",
-            };
-            let mut child = match start(id, mode) {
-                Ok(c) => c,
-                Err(e) => {
-                    notice(format!("no video window process: {e}"));
-                    return;
-                }
-            };
-            forward_notices(&mut child, &events, id);
-            let (Some(stdin), Some(units)) = (child.stdin.take(), input.take()) else {
-                let _ = child.kill();
-                let _ = child.wait();
+            let Some(units) = input.take() else {
                 return;
             };
-            let feeder = {
-                let stop = stop.clone();
-                std::thread::spawn(move || feed(stdin, units, &stop))
+            let run = if EMBEDDED.load(Ordering::Relaxed) {
+                run_embedded(id, raw, units, &stop, &events)
+            } else {
+                run_split(id, raw, gpu, units, &stop, &events)
             };
-            let status = loop {
-                if stop.load(Ordering::Relaxed) {
-                    let _ = child.kill();
-                }
-                match child.try_wait() {
-                    Ok(Some(s)) => break Some(s),
-                    Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                    Err(_) => break None,
-                }
-            };
-            let Ok((units, ended)) = feeder.join() else {
+            let Some((units, ended, status)) = run else {
                 return;
             };
             if ended || stop.load(Ordering::Relaxed) || status.is_some_and(|s| s.success()) {
@@ -1101,6 +833,192 @@ fn spawn_mode(
             let _ = events.send(FromVideo::PictureUpdate(id));
         }
     });
+}
+
+/// What one run of the helpers gives back: the input, whether the stream ended, and how the
+/// helper(s) ended (`None`: unknown).
+type Run = Option<(Receiver<Vec<u8>>, bool, Option<std::process::ExitStatus>)>;
+
+/// Waits until the helpers end (or are stopped); the first that fails ends the others. A window
+/// the user closed (success) ends the decoder too.
+fn wait_all(children: &mut [Child], stop: &AtomicBool) -> Option<std::process::ExitStatus> {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            for c in children.iter_mut() {
+                let _ = c.kill();
+            }
+        }
+        let mut ended = None;
+        for c in children.iter_mut() {
+            match c.try_wait() {
+                Ok(Some(s)) => {
+                    ended = Some(Some(s));
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    ended = Some(None);
+                    break;
+                }
+            }
+        }
+        if let Some(status) = ended {
+            for c in children.iter_mut() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The embedded helper: decodes and hands pictures back over its standard output.
+fn run_embedded(
+    id: u32,
+    raw: bool,
+    units: Receiver<Vec<u8>>,
+    stop: &Arc<AtomicBool>,
+    events: &Sender<FromVideo>,
+) -> Run {
+    let mut child = match start(id, if raw { "embed-raw" } else { "embed" }) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = events.send(FromVideo::Notice(id, format!("no video process: {e}")));
+            return None;
+        }
+    };
+    forward_notices(&mut child, events, id);
+    let Some(stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let feeder = {
+        let stop = Arc::clone(stop);
+        std::thread::spawn(move || feed(stdin, units, &stop))
+    };
+    let status = wait_all(std::slice::from_mut(&mut child), stop);
+    let (units, ended) = feeder.join().ok()?;
+    Some((units, ended, status))
+}
+
+/// The decoder and the window as two processes (issue #315); a shared screen goes to a window
+/// directly.
+fn run_split(
+    id: u32,
+    raw: bool,
+    gpu: bool,
+    units: Receiver<Vec<u8>>,
+    stop: &Arc<AtomicBool>,
+    events: &Sender<FromVideo>,
+) -> Run {
+    use commscraft_helper_ipc::{Channel, Message};
+    let fail = |e: String| {
+        let _ = events.send(FromVideo::Notice(id, format!("no video process: {e}")));
+    };
+    let (to_window, window_end) = match Channel::pair() {
+        Ok(p) => p,
+        Err(e) => {
+            fail(e.to_string());
+            return None;
+        }
+    };
+    let mut window = match start_with(
+        id,
+        "present",
+        Stdio::from(window_end.into_fd()),
+        Stdio::piped(),
+        Stdio::null(),
+        true,
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            fail(e.to_string());
+            return None;
+        }
+    };
+    forward_notices(&mut window, events, id);
+    let mut children = vec![window];
+    // What the client sends, and to whom.
+    let (channel, raw_pictures) = if raw {
+        (to_window, true)
+    } else {
+        let (to_decoder, decoder_end) = match Channel::pair() {
+            Ok(p) => p,
+            Err(e) => {
+                fail(e.to_string());
+                let _ = wait_all(&mut children, &AtomicBool::new(true));
+                return None;
+            }
+        };
+        let mode = if gpu { "decode-gpu" } else { "decode-cpu" };
+        match start_with(
+            id,
+            mode,
+            Stdio::from(decoder_end.into_fd()),
+            Stdio::from(to_window.into_fd()),
+            Stdio::piped(),
+            false,
+        ) {
+            Ok(mut d) => {
+                forward_stderr(&mut d, events, id);
+                children.push(d);
+            }
+            Err(e) => {
+                fail(e.to_string());
+                let _ = wait_all(&mut children, &AtomicBool::new(true));
+                return None;
+            }
+        }
+        (to_decoder, false)
+    };
+    let feeder = {
+        let stop = Arc::clone(stop);
+        std::thread::spawn(move || {
+            let mut picture = 0u32;
+            feed_with(units, &stop, |unit| {
+                if raw_pictures {
+                    picture = picture.wrapping_add(1);
+                    // A shared screen: BGRX pictures to the window as they are.
+                    match raw_of(&unit)
+                        .and_then(|(w, h, px)| crate::video_split::cpu_frame(picture, w, h, px))
+                    {
+                        Some(m) => channel.send(&m).is_ok(),
+                        None => true,
+                    }
+                } else {
+                    channel.send(&Message::VideoUnit(unit)).is_ok()
+                }
+            })
+        })
+    };
+    let status = wait_all(&mut children, stop);
+    let (units, ended) = feeder.join().ok()?;
+    Some((units, ended, status))
+}
+
+/// Hands units to `send` until it fails, the stream ends or the video is stopped. Returns the
+/// input, and whether the stream has ended.
+fn feed_with(
+    input: Receiver<Vec<u8>>,
+    stop: &AtomicBool,
+    mut send: impl FnMut(Vec<u8>) -> bool,
+) -> (Receiver<Vec<u8>>, bool) {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return (input, true);
+        }
+        match input.recv_timeout(Duration::from_millis(100)) {
+            Ok(unit) => {
+                if !send(unit) {
+                    return (input, false);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return (input, true),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1134,11 +1052,11 @@ mod tests {
 
     use super::*;
 
-    /// The system call filter, applied to one thread only: starting a program and IP sockets are
-    /// refused, Unix sockets still work; other threads are not affected.
+    /// The system call filter, applied to one thread only: starting a program and any socket are
+    /// refused (the decoder has its channels already); other threads are not affected.
     #[test]
-    fn syscall_filter_refuses_what_the_window_never_needs() {
-        let program = syscall_program(Profile::Window).unwrap();
+    fn syscall_filter_refuses_what_the_decoder_never_needs() {
+        let program = syscall_program(Profile::Decode).unwrap();
         assert!(!program.is_empty());
         let filtered = std::thread::spawn(move || {
             seccompiler::apply_filter(&program).unwrap();
@@ -1146,7 +1064,7 @@ mod tests {
             let udp = std::net::UdpSocket::bind("127.0.0.1:0");
             let tcp = std::net::TcpListener::bind("127.0.0.1:0");
             let unix = std::os::unix::net::UnixDatagram::unbound();
-            (exec.is_err(), udp.is_err(), tcp.is_err(), unix.is_ok())
+            (exec.is_err(), udp.is_err(), tcp.is_err(), unix.is_err())
         })
         .join()
         .unwrap();
@@ -1155,11 +1073,11 @@ mod tests {
         assert!(std::net::UdpSocket::bind("127.0.0.1:0").is_ok());
     }
 
-    /// Issue #315: on the GPU path the helper keeps the connection it made before the filter but
-    /// can neither open a new socket nor connect one it holds (no D-Bus, no other service).
+    /// Issue #315: the window keeps the connection it made before the filter but can neither
+    /// open a new socket nor connect one it holds (no D-Bus, no other service).
     #[test]
-    fn the_gpu_window_opens_and_connects_no_socket() {
-        let program = syscall_program(Profile::Surfaces).unwrap();
+    fn the_window_opens_and_connects_no_socket() {
+        let program = syscall_program(Profile::Present).unwrap();
         let dir = std::env::temp_dir().join(format!("cc-surfaces-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1205,16 +1123,11 @@ mod tests {
         assert_eq!(filtered, (true, true, true));
         assert_eq!(Profile::of_mode(Some("embed")), Profile::Embedded);
         assert_eq!(Profile::of_mode(Some("embed-raw")), Profile::Embedded);
-        // The GPU path is the strict profile in a Wayland session (issue #315).
-        assert_eq!(
-            Profile::of_mode(Some("gpu")),
-            if Window::in_wayland_session() {
-                Profile::Surfaces
-            } else {
-                Profile::Window
-            }
-        );
-        assert_eq!(Profile::of_mode(None), Profile::Window);
+        // Issue #315: decoder and window in profiles of their own.
+        assert_eq!(Profile::of_mode(Some("decode-gpu")), Profile::Decode);
+        assert_eq!(Profile::of_mode(Some("decode-cpu")), Profile::Decode);
+        assert_eq!(Profile::of_mode(Some("present")), Profile::Present);
+        assert_eq!(Profile::of_mode(None), Profile::Embedded);
     }
 
     /// Shared screens: RGBA becomes BGRX, kept when it fits, scaled down with the aspect kept;
@@ -1232,29 +1145,6 @@ mod tests {
         assert_eq!((w, h), (2560, 1440));
         assert_eq!(px.len(), 2560 * 1440 * 4);
         assert!(scaled_bgrx(2, 2, &rgba[..15]).is_none());
-    }
-
-    /// The software window's I420 (BT.601 limited range): white, black, pure red; sizes made
-    /// even and fitted.
-    #[test]
-    fn shared_screen_i420() {
-        let solid = |r: u8, g: u8, b: u8| {
-            let px: Vec<u8> = std::iter::repeat_n([b, g, r, 255], 16 * 16)
-                .flatten()
-                .collect();
-            let p = i420_of_bgrx(16, 16, &px, 1920, 1088).unwrap();
-            (p.data[0], p.data[256], p.data[256 + 64])
-        };
-        assert_eq!(solid(255, 255, 255), (235, 128, 128));
-        assert_eq!(solid(0, 0, 0), (16, 128, 128));
-        assert_eq!(solid(255, 0, 0), (82, 90, 240));
-        let px = vec![0u8; 2560 * 1440 * 4];
-        let p = i420_of_bgrx(2560, 1440, &px, 1920, 1088).unwrap();
-        assert_eq!((p.width, p.height), (1920, 1080));
-        let px = vec![0u8; 801 * 601 * 4];
-        let p = i420_of_bgrx(801, 601, &px, 1920, 1088).unwrap();
-        assert_eq!((p.width, p.height), (800, 600));
-        assert!(i420_of_bgrx(8, 8, &[0; 256], 1920, 1088).is_none());
     }
 
     /// Issue #144: without the system call filter or Landlock nothing is decoded unless the user
@@ -1318,7 +1208,7 @@ mod tests {
         if let Ok(path) = std::env::var(CHILD) {
             let listener = std::env::var("COMMSCRAFT_SANDBOX_TEST_PORT").unwrap();
             let runtime = std::env::var("COMMSCRAFT_SANDBOX_TEST_RUNTIME").unwrap();
-            if sandbox(Profile::Window).unwrap() == Sandbox::None {
+            if sandbox(Profile::Decode, &[]).unwrap() == Sandbox::None {
                 println!("SANDBOX-UNAVAILABLE");
                 return;
             }

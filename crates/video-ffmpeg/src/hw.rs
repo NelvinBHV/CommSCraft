@@ -19,16 +19,31 @@ use ffmpeg_next as ff;
 
 use crate::Error;
 
-/// The default VA-API device: a reference the caller owns and must hand on or release.
+/// The render node VA-API uses (`/dev/dri/renderD…`), when one was chosen (the GPU choice of
+/// `commscraft-gpu-select`; the sandbox of the decoder allows only this device).
+static DEVICE: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+
+/// Chooses the render node for VA-API, once per process, before the first decoder or encoder.
+pub fn set_device(path: &str) -> Result<(), Error> {
+    let c = std::ffi::CString::new(path).map_err(|_| Error::NoHardware("device path".into()))?;
+    DEVICE
+        .set(c)
+        .map_err(|_| Error::NoHardware("device already chosen".into()))
+}
+
+/// The chosen (or else the default) VA-API device: a reference the caller owns and must hand on
+/// or release.
 fn create_device() -> Result<*mut ffi::AVBufferRef, Error> {
     let mut device: *mut ffi::AVBufferRef = ptr::null_mut();
-    // SAFETY: `device` is a valid out-pointer; a null device name and options select the default
-    // VA-API render node; on failure FFmpeg leaves `device` null.
+    let name = DEVICE.get().map_or(ptr::null(), |c| c.as_ptr());
+    // SAFETY: `device` is a valid out-pointer; `name` is null (the default render node) or a
+    // NUL-terminated path that lives for the whole process (a `OnceLock`); null options; on
+    // failure FFmpeg leaves `device` null.
     let r = unsafe {
         ffi::av_hwdevice_ctx_create(
             &mut device,
             ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
-            ptr::null(),
+            name,
             ptr::null_mut(),
             0,
         )
