@@ -105,8 +105,9 @@ struct Models {
     gpu: Option<commscraft_gpu_select::Gpu>,
 }
 
-/// The GPU the models compute on: `COMMSCRAFT_MODELS_GPU` = `cpu` (none), a render node
-/// (`renderD129`), or the automatic choice.
+/// The GPU the models compute on: `COMMSCRAFT_MODELS_GPU` = `auto` (the automatic choice) or a
+/// render node (`renderD129`); otherwise the CPU (measured: the GPU encoder alone is not faster
+/// on every machine yet).
 fn compute_gpu() -> Option<commscraft_gpu_select::Gpu> {
     use commscraft_gpu_select::{choose, list, Preference, Purpose};
     let preference = match std::env::var("COMMSCRAFT_MODELS_GPU")
@@ -114,9 +115,9 @@ fn compute_gpu() -> Option<commscraft_gpu_select::Gpu> {
         .as_deref()
         .map(str::trim)
     {
-        Some("cpu") => Preference::CpuOnly,
+        Some("auto") => Preference::Automatic,
         Some(n) if n.starts_with("renderD") => Preference::Node(n.to_string()),
-        _ => Preference::Automatic,
+        _ => Preference::CpuOnly,
     };
     choose(&list(), &preference, Purpose::Compute)
 }
