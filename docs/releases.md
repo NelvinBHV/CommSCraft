@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-03 · **Change:** minor (pinned build inputs)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-04 · **Change:** minor (regular releases without a stage suffix)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -12,7 +12,7 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 - parity = sum ÷ counted functions, in whole percent;
 - version **0.‹parity›.‹patch›** – the patch number counts releases at the same parity;
 - **1.0.0** is reserved for full parity verified on authorized servers;
-- the suffix says the stage: **-alpha** up to 0.91.0, **-beta** since 0.91.1 (the owner's choice: real releases, no longer marked as pre-releases on GitHub); 1.0.0 needs verification on authorized servers.
+- the suffix said the stage: **-alpha** up to 0.91.0, **-beta** from 0.91.1 to 0.92.22; since 0.92.23 the releases are regular releases without a suffix (the owner's choice). 1.0.0 still needs verification on authorized servers.
 
 `python3 scripts/parity.py` prints the measurement, `--version` the version core.
 
@@ -23,7 +23,7 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    `CommSCraft.flatpak` as an artifact.
 3. The `linux-packages` workflow (read-only, the free `ubuntu-latest` runner with the
    distributions as containers) builds the native packages as artifacts.
-4. Create the GitHub release (a regular release since the beta; pre-releases up to 0.91.0) with the
+4. Create the GitHub release (a regular release, marked as the latest; pre-releases up to 0.91.0) with the
    notes and attach the Flatpak bundle, the native packages, `components.txt` and
    `SHA256SUMS.txt`.
 
