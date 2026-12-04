@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/helper-ipc",
     "crates/gpu-select",
+    "crates/gpu-infer",
     "crates/ucwa",
     "crates/ntlm",
     "crates/ice",

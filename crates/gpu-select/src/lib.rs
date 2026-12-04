@@ -72,6 +72,12 @@ impl Gpu {
         files
     }
 
+    /// The PCI address of the GPU (`0000:03:00.0`), as Vulkan reports it for the device, so a
+    /// compute API opens the same GPU as the one chosen here.
+    pub fn pci_address(&self) -> Option<String> {
+        pci_address_in(Path::new("/sys/class/drm"), &self.node)
+    }
+
     /// Whether the GPU is likely to decode video with VA-API: Mesa's drivers (AMD, and Intel's
     /// own) do; NVIDIA's proprietary driver does not without an extra translation layer.
     pub fn video_capable(&self) -> bool {
@@ -114,6 +120,19 @@ fn read_short(path: &Path) -> Option<String> {
 /// The GPUs of this machine.
 pub fn list() -> Vec<Gpu> {
     list_in(Path::new("/sys/class/drm"))
+}
+
+fn pci_address_in(drm: &Path, node: &str) -> Option<String> {
+    let target = std::fs::read_link(drm.join(node).join("device")).ok()?;
+    let name = target.file_name()?.to_str()?;
+    // dddd:bb:dd.f
+    let ok = name.len() == 12
+        && name.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b':',
+            10 => b == b'.',
+            _ => b.is_ascii_hexdigit(),
+        });
+    ok.then(|| name.to_ascii_lowercase())
 }
 
 /// The GPUs below a `/sys/class/drm` tree (tests give their own).
@@ -258,5 +277,25 @@ mod tests {
             assert!(g.node.starts_with("renderD"));
             assert!(g.device_files().iter().all(|f| f.starts_with("/dev")));
         }
+    }
+
+    /// The PCI address comes from the device link (as `/sys` has it); anything else is refused.
+    #[test]
+    fn pci_address_from_the_device_link() {
+        let root = std::env::temp_dir().join(format!("cc-gpu-{}-pci", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (node, target) in [("renderD128", "0000:9E:00.0"), ("renderD129", "pci0000:00")] {
+            let real = root.join("devices").join(target);
+            std::fs::create_dir_all(&real).unwrap();
+            std::fs::create_dir_all(root.join(node)).unwrap();
+            std::os::unix::fs::symlink(&real, root.join(node).join("device")).unwrap();
+        }
+        assert_eq!(
+            pci_address_in(&root, "renderD128").as_deref(),
+            Some("0000:9e:00.0")
+        );
+        assert_eq!(pci_address_in(&root, "renderD129"), None);
+        assert_eq!(pci_address_in(&root, "renderD130"), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -342,8 +342,8 @@ pub enum Profile {
     /// The window: its connection to the compositor, made before the sandbox – no GPU, no
     /// decoder, no `/sys`.
     Present,
-    /// The local models (captions, translation): `/sys` and the models' directory to read, no
-    /// device, no window.
+    /// The local models (captions, translation): `/sys` and the models' directory to read, the
+    /// one GPU chosen for computing (if any), no window.
     Infer,
 }
 
@@ -426,7 +426,7 @@ pub fn sandbox(
         .create()?
         .add_rules(path_beneath_rules(&readable, read))?
         .add_rules(path_beneath_rules(DEVICE_FILES, read | AccessFs::WriteFile))?;
-    let ruleset = if profile == Profile::Decode && !devices.is_empty() {
+    let ruleset = if matches!(profile, Profile::Decode | Profile::Infer) && !devices.is_empty() {
         // libdrm lists `/dev/dri` to name the device: listing only, no other node in it.
         ruleset
             .add_rules(path_beneath_rules(
@@ -575,10 +575,10 @@ fn confinement(
 /// The helper process. Messages for the user go to standard output, one per line.
 /// Confines the model helper ([`crate::infer`]) before it reads a model file: `Err` with its
 /// exit code when it may not go on (fail closed, issue #144).
-pub fn confine_infer() -> Result<(), i32> {
+pub fn confine_infer(devices: &[std::path::PathBuf]) -> Result<(), i32> {
     let allow = std::env::var(UNCONFINED).is_ok_and(|v| v.trim() == "1");
     match confinement(
-        sandbox(Profile::Infer, &[]).map_err(|e| e.to_string()),
+        sandbox(Profile::Infer, devices).map_err(|e| e.to_string()),
         syscall_filter(Profile::Infer),
         allow,
     ) {

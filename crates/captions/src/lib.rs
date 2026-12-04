@@ -101,8 +101,20 @@ struct Shape {
     heads: usize,
 }
 
+/// Another way to run the encoder (the GPU, I-22): the log-mel spectrogram (`n_mels` rows of
+/// `frames` values) in, `frames / 2` rows of the model width out.
+pub trait Encode: Send {
+    fn encode(&self, mel: &[f32], frames: usize) -> Result<Vec<f32>, String>;
+}
+
 /// One Whisper model, ready to transcribe utterances (16 kHz mono).
 pub struct Transcriber {
+    /// The encoder on the GPU, when one is set; tract is the fallback.
+    gpu: Option<Box<dyn Encode>>,
+    /// Why the GPU encoder was given up (told once by the caller).
+    gpu_fault: Option<String>,
+    /// How long the last utterance took in the encoder and the decoder (diagnosis).
+    timing: (std::time::Duration, std::time::Duration),
     shape: Shape,
     /// The encoder as loaded (its positional table is cut per window size).
     encoder: InferenceModel,
@@ -187,6 +199,9 @@ impl Transcriber {
             None => None,
         };
         Ok(Transcriber {
+            gpu: None,
+            gpu_fault: None,
+            timing: Default::default(),
             shape,
             encoder,
             positions,
@@ -266,6 +281,48 @@ impl Transcriber {
         Ok(plan)
     }
 
+    /// Runs the encoder on the GPU instead of tract (its output is checked against tract by
+    /// the GPU crate's tests).
+    pub fn use_encoder(&mut self, e: Box<dyn Encode>) {
+        self.gpu = Some(e);
+    }
+
+    /// How long the last utterance took: spectrogram and encoder, then the decoder.
+    pub fn timing(&self) -> (std::time::Duration, std::time::Duration) {
+        self.timing
+    }
+
+    /// Whether the encoder runs on the GPU.
+    pub fn on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// Why the GPU encoder was given up, once.
+    pub fn take_gpu_fault(&mut self) -> Option<String> {
+        self.gpu_fault.take()
+    }
+
+    /// The GPU's features as tract's tensor; on any fault the GPU is given up for tract.
+    fn encode_on_gpu(&mut self, mel: &[f32], frames: usize) -> Option<TValue> {
+        let gpu = self.gpu.as_ref()?;
+        let rows = frames / 2;
+        let result = gpu.encode(mel, frames).and_then(|v| {
+            let width = v.len().checked_div(rows).unwrap_or(0);
+            if width == 0 || width * rows != v.len() {
+                return Err("unexpected encoder output".to_string());
+            }
+            tract_ndarray::Array3::from_shape_vec((1, rows, width), v).map_err(|e| e.to_string())
+        });
+        match result {
+            Ok(a) => Some(Tensor::from(a).into()),
+            Err(e) => {
+                self.gpu = None;
+                self.gpu_fault = Some(e);
+                None
+            }
+        }
+    }
+
     fn token(&self, t: &str) -> Result<u32, Error> {
         self.vocab
             .id(t)
@@ -291,17 +348,23 @@ impl Transcriber {
         let mut padded = pcm.to_vec();
         padded.resize(frames * HOP, 0.0);
         let n_mels = self.shape.n_mels;
+        let started = std::time::Instant::now();
         let mel = mel::log_mel(&padded, &self.filters, N_FFT, HOP, n_mels);
+        let on_gpu = self.encode_on_gpu(&mel, frames);
         let input: Tensor = tract_ndarray::Array3::from_shape_vec((1, n_mels, frames), mel)
             .map_err(model_err)?
             .into();
-        let encoder = self.encoder_for(frames)?;
-        let features = encoder
-            .run(tvec!(input.into()))
-            .map_err(model_err)?
-            .into_iter()
-            .next()
-            .ok_or(Error::Model("encoder: no output".into()))?;
+        let features = match on_gpu {
+            Some(f) => f,
+            None => self
+                .encoder_for(frames)?
+                .run(tvec!(input.into()))
+                .map_err(model_err)?
+                .into_iter()
+                .next()
+                .ok_or(Error::Model("encoder: no output".into()))?,
+        };
+        let encoded = started.elapsed();
         let sot = self.token("<|startoftranscript|>")?;
         let eot = self.token("<|endoftext|>")?;
         let language = match self.language {
@@ -383,6 +446,7 @@ impl Transcriber {
             .iter()
             .filter_map(|&t| u32::try_from(t).ok())
             .collect();
+        self.timing = (encoded, started.elapsed().saturating_sub(encoded));
         Ok(without_annotations(&self.vocab.decode(&text)))
     }
 

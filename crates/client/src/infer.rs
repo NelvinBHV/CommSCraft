@@ -43,8 +43,11 @@ pub fn helper_main() -> i32 {
     let channel = Arc::new(Channel::from_fd(fd));
     // Ends with the client (a parent that is already gone closed the channel: seen below).
     let _ = commscraft_helper_ipc::die_with_parent();
+    // The GPU for the models is chosen before the sandbox, which then grants only its device.
+    let gpu = compute_gpu();
+    let devices = gpu.as_ref().map(|g| g.device_files()).unwrap_or_default();
     // Before any model file is read (issue #144: fail closed).
-    if let Err(code) = crate::video_window::confine_infer() {
+    if let Err(code) = crate::video_window::confine_infer(&devices) {
         let _ = channel.send(&Message::Notice(
             "captions: the model process cannot be confined".into(),
         ));
@@ -61,7 +64,7 @@ pub fn helper_main() -> i32 {
             closed.store(true, Ordering::SeqCst);
         })
     };
-    work(&jobs, &channel, &closed);
+    work(&jobs, &channel, &closed, gpu);
     drop(jobs);
     let _ = reader.join();
     0
@@ -98,6 +101,54 @@ struct Models {
     translate: Option<String>,
     whisper: Option<Result<Transcriber, String>>,
     translators: HashMap<String, Result<commscraft_translate::Translator, String>>,
+    /// The GPU for the encoder (I-22), or none: tract on the CPU.
+    gpu: Option<commscraft_gpu_select::Gpu>,
+}
+
+/// The GPU the models compute on: `COMMSCRAFT_MODELS_GPU` = `cpu` (none), a render node
+/// (`renderD129`), or the automatic choice.
+fn compute_gpu() -> Option<commscraft_gpu_select::Gpu> {
+    use commscraft_gpu_select::{choose, list, Preference, Purpose};
+    let preference = match std::env::var("COMMSCRAFT_MODELS_GPU")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("cpu") => Preference::CpuOnly,
+        Some(n) if n.starts_with("renderD") => Preference::Node(n.to_string()),
+        _ => Preference::Automatic,
+    };
+    choose(&list(), &preference, Purpose::Compute)
+}
+
+/// The Whisper encoder on the GPU (`commscraft-gpu-infer`).
+struct GpuEncoder(commscraft_gpu_infer::whisper::Encoder);
+
+impl commscraft_captions::Encode for GpuEncoder {
+    fn encode(&self, mel: &[f32], frames: usize) -> Result<Vec<f32>, String> {
+        self.0.encode(mel, frames).map_err(|e| e.to_string())
+    }
+}
+
+fn verbose() -> bool {
+    std::env::var_os("COMMSCRAFT_VERBOSE").is_some()
+}
+
+/// Loads the encoder onto the chosen GPU; why not, when it cannot (tract is used then).
+fn gpu_encoder(
+    gpu: &commscraft_gpu_select::Gpu,
+    dir: &std::path::Path,
+) -> Result<GpuEncoder, String> {
+    let device =
+        commscraft_gpu_infer::Gpu::open(gpu.pci_address().as_deref()).map_err(|e| e.to_string())?;
+    let name = device.name.clone();
+    let encoder =
+        commscraft_gpu_infer::whisper::Encoder::load(device, &dir.join("encoder_model.onnx"))
+            .map_err(|e| e.to_string())?;
+    if verbose() {
+        eprintln!("captions: the encoder computes on {name}");
+    }
+    Ok(GpuEncoder(encoder))
 }
 
 impl Models {
@@ -115,9 +166,21 @@ impl Models {
                 } else {
                     crate::models::verify("whisper")
                 };
-                checked.and_then(|()| {
-                    Transcriber::load(&dir, self.language.as_deref()).map_err(|e| e.to_string())
-                })
+                let gpu = self.gpu.clone();
+                checked
+                    .and_then(|()| {
+                        Transcriber::load(&dir, self.language.as_deref()).map_err(|e| e.to_string())
+                    })
+                    .map(|mut t| {
+                        match gpu.as_ref().map(|g| gpu_encoder(g, &dir)) {
+                            Some(Ok(e)) => t.use_encoder(Box::new(e)),
+                            Some(Err(e)) if verbose() => {
+                                eprintln!("captions: on the CPU ({e})");
+                            }
+                            _ => {}
+                        }
+                        t
+                    })
             };
             self.whisper = Some(loaded);
         }
@@ -160,12 +223,18 @@ impl Models {
     }
 }
 
-fn work(jobs: &Receiver<Job>, out: &Channel, closed: &AtomicBool) {
+fn work(
+    jobs: &Receiver<Job>,
+    out: &Channel,
+    closed: &AtomicBool,
+    gpu: Option<commscraft_gpu_select::Gpu>,
+) {
     let mut models = Models {
         language: None,
         translate: None,
         whisper: None,
         translators: HashMap::new(),
+        gpu,
     };
     let mut streams: HashMap<u8, Segmenter> = HashMap::new();
     // Streams that ended: their queued audio is dropped (stream numbers are not used again
@@ -208,10 +277,21 @@ fn work(jobs: &Receiver<Job>, out: &Channel, closed: &AtomicBool) {
                         .map_err(|e| e.to_string()),
                     Err(e) => Err(e),
                 };
-                if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                if let Some(Ok(t)) = models.whisper.as_mut() {
+                    if let Some(fault) = t.take_gpu_fault() {
+                        eprintln!("captions: the GPU failed, on the CPU from now on ({fault})");
+                    }
+                }
+                if verbose() {
+                    let (enc, dec) = match models.whisper.as_ref() {
+                        Some(Ok(t)) => t.timing(),
+                        _ => Default::default(),
+                    };
                     eprintln!(
-                        "captions: {spoken_ms} ms of speech written out in {} ms",
-                        started.elapsed().as_millis()
+                        "captions: {spoken_ms} ms of speech written out in {} ms (encoder {} ms, decoder {} ms)",
+                        started.elapsed().as_millis(),
+                        enc.as_millis(),
+                        dec.as_millis()
                     );
                 }
                 let message = match text {
@@ -268,11 +348,17 @@ impl Client {
             "COMMSCRAFT_WHISPER_DIR",
             "COMMSCRAFT_VIDEO_UNCONFINED",
             "COMMSCRAFT_VERBOSE",
+            "COMMSCRAFT_MODELS_GPU",
         ] {
             if let Some(v) = std::env::var_os(name) {
                 command.env(name, v);
             }
         }
+        // The GPU drivers would keep shader caches in the home directory, which the sandbox
+        // does not allow: off (the kernels compile in well under a second).
+        command
+            .env("MESA_SHADER_CACHE_DISABLE", "true")
+            .env("__GL_SHADER_DISK_CACHE", "0");
         let channel = Arc::new(mine);
         let routes: Arc<Mutex<HashMap<u8, Route>>> = Arc::new(Mutex::new(HashMap::new()));
         // The helper is started from the thread that routes its texts: its end signal

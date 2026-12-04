@@ -1,0 +1,17 @@
+[package]
+name = "commscraft-gpu-infer"
+description = "The local models on the GPU: own WGSL compute kernels on wgpu (Vulkan), the Whisper encoder built from them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "wgsl", "std"] }
+pollster = "=0.4.0"
+# Reads the ONNX file's weights (the same protobuf tract parses for the CPU path).
+tract-onnx = "=0.23.10"
