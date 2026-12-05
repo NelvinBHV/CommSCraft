@@ -60,52 +60,139 @@ pub fn presence_colour(p: Presence, pal: &Palette) -> Color32 {
     }
 }
 
-/// A round avatar with initials; a presence dot when the presence is known.
+/// A round avatar with initials; the presence mark when the presence is given.
 pub fn avatar(ui: &mut Ui, name: &str, diameter: f32, presence: Option<Presence>, pal: &Palette) {
+    avatar_marked(ui, name, diameter, presence, false, pal);
+}
+
+/// A round avatar without a photo: a person's outline on a calm colour of the name (I-26: as the
+/// Windows client shows a person without a photo, in our own drawing); initials when the avatar is
+/// too small for the outline. The presence mark (out of office marked) when given.
+pub fn avatar_marked(
+    ui: &mut Ui,
+    name: &str,
+    diameter: f32,
+    presence: Option<Presence>,
+    oof: bool,
+    pal: &Palette,
+) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::hover());
     let (bg, fg) = avatar_colours(name);
     let p = ui.painter();
     p.circle_filled(rect.center(), diameter / 2.0, bg);
-    p.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        initials(name),
-        FontId::proportional((diameter * 0.32).max(10.0)),
-        fg,
-    );
-    if let Some(pr) = presence.filter(|p| *p != Presence::Unknown) {
-        let r = (diameter * 0.12).max(4.0);
-        let c = rect.right_bottom() - Vec2::splat(r + 1.0);
-        p.circle(
-            c,
-            r,
-            presence_colour(pr, pal),
-            Stroke::new(2.0, pal.surface),
+    if diameter >= 28.0 {
+        // Head and shoulders; the shoulders an ellipse that lies wholly inside the circle
+        // (touching its bottom), so nothing needs cutting.
+        let c = rect.center();
+        let d = diameter;
+        p.circle_filled(c - Vec2::new(0.0, d * 0.1), d * 0.18, fg);
+        p.add(egui::Shape::ellipse_filled(
+            c + Vec2::new(0.0, d * 0.3),
+            Vec2::new(d * 0.29, d * 0.2),
+            fg,
+        ));
+    } else {
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            initials(name),
+            FontId::proportional((diameter * 0.32).max(10.0)),
+            fg,
         );
+    }
+    if let Some(pr) = presence {
+        presence_mark(ui.painter(), rect, pr, oof, pal);
     }
 }
 
-/// A contact's photo in a circle, with the presence dot like [`avatar`].
+/// A contact's photo in a circle, with the presence mark like [`avatar`].
 pub fn avatar_photo(
     ui: &mut Ui,
     texture: &egui::TextureHandle,
     diameter: f32,
     presence: Option<Presence>,
+    oof: bool,
     pal: &Palette,
 ) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::hover());
     egui::Image::new(texture)
         .corner_radius(diameter / 2.0)
         .paint_at(ui, rect);
-    if let Some(pr) = presence.filter(|p| *p != Presence::Unknown) {
-        let r = (diameter * 0.12).max(4.0);
-        let c = rect.right_bottom() - Vec2::splat(r + 1.0);
-        ui.painter().circle(
-            c,
-            r,
-            presence_colour(pr, pal),
-            Stroke::new(2.0, pal.surface),
-        );
+    if let Some(pr) = presence {
+        presence_mark(ui.painter(), rect, pr, oof, pal);
+    }
+}
+
+/// The presence mark at the lower right of an avatar (I-26): a sign in the presence colour – a
+/// tick when available, a clock when away or inactive, a bar for do not disturb –, a ring when
+/// offline, a ring with "?" when unknown, and an arrow on magenta when an out-of-office note is
+/// set. Never the colour alone.
+pub fn presence_mark(
+    painter: &egui::Painter,
+    avatar: egui::Rect,
+    p: Presence,
+    oof: bool,
+    pal: &Palette,
+) {
+    let r = (avatar.width() * 0.16).max(4.5);
+    let c = avatar.right_bottom() - Vec2::splat(r);
+    let white = Stroke::new((r * 0.28).max(1.2), Color32::WHITE);
+    painter.circle_filled(c, r + 1.5, pal.surface);
+    if oof {
+        painter.circle_filled(c, r, pal.oof);
+        // An arrow pointing left (back later).
+        let (a, b) = (c + Vec2::new(r * 0.5, 0.0), c - Vec2::new(r * 0.5, 0.0));
+        painter.line_segment([a, b], white);
+        painter.line_segment([b, b + Vec2::new(r * 0.35, -r * 0.35)], white);
+        painter.line_segment([b, b + Vec2::new(r * 0.35, r * 0.35)], white);
+        return;
+    }
+    match p {
+        Presence::Offline => {
+            painter.circle_stroke(c, r - 0.8, Stroke::new(1.6, pal.quiet));
+        }
+        Presence::Unknown => {
+            painter.circle_stroke(c, r - 0.8, Stroke::new(1.6, pal.quiet));
+            painter.text(
+                c,
+                Align2::CENTER_CENTER,
+                "?",
+                FontId::proportional(r * 1.3),
+                pal.muted,
+            );
+        }
+        _ => {
+            painter.circle_filled(c, r, presence_colour(p, pal));
+            match p {
+                Presence::Available => {
+                    painter.line_segment(
+                        [
+                            c + Vec2::new(-r * 0.45, 0.0),
+                            c + Vec2::new(-r * 0.1, r * 0.4),
+                        ],
+                        white,
+                    );
+                    painter.line_segment(
+                        [
+                            c + Vec2::new(-r * 0.1, r * 0.4),
+                            c + Vec2::new(r * 0.5, -r * 0.35),
+                        ],
+                        white,
+                    );
+                }
+                Presence::DoNotDisturb => {
+                    painter.line_segment(
+                        [c + Vec2::new(-r * 0.5, 0.0), c + Vec2::new(r * 0.5, 0.0)],
+                        white,
+                    );
+                }
+                Presence::Away | Presence::BeRightBack | Presence::OffWork | Presence::Inactive => {
+                    painter.line_segment([c, c + Vec2::new(0.0, -r * 0.55)], white);
+                    painter.line_segment([c, c + Vec2::new(r * 0.4, r * 0.2)], white);
+                }
+                _ => {}
+            }
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (translation on the GPU)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (contact list as in the Windows client)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).

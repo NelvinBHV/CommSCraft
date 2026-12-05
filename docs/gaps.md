@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (file transfer 1:1 done)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (contact list as in the Windows client)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is

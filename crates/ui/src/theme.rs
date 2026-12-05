@@ -30,6 +30,8 @@ pub struct Palette {
     pub warning: Color32,
     pub error: Color32,
     pub on_primary: Color32,
+    /// Out of office (a contact's out-of-office note; I-26).
+    pub oof: Color32,
 }
 
 pub const LIGHT: Palette = Palette {
@@ -52,6 +54,7 @@ pub const LIGHT: Palette = Palette {
     warning: hex(0xB7791F),
     error: hex(0xBA3D48),
     on_primary: hex(0xFFFFFF),
+    oof: hex(0xA8287F),
 };
 
 /// High contrast: secondary text and lines darker, the rest unchanged.

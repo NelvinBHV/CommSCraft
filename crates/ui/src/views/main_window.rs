@@ -110,6 +110,8 @@ fn header(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             pal,
         );
         ui.vertical(|ui| {
+            // Name, status and location close together, as in the Windows client (I-26).
+            ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(
                 RichText::new(&name)
                     .size(theme::text::NAME + 1.0)
@@ -539,9 +541,44 @@ fn footer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     pal.primary,
                 )
                 .on_hover_text(t.audio_device_settings);
-                if r.clicked() {
-                    app.open_options(crate::views::options::AUDIO);
-                }
+                // As the Windows client's device button: the speaker and microphone to choose at
+                // once (for CommSCraft only), and the audio settings (I-26).
+                egui::Popup::menu(&r).show(|ui| {
+                    ui.set_min_width(260.0);
+                    let devices = app.audio_devices.clone();
+                    let mut changed = false;
+                    for (label, capture) in [(t.opt_speaker, false), (t.opt_microphone, true)] {
+                        ui.label(
+                            RichText::new(label)
+                                .size(theme::text::SMALL)
+                                .color(pal.muted),
+                        );
+                        let value = if capture {
+                            &mut app.prefs.mic_device
+                        } else {
+                            &mut app.prefs.audio_device
+                        };
+                        changed |= ui
+                            .selectable_value(value, String::new(), t.audio_default)
+                            .clicked();
+                        for d in devices
+                            .iter()
+                            .filter(|d| if capture { d.capture } else { d.playback })
+                        {
+                            changed |= ui
+                                .selectable_value(value, d.name.clone(), &d.label)
+                                .clicked();
+                        }
+                        ui.separator();
+                    }
+                    if changed {
+                        app.emit(UiIntent::PrefsChanged);
+                    }
+                    if ui.button(t.audio_device_settings).clicked() {
+                        app.open_options(crate::views::options::AUDIO);
+                        ui.close();
+                    }
+                });
                 // The state of the connection, in words, where it is not simply connected.
                 let state = if app.demo {
                     Some((pal.warning, t.status_demo.to_string()))
@@ -574,8 +611,11 @@ fn footer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     {
                         app.emit(UiIntent::SignOut);
                     }
-                    // As in the Windows client: a warnings button at the right that lists the
-                    // recent notices; the newest shows next to it for a minute.
+                    // As in the Windows client: a warnings button at the right, while there are
+                    // notices, that lists them; the newest shows next to it for a minute.
+                    if app.state.notices.is_empty() {
+                        return;
+                    }
                     let warn = icons::button(
                         ui,
                         Icon::Warning,
@@ -753,35 +793,61 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 )
             };
             let mut absent = Vec::new();
+            // "Other contacts" are those in no group of their own, as in the Windows client
+            // (I-26); a contact in a named group is not listed there again.
+            let mut others = Vec::new();
             for c in &all {
                 if app.prefs.away_group && away(c.presence) {
                     absent.push(c.clone());
                     continue;
                 }
-                let g = if c.group.is_empty() {
-                    t.other_contacts.to_string()
-                } else {
-                    c.group.clone()
-                };
-                by_group.entry(g).or_default().push(c.clone());
-                for more in c.more_groups.iter().filter(|m| **m != c.group) {
-                    let g = if more.is_empty() {
-                        t.other_contacts.to_string()
-                    } else {
-                        more.clone()
-                    };
-                    by_group.entry(g).or_default().push(c.clone());
+                let mut named: Vec<&String> = std::iter::once(&c.group)
+                    .chain(c.more_groups.iter())
+                    .filter(|g| !g.is_empty())
+                    .collect();
+                named.dedup();
+                if named.is_empty() {
+                    others.push(c.clone());
+                }
+                for g in named {
+                    let list = by_group.entry(g.clone()).or_default();
+                    if !list.iter().any(|k| k.uri == c.uri) {
+                        list.push(c.clone());
+                    }
                 }
             }
-            // Groups alphabetically too, "other contacts" last.
-            let other = t.other_contacts.to_string();
+            // Empty groups of the server are shown too, with a note (as the Windows client).
+            for g in &app.state.groups {
+                if !by_group.contains_key(g) {
+                    empty_hint.insert(g.clone(), t.group_empty_hint);
+                    by_group.insert(g.clone(), Vec::new());
+                }
+            }
+            if !others.is_empty() {
+                out.push((t.other_contacts.to_string(), others));
+            }
+            // The groups in the server's order with the distribution groups at their places
+            // (I-26), those the server did not order alphabetically after them.
             let mut named: Vec<(String, Vec<Contact>)> = by_group.into_iter().collect();
+            for g in &app.state.distribution {
+                named.push((format!("{DIST}{}", g.email), Vec::new()));
+            }
+            let at = |n: &str| {
+                let key = n
+                    .strip_prefix(DIST)
+                    .map_or_else(|| n.to_string(), |e| format!("dg:{e}"));
+                app.state
+                    .group_order
+                    .iter()
+                    .position(|k| k.eq_ignore_ascii_case(&key))
+                    .unwrap_or(usize::MAX)
+            };
             named.sort_by(|(a, _), (b, _)| {
-                (a == &other)
-                    .cmp(&(b == &other))
+                at(a)
+                    .cmp(&at(b))
                     .then_with(|| crate::format::sort_key(a).cmp(&crate::format::sort_key(b)))
             });
-            // The user's own order (dragged, issue #243) before the alphabetical one.
+            // The user's own order (dragged, issue #243) before the server's.
             crate::order::apply(&mut named, &app.prefs.group_order, |(n, _)| n.as_str());
             out.extend(named);
             if app.prefs.away_group {
@@ -880,14 +946,33 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             // another, a contact before another of its group, or onto another group (moved
             // there on the server, as in the Windows client).
             let grouped = app.contacts_view == ContactsView::Groups;
-            let fixed = [t.favorites.to_string(), t.status_away_offline.to_string()];
+            let fixed = [
+                t.favorites.to_string(),
+                t.status_away_offline.to_string(),
+                t.other_contacts.to_string(),
+            ];
             let shown_groups: Vec<String> = groups
                 .iter()
                 .map(|(n, _)| n.clone())
-                .filter(|n| !fixed.contains(n))
+                .filter(|n| !fixed.contains(n) && !n.starts_with(DIST))
                 .collect();
+            let mut placed = std::collections::BTreeSet::new();
             for (name, members) in groups {
+                // A distribution group at its place in the server's order.
+                if let Some(email) = name.strip_prefix(DIST) {
+                    if let Some(g) = app.state.distribution.iter().find(|g| g.email == email) {
+                        let g = g.clone();
+                        placed.insert(g.email.clone());
+                        dist_group(app, ui, pal, &g);
+                    }
+                    continue;
+                }
                 let open = !app.prefs.collapsed.contains(&name);
+                // A hairline over each group heading, as the Windows client separates them.
+                let top = ui.cursor().min.y;
+                ui.painter()
+                    .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, pal.border));
+                ui.add_space(2.0);
                 let head = format!("{} ({})", name.to_uppercase(), members.len());
                 let movable = grouped && !fixed.contains(&name);
                 let header = ui
@@ -1031,7 +1116,11 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 ui.add_space(4.0);
             }
             if app.contacts_view == ContactsView::Groups {
-                dist_groups(app, ui, pal);
+                for g in app.state.distribution.clone() {
+                    if !placed.contains(&g.email) {
+                        dist_group(app, ui, pal, &g);
+                    }
+                }
             }
         });
 }
@@ -1109,7 +1198,8 @@ pub fn contact_row_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: &str) 
 fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> egui::Response {
     let t = app.t;
     let two_lines = !app.prefs.compact_contacts;
-    let h = if two_lines { 50.0 } else { 28.0 };
+    // Rows and photos a little larger, as the Windows client's (I-26).
+    let h = if two_lines { 56.0 } else { 28.0 };
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
     if resp.hovered() {
@@ -1124,39 +1214,64 @@ fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> eg
         &mut child,
         Some(c.uri.as_str()),
         c.display_name(),
-        if two_lines { 40.0 } else { 20.0 },
+        if two_lines { 46.0 } else { 20.0 },
         Some(c.presence),
         pal,
     );
-    // As in the Windows client: one line, the name followed by " – status – note".
+    // As in the Windows client (I-26): the name followed by " – status" and, below it, the note
+    // (an out-of-office note after a magenta dot) or else the location.
     child.add_space(6.0);
-    child.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.label(
-            RichText::new(c.display_name())
-                .size(theme::text::NAME)
-                .color(pal.ink),
-        );
-        if two_lines {
-            // With the time since the contact went offline or away (I-16), as the Windows
-            // client shows it.
-            let status = t.presence_since(
-                c.presence,
-                app.state
-                    .last_active
-                    .get(&c.uri.to_ascii_lowercase())
-                    .copied(),
-                app.now,
+    let key = c.uri.to_ascii_lowercase();
+    let line = if c.note.trim().is_empty() {
+        app.state.locations.get(&key).cloned().unwrap_or_default()
+    } else {
+        c.note.clone()
+    };
+    child.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Without a second line the name stands in the middle of the row.
+        if two_lines && line.is_empty() {
+            ui.add_space(((h - 4.0 - theme::text::NAME * 1.4) / 2.0 - 2.0).max(0.0));
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label(
+                RichText::new(c.display_name())
+                    .size(theme::text::NAME)
+                    .color(pal.ink),
             );
-            let sub = if c.note.is_empty() {
-                format!(" – {status}")
-            } else {
-                format!(" – {status} – {}", c.note)
-            };
-            widgets::ellipsis(
-                ui,
-                RichText::new(sub).size(theme::text::SMALL).color(pal.muted),
-            );
+            if two_lines {
+                // With the time since the contact went offline, away or inactive (I-16).
+                let status = t.presence_since(
+                    c.presence,
+                    app.state.last_active.get(&key).copied(),
+                    app.now,
+                );
+                widgets::ellipsis(
+                    ui,
+                    RichText::new(format!(" – {status}"))
+                        .size(theme::text::SMALL)
+                        .color(pal.muted),
+                );
+            }
+        });
+        if two_lines && !line.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if !c.note.trim().is_empty() && app.state.oof_notes.contains(&key) {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.0, pal.oof);
+                }
+                // The first line of the note (a long note in full on hover).
+                let first = line.lines().next().unwrap_or_default().to_string();
+                let shown = widgets::ellipsis(
+                    ui,
+                    RichText::new(first).size(theme::text::SMALL).color(pal.ink),
+                );
+                if line.contains('\n') || shown.hovered() {
+                    shown.on_hover_text(line.as_str());
+                }
+            });
         }
     });
     let info = format!("{}, {}", c.display_name(), t.presence(c.presence));
@@ -1213,9 +1328,18 @@ fn drop_line(ui: &Ui, rect: egui::Rect, pal: &Palette) {
 
 /// The distribution groups of the contact list; a group's members are asked for from the
 /// address book the first time it is open.
-fn dist_groups(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+/// The marker of a distribution group among the groups of the group view (a group name never
+/// holds control characters: names are cleaned).
+const DIST: &str = "\u{1}dg:";
+
+/// A distribution group of the contact list with its members (expanded when opened).
+fn dist_group(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, g: &crate::model::DistGroup) {
     let t = app.t;
-    for g in app.state.distribution.clone() {
+    {
+        let top = ui.cursor().min.y;
+        ui.painter()
+            .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, pal.border));
+        ui.add_space(2.0);
         let key = format!("dg:{}", g.email);
         let open = !app.prefs.collapsed.contains(&key);
         let count = g
