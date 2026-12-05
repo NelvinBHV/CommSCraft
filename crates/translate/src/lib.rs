@@ -1,8 +1,9 @@
 //! Local translation of captions (MCE-04, beyond Windows parity): OPUS-MT, the Marian models of
 //! the University of Helsinki, as ONNX exports (`config.json`, `tokenizer.json`,
 //! `encoder_model.onnx`, `decoder_model.onnx`, `decoder_with_past_model.onnx`; installed by the
-//! setup assistant, one model per language pair), run by tract on the CPU. Greedy decoding with
-//! the decoder's key/value cache. Nothing leaves the device.
+//! setup assistant, one model per language pair), run by tract on the CPU or, when one is set,
+//! on the GPU (`Compute`, I-22). Greedy decoding with the decoder's key/value cache. Nothing
+//! leaves the device.
 
 pub mod unigram;
 
@@ -13,6 +14,17 @@ use tract_onnx::prelude::*;
 
 /// The most tokens produced (a caption is short; design).
 const MAX_OUT: usize = 200;
+
+/// The shortest sentence (tokens) on which GPU and CPU are compared (a shorter one says little
+/// about the speed).
+const CALIBRATION_MIN_TOKENS: usize = 8;
+
+/// The model computed elsewhere (the GPU, I-22): a sentence's tokens (end of sentence
+/// included), then the logits after each token fed, starting with the decoder's start token.
+pub trait Compute: Send {
+    fn begin(&mut self, tokens: &[u32]) -> Result<(), String>;
+    fn next(&mut self, token: u32) -> Result<Vec<f32>, String>;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -57,6 +69,12 @@ pub struct Translator {
     /// End of sentence, and the decoder's start (and padding) token.
     eos: u32,
     start: u32,
+    /// The model on the GPU, when one is set; tract is the fallback.
+    gpu: Option<Box<dyn Compute>>,
+    /// Compare the GPU with the CPU on the next sentence long enough, keep the faster.
+    calibrating: bool,
+    /// What was chosen and why (told once, diagnosis).
+    choice: Option<String>,
 }
 
 fn load_onnx(path: &Path) -> Result<InferenceModel, Error> {
@@ -158,12 +176,31 @@ impl Translator {
             layers,
             eos,
             start,
+            gpu: None,
+            calibrating: false,
+            choice: None,
         })
+    }
+
+    /// Computes on the GPU from now on (tract when it fails).
+    pub fn use_gpu(&mut self, c: Box<dyn Compute>) {
+        self.gpu = Some(c);
+    }
+
+    /// The GPU was chosen automatically: compare it with the CPU on the first sentence long
+    /// enough and keep the faster (a weak integrated GPU can be slower than tract).
+    pub fn calibrate(&mut self) {
+        self.calibrating = true;
+    }
+
+    /// What was chosen and why, once.
+    pub fn choice(&mut self) -> Option<String> {
+        self.choice.take()
     }
 
     /// The translation of `text` (a caption), sentence by sentence – the model tends to stop
     /// after the first sentence of a longer input (seen with OPUS-MT en-de); empty gives empty.
-    pub fn translate(&self, text: &str) -> Result<String, Error> {
+    pub fn translate(&mut self, text: &str) -> Result<String, Error> {
         let mut out = Vec::new();
         for sentence in sentences(text) {
             let t = self.translate_one(&sentence)?;
@@ -174,13 +211,64 @@ impl Translator {
         Ok(out.join(" "))
     }
 
-    fn translate_one(&self, text: &str) -> Result<String, Error> {
-        let mut ids: Vec<i64> = self.tok.encode(text).into_iter().map(i64::from).collect();
+    fn translate_one(&mut self, text: &str) -> Result<String, Error> {
+        let mut ids = self.tok.encode(text);
         if ids.is_empty() {
             return Ok(String::new());
         }
         ids.truncate(500);
-        ids.push(i64::from(self.eos));
+        ids.push(self.eos);
+        let limit = (2 * ids.len() + 10).min(MAX_OUT);
+        if self.gpu.is_some() {
+            let started = std::time::Instant::now();
+            match self.on_gpu(&ids, limit) {
+                Ok(out) if self.calibrating && ids.len() >= CALIBRATION_MIN_TOKENS => {
+                    let gpu = started.elapsed();
+                    let started = std::time::Instant::now();
+                    let cpu_out = self.on_cpu(&ids, limit)?;
+                    let cpu = started.elapsed();
+                    self.calibrating = false;
+                    let on = if cpu < gpu {
+                        self.gpu = None;
+                        "CPU"
+                    } else {
+                        "GPU"
+                    };
+                    self.choice = Some(format!(
+                        "translation on the {on} (a sentence took {} ms on the GPU, {} ms on the CPU)",
+                        gpu.as_millis(),
+                        cpu.as_millis()
+                    ));
+                    return Ok(self.tok.decode(if on == "CPU" { &cpu_out } else { &out }));
+                }
+                Ok(out) => return Ok(self.tok.decode(&out)),
+                Err(e) => {
+                    self.gpu = None;
+                    self.choice = Some(format!("translation on the CPU (GPU: {e})"));
+                }
+            }
+        }
+        let out = self.on_cpu(&ids, limit)?;
+        Ok(self.tok.decode(&out))
+    }
+
+    /// Greedy decoding on the GPU: the output tokens (without the end of sentence).
+    fn on_gpu(&mut self, ids: &[u32], limit: usize) -> Result<Vec<u32>, String> {
+        let (eos, start) = (self.eos, self.start);
+        let gpu = self.gpu.as_mut().ok_or("no GPU")?;
+        gpu.begin(ids)?;
+        let mut next = best_of(&gpu.next(start)?, eos, start);
+        let mut result = Vec::new();
+        while next != eos && result.len() < limit {
+            result.push(next);
+            next = best_of(&gpu.next(next)?, eos, start);
+        }
+        Ok(result)
+    }
+
+    /// Greedy decoding with tract: the output tokens (without the end of sentence).
+    fn on_cpu(&self, ids: &[u32], limit: usize) -> Result<Vec<u32>, Error> {
+        let ids: Vec<i64> = ids.iter().copied().map(i64::from).collect();
         let n = ids.len();
         let input: Tensor = tract_ndarray::Array2::from_shape_vec((1, n), ids)
             .map_err(model_err)?
@@ -218,7 +306,6 @@ impl Translator {
             }
         }
         let mut result: Vec<u32> = Vec::new();
-        let limit = (2 * n + 10).min(MAX_OUT);
         while next != self.eos && result.len() < limit {
             result.push(next);
             let ids: Tensor = tract_ndarray::Array2::from_shape_vec((1, 1), vec![i64::from(next)])
@@ -238,7 +325,7 @@ impl Translator {
                     .ok_or(Error::Model("decoder: missing cache output".into()))?;
             }
         }
-        Ok(self.tok.decode(&result))
+        Ok(result)
     }
 
     /// The most likely next token at the last position (the start/padding token never).
@@ -256,14 +343,20 @@ impl Translator {
             .index_axis(tract_ndarray::Axis(0), 0)
             .index_axis(tract_ndarray::Axis(0), len - 1)
             .to_owned();
-        let mut top = (f32::NEG_INFINITY, self.eos);
-        for (i, &l) in (0u32..).zip(last.iter()) {
-            if i != self.start && l > top.0 {
-                top = (l, i);
-            }
-        }
-        Ok(top.1)
+        Ok(best_of(last.iter(), self.eos, self.start))
     }
+}
+
+/// The most likely token of the logits (the start/padding token never; the end of sentence
+/// when there is none).
+fn best_of<'a>(logits: impl IntoIterator<Item = &'a f32>, eos: u32, start: u32) -> u32 {
+    let mut top = (f32::NEG_INFINITY, eos);
+    for (i, &l) in (0u32..).zip(logits) {
+        if i != start && l > top.0 {
+            top = (l, i);
+        }
+    }
+    top.1
 }
 
 /// `text` cut into sentences after ".", "!" or "?" followed by a space (design: enough for

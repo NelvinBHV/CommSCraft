@@ -234,13 +234,19 @@ fn erf(x: f32) -> f32 {
     return s * y;
 }
 
-// GELU (exact form with erf), in place on the first `count` values.
+// GELU (exact form with erf), in place on the first `count` values; with flags = SWISH the
+// swish (SiLU) x · sigmoid(x) instead (Marian).
+const SWISH: u32 = 1u;
 @compute @workgroup_size(256)
 fn gelu(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
     let i = global_index(wg, l);
     if (i >= p.count) { return; }
     let x = c[i];
-    c[i] = 0.5 * x * (1.0 + erf(x * 0.70710678118654752));
+    if ((p.flags & SWISH) != 0u) {
+        c[i] = x / (1.0 + exp(-x));
+    } else {
+        c[i] = 0.5 * x * (1.0 + erf(x * 0.70710678118654752));
+    }
 }
 
 // c += a, on the first `count` values.
@@ -356,10 +362,11 @@ fn gemv(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l: v
     }
 }
 
-// c[i] = a[offa + i] + b[offb + i] for the first `count` values (token embedding plus position).
+// c[offc + i] = scale · a[offa + i] + b[offb + i] for the first `count` values (token embedding,
+// scaled for Marian, plus position).
 @compute @workgroup_size(256)
 fn embed(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
     let i = global_index(wg, l);
     if (i >= p.count) { return; }
-    c[i] = a[p.offa + i] + b[p.offb + i];
+    c[p.offc + i] = p.scale * a[p.offa + i] + b[p.offb + i];
 }

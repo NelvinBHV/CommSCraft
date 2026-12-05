@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use wgpu::util::DeviceExt;
 
+pub mod marian;
 pub mod whisper;
 
 #[cfg(test)]
@@ -78,6 +79,8 @@ impl Params {
 pub(crate) const TRANS_B: u32 = 1;
 pub(crate) const BIAS: u32 = 2;
 pub(crate) const ACCUMULATE: u32 = 4;
+/// flags of the activation kernel: swish instead of GELU.
+const SWISH: u32 = 1;
 
 /// A tensor on the GPU (f32 values).
 pub struct Buffer {
@@ -534,8 +537,18 @@ impl Run<'_> {
     }
 
     pub(crate) fn gelu(&mut self, x: &Buffer, count: u32) {
+        self.activation(x, count, 0);
+    }
+
+    /// Swish (SiLU), x · sigmoid(x), in place (Marian).
+    pub(crate) fn swish(&mut self, x: &Buffer, count: u32) {
+        self.activation(x, count, SWISH);
+    }
+
+    fn activation(&mut self, x: &Buffer, count: u32, flags: u32) {
         let p = Params {
             count,
+            flags,
             ..Params::default()
         };
         let (gx, gy) = groups_1d(count);
@@ -608,7 +621,8 @@ impl Run<'_> {
         self.dispatch(pl, Some(a), Some(b), c, bias, &p, (gx, gy, 1));
     }
 
-    /// out = table[row] + positions[pos] (rows of `width`).
+    /// out[at] = scale · table[row] + positions[pos] (rows of `width`; `at` a row of `out`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn embed(
         &mut self,
         table: &Buffer,
@@ -616,12 +630,16 @@ impl Run<'_> {
         positions: &Buffer,
         pos: u32,
         out: &Buffer,
+        at: u32,
         width: u32,
+        scale: f32,
     ) {
         let p = Params {
             offa: row.saturating_mul(width),
             offb: pos.saturating_mul(width),
+            offc: at.saturating_mul(width),
             count: width,
+            scale,
             ..Params::default()
         };
         let (gx, gy) = groups_1d(width);

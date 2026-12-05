@@ -1,6 +1,6 @@
 [package]
 name = "commscraft-translate"
-description = "Local translation of captions: OPUS-MT (Marian, ONNX files from the setup assistant) run by tract, with a SentencePiece unigram tokenizer"
+description = "Local translation of captions: OPUS-MT (Marian, ONNX files from the setup assistant) run by tract or on the GPU, with a SentencePiece unigram tokenizer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -40,7 +40,7 @@ fn translates_with_a_real_model() {
     ) else {
         return;
     };
-    let t = Translator::load(std::path::Path::new(&dir)).unwrap();
+    let mut t = Translator::load(std::path::Path::new(&dir)).unwrap();
     let start = std::time::Instant::now();
     let out = t.translate(&text).unwrap();
     eprintln!("translated in {:?}: {out}", start.elapsed());
@@ -63,4 +63,12 @@ fn sentences_are_cut() {
         vec!["Version 0.92 ist da."]
     );
     assert!(sentences("  ").is_empty());
+}
+
+/// The best token never is the start/padding token; without logits it is the end of sentence.
+#[test]
+fn best_token() {
+    assert_eq!(best_of(&[0.1, 0.9, 0.5], 0, 2), 1);
+    assert_eq!(best_of(&[0.1, 0.2, 0.9], 0, 2), 1);
+    assert_eq!(best_of(&[], 7, 2), 7);
 }
