@@ -101,8 +101,48 @@ struct Shape {
     heads: usize,
 }
 
+/// Another way to run the encoder (the GPU, I-22): the log-mel spectrogram (`n_mels` rows of
+/// `frames` values) in, `frames / 2` rows of the model width out.
+pub trait Encode: Send {
+    fn encode(&self, mel: &[f32], frames: usize) -> Result<Vec<f32>, String>;
+}
+
+/// Another way to run the decoder (the GPU, I-22), one token per step.
+pub trait Decode: Send {
+    /// Starts an utterance with the encoder output (`rows` rows of the model width).
+    fn begin(&mut self, features: &[f32], rows: usize) -> Result<(), String>;
+    /// Feeds the next token; the logits for the token after it.
+    fn next(&mut self, token: u32) -> Result<Vec<f32>, String>;
+}
+
+/// The comparison of GPU and CPU on the first utterances (automatic choice, I-22): the first
+/// utterance with text warms the GPU up, the second is timed on the GPU, the third on the CPU;
+/// then encoder and decoder each keep the faster side.
+#[derive(Default)]
+struct Calibration {
+    /// Utterances with text so far.
+    seen: u32,
+    /// The GPU's encoder ms per frame and decoder ms per token.
+    gpu: Option<(f64, f64)>,
+}
+
+/// Fewer tokens than this say too little about the decoder's speed.
+const CALIBRATION_MIN_TOKENS: usize = 3;
+
 /// One Whisper model, ready to transcribe utterances (16 kHz mono).
 pub struct Transcriber {
+    /// The GPU-or-CPU comparison while it runs.
+    calibration: Option<Calibration>,
+    /// What the comparison chose (told once, diagnosis).
+    choice: Option<String>,
+    /// The decoder on the GPU, when one is set; tract is the fallback.
+    decoder: Option<Box<dyn Decode>>,
+    /// The encoder on the GPU, when one is set; tract is the fallback.
+    gpu: Option<Box<dyn Encode>>,
+    /// Why the GPU encoder was given up (told once by the caller).
+    gpu_fault: Option<String>,
+    /// How long the last utterance took in the encoder and the decoder (diagnosis).
+    timing: (std::time::Duration, std::time::Duration),
     shape: Shape,
     /// The encoder as loaded (its positional table is cut per window size).
     encoder: InferenceModel,
@@ -187,6 +227,12 @@ impl Transcriber {
             None => None,
         };
         Ok(Transcriber {
+            calibration: None,
+            choice: None,
+            decoder: None,
+            gpu: None,
+            gpu_fault: None,
+            timing: Default::default(),
             shape,
             encoder,
             positions,
@@ -266,6 +312,127 @@ impl Transcriber {
         Ok(plan)
     }
 
+    /// Runs the encoder on the GPU instead of tract (its output is checked against tract by
+    /// the GPU crate's tests).
+    pub fn use_encoder(&mut self, e: Box<dyn Encode>) {
+        self.gpu = Some(e);
+    }
+
+    /// Compares GPU and CPU on the first utterances and keeps the faster side for the encoder
+    /// and the decoder each (call after `use_encoder`/`use_decoder`).
+    pub fn calibrate(&mut self) {
+        self.calibration = Some(Calibration::default());
+    }
+
+    /// What the comparison chose, once.
+    pub fn take_choice(&mut self) -> Option<String> {
+        self.choice.take()
+    }
+
+    /// One utterance timed: the encoder's run (without building a plan) for `frames`, the
+    /// decoder for `tokens`, and whether each ran on the GPU.
+    fn calibrated(
+        &mut self,
+        enc: std::time::Duration,
+        frames: usize,
+        dec: std::time::Duration,
+        tokens: usize,
+        on_gpu: (bool, bool),
+    ) {
+        let Some(c) = self.calibration.as_mut() else {
+            return;
+        };
+        if tokens < CALIBRATION_MIN_TOKENS || frames == 0 {
+            return;
+        }
+        let per_frame = enc.as_secs_f64() * 1e3 / frames as f64;
+        let per_token = dec.as_secs_f64() * 1e3 / tokens as f64;
+        c.seen += 1;
+        match c.seen {
+            1 => {}
+            2 => c.gpu = Some((per_frame, per_token)),
+            _ => {
+                let Some((ge, gd)) = c.gpu else {
+                    self.calibration = None;
+                    return;
+                };
+                let mut said = Vec::new();
+                if self.gpu.is_some() && !on_gpu.0 {
+                    let keep = ge < per_frame;
+                    said.push(format!(
+                        "encoder {} (GPU {ge:.3} ms/frame, CPU {per_frame:.3})",
+                        if keep { "on the GPU" } else { "on the CPU" }
+                    ));
+                    if !keep {
+                        self.gpu = None;
+                    }
+                }
+                if self.decoder.is_some() && !on_gpu.1 {
+                    let keep = gd < per_token;
+                    said.push(format!(
+                        "decoder {} (GPU {gd:.1} ms/token, CPU {per_token:.1})",
+                        if keep { "on the GPU" } else { "on the CPU" }
+                    ));
+                    if !keep {
+                        self.decoder = None;
+                    }
+                }
+                self.choice = Some(said.join(", "));
+                self.calibration = None;
+            }
+        }
+    }
+
+    /// Whether this utterance is the CPU's turn in the comparison.
+    fn measuring_cpu(&self) -> bool {
+        self.calibration.as_ref().is_some_and(|c| c.seen == 2)
+    }
+
+    pub fn use_decoder(&mut self, d: Box<dyn Decode>) {
+        self.decoder = Some(d);
+    }
+
+    /// Whether the decoder runs on the GPU.
+    pub fn decoder_on_gpu(&self) -> bool {
+        self.decoder.is_some()
+    }
+
+    /// How long the last utterance took: spectrogram and encoder, then the decoder.
+    pub fn timing(&self) -> (std::time::Duration, std::time::Duration) {
+        self.timing
+    }
+
+    /// Whether the encoder runs on the GPU.
+    pub fn on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// Why the GPU encoder was given up, once.
+    pub fn take_gpu_fault(&mut self) -> Option<String> {
+        self.gpu_fault.take()
+    }
+
+    /// The GPU's features as tract's tensor; on any fault the GPU is given up for tract.
+    fn encode_on_gpu(&mut self, mel: &[f32], frames: usize) -> Option<TValue> {
+        let gpu = self.gpu.as_ref()?;
+        let rows = frames / 2;
+        let result = gpu.encode(mel, frames).and_then(|v| {
+            let width = v.len().checked_div(rows).unwrap_or(0);
+            if width == 0 || width * rows != v.len() {
+                return Err("unexpected encoder output".to_string());
+            }
+            tract_ndarray::Array3::from_shape_vec((1, rows, width), v).map_err(|e| e.to_string())
+        });
+        match result {
+            Ok(a) => Some(Tensor::from(a).into()),
+            Err(e) => {
+                self.gpu = None;
+                self.gpu_fault = Some(e);
+                None
+            }
+        }
+    }
+
     fn token(&self, t: &str) -> Result<u32, Error> {
         self.vocab
             .id(t)
@@ -291,19 +458,61 @@ impl Transcriber {
         let mut padded = pcm.to_vec();
         padded.resize(frames * HOP, 0.0);
         let n_mels = self.shape.n_mels;
+        let started = std::time::Instant::now();
         let mel = mel::log_mel(&padded, &self.filters, N_FFT, HOP, n_mels);
+        let cpu_turn = self.measuring_cpu();
+        let mut enc_run = std::time::Instant::now();
+        let on_gpu = if cpu_turn {
+            None
+        } else {
+            self.encode_on_gpu(&mel, frames)
+        };
+        let encoder_on_gpu = on_gpu.is_some();
         let input: Tensor = tract_ndarray::Array3::from_shape_vec((1, n_mels, frames), mel)
             .map_err(model_err)?
             .into();
-        let encoder = self.encoder_for(frames)?;
-        let features = encoder
-            .run(tvec!(input.into()))
-            .map_err(model_err)?
-            .into_iter()
-            .next()
-            .ok_or(Error::Model("encoder: no output".into()))?;
+        let mut enc_time = enc_run.elapsed();
+        let features = match on_gpu {
+            Some(f) => f,
+            None => {
+                let plan = self.encoder_for(frames)?;
+                enc_run = std::time::Instant::now();
+                let out = plan
+                    .run(tvec!(input.into()))
+                    .map_err(model_err)?
+                    .into_iter()
+                    .next()
+                    .ok_or(Error::Model("encoder: no output".into()))?;
+                enc_time = enc_run.elapsed();
+                out
+            }
+        };
+        let encoded = started.elapsed();
         let sot = self.token("<|startoftranscript|>")?;
         let eot = self.token("<|endoftext|>")?;
+        if self.decoder.is_some() && !cpu_turn {
+            match self.decode_on_gpu(&features, sot, eot) {
+                Ok(text) => {
+                    self.timing = (encoded, started.elapsed().saturating_sub(encoded));
+                    let tokens = text.as_ref().map_or(0, Vec::len);
+                    self.calibrated(
+                        enc_time,
+                        frames,
+                        self.timing.1,
+                        tokens,
+                        (encoder_on_gpu, true),
+                    );
+                    return Ok(text
+                        .map(|t| without_annotations(&self.vocab.decode(&t)))
+                        .unwrap_or_default());
+                }
+                Err(e) => {
+                    // Given up for tract, this utterance included.
+                    self.decoder = None;
+                    self.gpu_fault = Some(e);
+                }
+            }
+        }
         let language = match self.language {
             Some(l) => l,
             None => self.detect_language(&features, sot)?,
@@ -383,7 +592,77 @@ impl Transcriber {
             .iter()
             .filter_map(|&t| u32::try_from(t).ok())
             .collect();
+        self.timing = (encoded, started.elapsed().saturating_sub(encoded));
+        self.calibrated(
+            enc_time,
+            frames,
+            self.timing.1,
+            text.len(),
+            (encoder_on_gpu, false),
+        );
         Ok(without_annotations(&self.vocab.decode(&text)))
+    }
+
+    /// Greedy decoding on the GPU: the text's tokens, or `None` when the model hears no speech.
+    /// Same steps as the tract path: the start token's logits give the language (unless set)
+    /// and the no-speech probability, then the prompt, then one token at a time.
+    fn decode_on_gpu(
+        &mut self,
+        features: &TValue,
+        sot: u32,
+        eot: u32,
+    ) -> Result<Option<Vec<u32>>, String> {
+        let transcribe = self.token("<|transcribe|>").map_err(|e| e.to_string())?;
+        let no_timestamps = self.token("<|notimestamps|>").map_err(|e| e.to_string())?;
+        let no_speech = ["<|nospeech|>", "<|nocaptions|>"]
+            .iter()
+            .find_map(|t| self.vocab.id(t));
+        let view = features
+            .to_plain_array_view::<f32>()
+            .map_err(|e| e.to_string())?;
+        let rows = match view.shape() {
+            [1, rows, width] if *width == self.shape.d_model => *rows,
+            _ => return Err("unexpected encoder output".into()),
+        };
+        let flat: Vec<f32> = view.iter().copied().collect();
+        let langs: Vec<u32> = self.vocab.language_ids().collect();
+        let mut suppressed = vec![false; self.vocab.len()];
+        for t in self.vocab.special_ids().filter(|&t| t != eot) {
+            if let Some(s) = suppressed.get_mut(t as usize) {
+                *s = true;
+            }
+        }
+        let fixed = self.language;
+        let dec = self.decoder.as_mut().ok_or("no GPU decoder")?;
+        dec.begin(&flat, rows)?;
+        let first = dec.next(sot)?;
+        let language = match fixed {
+            Some(l) => l,
+            None => langs
+                .iter()
+                .copied()
+                .max_by(|a, b| {
+                    let v = |t: &u32| first.get(*t as usize).copied().unwrap_or(f32::MIN);
+                    v(a).total_cmp(&v(b))
+                })
+                .ok_or("no language tokens")?,
+        };
+        if let Some(ns) = no_speech {
+            if softmax_at(first, ns as usize) > NO_SPEECH_THRESHOLD {
+                self.last_language = self.vocab.language_code(language);
+                return Ok(None);
+            }
+        }
+        dec.next(language)?;
+        dec.next(transcribe)?;
+        let mut next = best(dec.next(no_timestamps)?, &suppressed);
+        let mut text = Vec::new();
+        while next != eot && text.len() < MAX_TOKENS {
+            text.push(next);
+            next = best(dec.next(next)?, &suppressed);
+        }
+        self.last_language = self.vocab.language_code(language);
+        Ok(Some(text))
     }
 
     /// The language of the last utterance ("de", "en", …): set, or as detected.

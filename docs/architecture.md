@@ -1,6 +1,6 @@
 # CommSCraft architecture (planned)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-29 · **Change:** minor (telephony removed: crates rgs, park, lis)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (crate gpu-infer)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
@@ -63,6 +63,7 @@ Rules for working in the code are in
 | `commscraft-video-wayland` | L4 (adapter) | Video window on Wayland: GPU pictures go to the compositor as DMA-BUF without a copy; a title bar from the compositor (`xdg-decoration`) or its own (move, maximize, close); the picture scaled to the window (`wp_viewporter`), a resize corner. Rust implementation of the protocol, no C library, no `unsafe` |
 | `commscraft-helper-ipc` | L4 (adapter) | Channel between CommSCraft and its sandboxed helper processes: `SOCK_SEQPACKET` socket pairs, fixed binary messages (video units, pictures, picture releases, audio streams and their end, settings, text) read against bounds, file descriptors (DMA-BUF, sealed memfd) by `SCM_RIGHTS` through `rustix`; no `unsafe` |
 | `commscraft-gpu-select` | L4 (adapter) | The GPUs of the machine (render nodes, PCI vendor, kernel driver from `/sys/class/drm`) and one choice for video and the local models; the device files a sandboxed helper gets |
+| `commscraft-gpu-infer` | L4 (adapter) | The local models on the GPU: own WGSL compute shaders (matrix products, matrix-vector product, layer norm, softmax, GELU, im2col) on wgpu over Vulkan, the Whisper encoder and decoder built from them with the weights of the installed ONNX files; no `unsafe`, wgpu errors are returned; tract on the CPU stays the fallback |
 
 The video window and its decoder run in a helper process of `commscraft-cli` (`video-window`, `apps/commscraft-cli/src/video_window.rs`): the client hands it access units over a pipe; it restricts itself with Landlock. Reasons: evidence file 23, `docs/security.md`.
 | `commscraft-h264uc` | L3 | H.264 UC RTP payload: packetization with PACSI and stream layout, bounded depacketization (MS-H264PF, RFC 6184/6190) | PL-01…PL-04, PL-08, PL-09 |

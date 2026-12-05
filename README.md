@@ -68,7 +68,11 @@ person segmentation (MediaPipe Selfie Segmentation through tract, bundled), show
 preview, switchable during a call, and no camera picture is sent if the effect fails (options:
 video device; CLI `/background`; `tested-in-lab` with the Windows client); live captions of the
 other side, written out on the device with OpenAI's Whisper run by tract (call window: More →
-Live captions; CLI `/captions on|off [de|en|auto]`; `tested-in-lab`). The Whisper model is not
+Live captions; CLI `/captions on|off [de|en|auto]`; `tested-in-lab`). Where a GPU helps, Whisper
+runs on it (own compute shaders over Vulkan, AMD, Intel and NVIDIA): the first utterances are
+timed on the GPU and on the CPU, and the encoder and the decoder each keep the faster side, since
+a weak integrated GPU is slower than the CPU (`COMMSCRAFT_MODELS_GPU=cpu` keeps the CPU,
+`renderD129` forces that GPU; `tested-in-lab`). The Whisper model is not
 bundled: a **setup assistant** at the first start (later in Options, page Audio device, "Local
 models") offers it per function with its size, licence and source, downloads it only after
 your confirmation from
@@ -133,7 +137,7 @@ bundled Lucide subset. Screens and the capability gates are described in
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Stage, headline numbers, progress log |
 | [`docs/roadmap.md`](docs/roadmap.md) | Milestones, current focus, alpha gate |
-| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 92 %, version 0.92.23), Flatpak bundle and how to install it |
+| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 92 %, version 0.92.24), Flatpak bundle and how to install it |
 | [`docs/gaps.md`](docs/gaps.md) | Ranked list of everything missing or unresolved |
 | [`docs/interop-tests.md`](docs/interop-tests.md) | Test cases only the owner runs against a real server, each with a default |
 | [`docs/security.md`](docs/security.md) | Security by design: threat model and the rules every crate follows |

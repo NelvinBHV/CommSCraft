@@ -126,6 +126,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
+name = "android_system_properties"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "annotate-snippets"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -185,6 +194,15 @@ name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+
+[[package]]
+name = "ash"
+version = "0.38.0+1.3.281"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
+dependencies = [
+ "libloading",
+]
 
 [[package]]
 name = "ashpd"
@@ -782,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -827,28 +845,28 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -856,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-ice",
@@ -873,8 +891,9 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
+ "commscraft-gpu-infer",
  "serde_json",
  "tract-hir",
  "tract-linalg",
@@ -883,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -925,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -936,6 +955,7 @@ dependencies = [
  "commscraft-discovery",
  "commscraft-dlx",
  "commscraft-ews",
+ "commscraft-gpu-infer",
  "commscraft-gpu-select",
  "commscraft-h264uc",
  "commscraft-helper-ipc",
@@ -975,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -984,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -992,33 +1012,42 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-g722"
-version = "0.92.23"
+version = "0.92.24"
+
+[[package]]
+name = "commscraft-gpu-infer"
+version = "0.92.24"
+dependencies = [
+ "pollster",
+ "tract-onnx",
+ "wgpu",
+]
 
 [[package]]
 name = "commscraft-gpu-select"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1028,22 +1057,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-helper-ipc"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "commscraft-ice"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1051,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1060,7 +1089,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1072,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1086,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "hmac 0.12.1",
  "md-5 0.10.6",
@@ -1097,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1105,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1113,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1121,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1130,18 +1159,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-qoe"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1154,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1166,11 +1195,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1179,7 +1208,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1187,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1205,18 +1234,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "sha1 0.10.7",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-sipae"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1226,11 +1255,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-srtp"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "aes 0.8.4",
  "hmac 0.12.1",
@@ -1240,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-ice",
  "hmac 0.12.1",
@@ -1252,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1269,11 +1298,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-translate"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1282,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1290,11 +1319,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1303,7 +1332,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1311,11 +1340,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1323,7 +1352,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-h264uc",
  "ffmpeg-next",
@@ -1331,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1341,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1351,14 +1380,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "0.92.23"
+version = "0.92.24"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "0.92.23"
+version = "0.92.24"
 
 [[package]]
 name = "concurrent-queue"
@@ -2489,6 +2518,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu-allocator"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51255ea7cfaadb6c5f1528d43e92a82acb2b96c43365989a28b2d44ee38f8795"
+dependencies = [
+ "ash",
+ "hashbrown 0.16.1",
+ "log",
+ "presser",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2546,6 +2588,8 @@ version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash 0.2.0",
 ]
 
@@ -3249,6 +3293,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "rustc-hash 1.1.0",
+ "spirv",
  "thiserror 2.0.21",
  "unicode-ident",
 ]
@@ -3521,7 +3566,7 @@ dependencies = [
  "objc2-core-data",
  "objc2-core-image",
  "objc2-foundation 0.2.2",
- "objc2-quartz-core",
+ "objc2-quartz-core 0.2.2",
 ]
 
 [[package]]
@@ -3607,7 +3652,7 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
- "objc2-metal",
+ "objc2-metal 0.2.2",
 ]
 
 [[package]]
@@ -3689,6 +3734,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-metal"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-quartz-core"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3698,7 +3754,20 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.3",
  "objc2-foundation 0.2.2",
- "objc2-metal",
+ "objc2-metal 0.2.2",
+]
+
+[[package]]
+name = "objc2-quartz-core"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96c1358452b371bf9f104e21ec536d37a650eb10f7ee379fff67d2e08d537f1f"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
 ]
 
 [[package]]
@@ -3726,7 +3795,7 @@ dependencies = [
  "objc2-core-location",
  "objc2-foundation 0.2.2",
  "objc2-link-presentation",
- "objc2-quartz-core",
+ "objc2-quartz-core 0.2.2",
  "objc2-symbols",
  "objc2-uniform-type-identifiers",
  "objc2-user-notifications",
@@ -3835,6 +3904,15 @@ checksum = "5df339f526ea9a60e371768d50efc2f2508c7203290731565d1f7a6f71d21747"
 dependencies = [
  "libc",
  "libredox",
+]
+
+[[package]]
+name = "ordered-float"
+version = "5.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
@@ -4084,6 +4162,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pollster"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+
+[[package]]
 name = "polycool"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4121,6 +4205,12 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
+
+[[package]]
+name = "presser"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "prettyplease"
@@ -4306,6 +4396,18 @@ name = "raw-window-handle"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+
+[[package]]
+name = "raw-window-metal"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40d213455a5f1dc59214213c7330e074ddf8114c9a42411eb890c767357ce135"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+]
 
 [[package]]
 name = "rawpointer"
@@ -5056,6 +5158,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f939d8e63a2a0baa7555294d7b09c5e3d382f28358755b920e13ad527658c8fa"
 dependencies = [
  "cpufeatures 0.3.1",
+]
+
+[[package]]
+name = "spirv"
+version = "0.4.0+sdk-1.4.341.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]
@@ -6086,22 +6197,34 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
+ "android_system_properties",
+ "arrayvec",
+ "ash",
  "bitflags 2.13.2",
+ "bytemuck",
  "cfg-if",
  "cfg_aliases",
+ "gpu-allocator",
  "hashbrown 0.17.1",
+ "libc",
  "libloading",
  "log",
  "naga",
  "naga-types",
+ "ordered-float",
+ "parking_lot",
  "portable-atomic",
  "portable-atomic-util",
+ "profiling",
  "raw-window-handle",
+ "raw-window-metal",
  "renderdoc-sys",
+ "smallvec",
  "static_assertions",
  "thiserror 2.0.21",
  "wgpu-naga-bridge",
  "wgpu-types",
+ "windows",
 ]
 
 [[package]]
@@ -6172,10 +6295,105 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
+name = "windows"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+dependencies = [
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+dependencies = [
+ "windows-core",
+]
+
+[[package]]
+name = "windows-core"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+dependencies = [
+ "windows-implement",
+ "windows-interface",
+ "windows-link",
+ "windows-result",
+ "windows-strings",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+dependencies = [
+ "windows-core",
+ "windows-link",
+ "windows-threading",
+]
+
+[[package]]
+name = "windows-implement"
+version = "0.60.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "windows-interface"
+version = "0.59.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+
+[[package]]
+name = "windows-numerics"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+dependencies = [
+ "windows-core",
+ "windows-link",
+]
+
+[[package]]
+name = "windows-result"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+dependencies = [
+ "windows-link",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+dependencies = [
+ "windows-link",
+]
 
 [[package]]
 name = "windows-sys"
@@ -6233,6 +6451,15 @@ dependencies = [
  "windows_x86_64_gnu 0.52.6",
  "windows_x86_64_gnullvm 0.52.6",
  "windows_x86_64_msvc 0.52.6",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+dependencies = [
+ "windows-link",
 ]
 
 [[package]]

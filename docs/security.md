@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (local files and models, SRTCP key lifetime)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (captions on the GPU)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -129,8 +129,13 @@ This page lists the rules every crate follows and how each is enforced. The gene
   captions and their translation not in the client but in a process of their own (`<client>
   infer-captions`, `client::infer`): before it reads a model it confines itself with Landlock
   (read only the system's files, `/sys` and the models' directory; no other file of the home
-  directory, no device, no TCP) and the seccomp filter (no socket, no program), fail closed like
-  the video helpers. It gets audio as numbered streams over a `commscraft-helper-ipc` channel and
+  directory, no TCP; of the devices only the one GPU chosen for the models – its render node,
+  with NVIDIA's proprietary driver also its `/dev/nvidia*` files – and none without a GPU) and
+  the seccomp filter (no socket, no program), fail closed like the video helpers. On the GPU
+  (`gpu-infer`) the weights are taken from the ONNX file only with the shapes the model
+  requires, every buffer is bounded (1 GiB), every input length is checked before a kernel runs,
+  and a wgpu validation or device error is returned (the captions then go on with tract) instead
+  of ending the process. It gets audio as numbered streams over a `commscraft-helper-ipc` channel and
   sends back only bounded text; the client drops audio when the helper is behind, the helper
   drops the queue of a stream that ended (issue #318) and ends with the client
   (`PR_SET_PDEATHSIG`).
