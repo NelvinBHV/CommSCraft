@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-11-21 · **Change:** minor (dial-in numbers)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-05 · **Change:** minor (file transfer)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -275,7 +275,8 @@ in Settings → "Functions and their state").
 | video call (1:1), viewing a screen shared 1:1 | available when signed in; preview in the demo | through the session adapter and the video window process |
 | meeting content (whiteboards, slides, polls with voting) | available when signed in; preview in the demo | through the session adapter (PSOM) |
 | video and screen viewing in meetings | not offered | the command-line tool offers them; not in this interface yet |
-| file transfer, formatted text, history search, read receipts | unavailable | not implemented (no public specification for file transfer; `text/plain` only; no archive or index; delivery is not reading) |
+| file transfer | available in 1:1 conversations | the paper clip and Present → send a file; offered files with Accept/Decline, progress, cancel, result and Open folder above the conversation |
+| formatted text, history search, read receipts | unavailable | not implemented (`text/plain` only; no archive or index; delivery is not reading) |
 
 Delivery is shown as what it is: *sending*, *delivered* (the server or peer accepted the MESSAGE),
 *not delivered (status)*, *not delivered to …* (IMDN in groups) or *delivery unknown*. There is no

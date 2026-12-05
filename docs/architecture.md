@@ -1,6 +1,6 @@
 # CommSCraft architecture (planned)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (crate gpu-infer)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (crate ft)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
@@ -68,6 +68,7 @@ Rules for working in the code are in
 The video window and its decoder run in a helper process of `commscraft-cli` (`video-window`, `apps/commscraft-cli/src/video_window.rs`): the client hands it access units over a pipe; it restricts itself with Landlock. Reasons: evidence file 23, `docs/security.md`.
 | `commscraft-h264uc` | L3 | H.264 UC RTP payload: packetization with PACSI and stream layout, bounded depacketization (MS-H264PF, RFC 6184/6190) | PL-01…PL-04, PL-08, PL-09 |
 | `commscraft-qoe` | L3 | Quality reports (VQReportEvent with network figures) and call rating (MS-QoE) | QE-01…QE-06 |
+| `commscraft-ft` | L3 | File transfer 1:1: the control messages (publishFile, downloadFile, fileTransferProgress, cancelTransfer, responses) parsed with bounds and written, quoted-printable for the offer, the framing of the file in the data stream (start, data, end) as a byte-stream reader, sender and receiver as state machines; no sockets, no files | lab observation, secondary source |
 | `commscraft-im` | L3 | 1:1 IM: message-session SDP (offer/check), ACK for 2xx and failures, MESSAGE, typing INFO, handling of the peer's requests (plain text only) | OCS-UC09, CI-02, OB-16 |
 | `commscraft-session` | L4 | Session engine (sans-I/O): registration, bootstrap (endpoint publication, contact list), long-lived presence subscriptions with NOTIFY/refresh/resubscribe, client transactions with timeouts, incoming and outgoing IM conversations, events for a UI | OCS-UC03, PR-11…PR-33, SIP-04/07, AE-29/32, RFC 3261/3265 |
 | `commscraft-xml` | L0 | Bounded XML reader without DTD/entities, namespaces, explicit stack | docs/security.md |

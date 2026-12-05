@@ -170,6 +170,9 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 if page == 9 {
                     video_background(app, ui, pal);
                 }
+                if page == 10 && ui.button(t.file_open_folder).clicked() {
+                    app.emit(UiIntent::OpenDownloads);
+                }
                 if page == 11 && ui.button(t.manage_recordings).clicked() {
                     app.emit(UiIntent::OpenRecordings);
                 }
