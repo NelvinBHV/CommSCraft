@@ -10,6 +10,9 @@ use crate::widgets;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The presences a user can choose (the session publishes them).
+/// Conversations pinned at most (MCE-06).
+pub const MAX_PINNED: usize = 50;
+
 pub const CHOOSABLE: [Presence; 7] = [
     Presence::Available,
     Presence::Busy,
@@ -1744,13 +1747,19 @@ fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .show(ui, |ui| {
             let mut any = false;
             if app.conv_filter != ConvFilter::Calls {
-                let mut keys: Vec<(u64, ConvKey)> = app
+                let mut keys: Vec<((bool, u64), ConvKey)> = app
                     .state
                     .conversations
                     .iter()
                     .filter(|c| app.conv_filter == ConvFilter::All || c.unread > 0)
                     .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle))
-                    .map(|c| (c.last_activity, c.key))
+                    .map(|c| {
+                        // Pinned conversations first (MCE-06), each part newest first.
+                        let pinned = c
+                            .pin_id()
+                            .is_some_and(|p| app.prefs.pinned_chats.contains(&p));
+                        ((pinned, c.last_activity), c.key)
+                    })
                     .collect();
                 keys.sort_by(|a, b| b.cmp(a));
                 for (_, k) in keys {
@@ -1954,8 +1963,48 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
         let last = c.last_text().map(|m| m.text.clone()).unwrap_or_default();
         crate::views::chats::emoticon_line(app, ui, &last, theme::text::SMALL, pal.muted);
     });
-    let info = format!("{}, {}", c.title, app.t.unread_count(c.unread));
+    let pin = c.pin_id();
+    let pinned = pin
+        .as_ref()
+        .is_some_and(|p| app.prefs.pinned_chats.contains(p));
+    if pinned {
+        // A small pin at the right: head and needle.
+        let at = egui::pos2(rect.right() - 14.0, rect.top() + 12.0);
+        ui.painter().circle_filled(at, 4.0, pal.primary);
+        ui.painter().line_segment(
+            [at + Vec2::new(0.0, 3.0), at + Vec2::new(0.0, 10.0)],
+            Stroke::new(1.6, pal.primary),
+        );
+    }
+    let info = if pinned {
+        format!(
+            "{}, {}, {}",
+            c.title,
+            app.t.pinned,
+            app.t.unread_count(c.unread)
+        )
+    } else {
+        format!("{}, {}", c.title, app.t.unread_count(c.unread))
+    };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &info));
+    if let Some(pin) = pin {
+        resp.context_menu(|ui| {
+            let label = if pinned {
+                app.t.unpin_chat
+            } else {
+                app.t.pin_chat
+            };
+            if ui.button(label).clicked() {
+                if pinned {
+                    app.prefs.pinned_chats.remove(&pin);
+                } else if app.prefs.pinned_chats.len() < MAX_PINNED {
+                    app.prefs.pinned_chats.insert(pin.clone());
+                }
+                app.emit(UiIntent::PrefsChanged);
+                ui.close();
+            }
+        });
+    }
     if resp.clicked() || resp.double_clicked() {
         app.select_conversation(key);
     }

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use tract_onnx::prelude::*;
 
 pub mod avatar;
+pub mod improve;
 
 /// The model, bundled (462 338 bytes; `ATTRIBUTION.md`).
 const MODEL: &[u8] = include_bytes!("../../../assets/models/selfie_segmentation_landscape.onnx");
@@ -160,6 +161,9 @@ pub struct Effects {
     scaled: Option<(u32, u32, Vec<u8>)>,
     /// When these effects began (the avatar's motion).
     started: std::time::Instant,
+    /// The framing's crop and the light's gain as they ease along (MCE-05).
+    crop: improve::Crop,
+    gain: f32,
 }
 
 fn load_plan() -> Result<Plan, Error> {
@@ -205,6 +209,8 @@ impl Effects {
             mask: Vec::new(),
             scaled: None,
             started: std::time::Instant::now(),
+            crop: improve::FULL,
+            gain: 1.0,
         }
     }
 
@@ -238,7 +244,15 @@ impl Effects {
     /// picture is unchanged. An error with an effect on: the picture must not be sent.
     pub fn apply(&mut self, width: u32, height: u32, data: &mut [u8]) -> Result<bool, Error> {
         self.follow();
-        if !self.effect.is_on() {
+        // Framing and light (MCE-05) also without a background effect; not for the avatar.
+        let (framing, light) = if self.effect.is_avatar() {
+            (false, false)
+        } else {
+            improve::improvements(self.preview)
+        };
+        if !self.effect.is_on() && !framing && !light {
+            self.crop = improve::FULL;
+            self.gain = 1.0;
             return Ok(false);
         }
         let (w, h) = (width as usize, height as usize);
@@ -261,10 +275,30 @@ impl Effects {
             data.copy_from_slice(&drawn);
             return Ok(true);
         }
-        if self.plan.is_none() {
-            self.plan = Some(load_plan()?);
+        // The person's mask: needed for the background effects (a failure there means nothing is
+        // sent, privacy by design) and for framing; the light uses it when there is one.
+        let mask = if self.effect.is_on() || framing {
+            let m = self
+                .ensure_plan()
+                .and_then(|()| self.segment(width, height, data));
+            match m {
+                Ok(m) => Some(m),
+                Err(e) if self.effect.is_on() => return Err(e),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        if light {
+            let target = improve::gain_for(width, height, data, mask.as_deref());
+            self.gain = improve::ease_gain(self.gain, target);
+            improve::brighten(width, height, data, self.gain);
+        } else {
+            self.gain = 1.0;
         }
-        let mask = self.segment(width, height, data)?;
+        let Some(mask) = mask else {
+            return Ok(light);
+        };
         match self.effect.clone() {
             Effect::Off | Effect::Avatar(_) => {}
             Effect::Blur => blur_background(width, height, data, &mask),
@@ -281,7 +315,20 @@ impl Effects {
                 }
             }
         }
+        if framing {
+            self.crop = improve::ease(self.crop, improve::crop_for(&mask));
+            improve::apply_crop(width, height, data, self.crop);
+        } else {
+            self.crop = improve::FULL;
+        }
         Ok(true)
+    }
+
+    fn ensure_plan(&mut self) -> Result<(), Error> {
+        if self.plan.is_none() {
+            self.plan = Some(load_plan()?);
+        }
+        Ok(())
     }
 
     /// The person mask at the model's size, smoothed over time.

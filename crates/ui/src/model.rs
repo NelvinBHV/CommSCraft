@@ -531,6 +531,18 @@ pub struct RoomPost {
 }
 
 impl Conversation {
+    /// What a pin of this conversation is kept as (MCE-06): the room's address, the meeting's
+    /// focus or the peer's address, in lower case; a group without either has none.
+    pub fn pin_id(&self) -> Option<String> {
+        self.room
+            .as_ref()
+            .map(|r| r.uri.clone())
+            .or_else(|| self.focus.clone())
+            .or_else(|| self.peer.clone())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase())
+    }
+
     /// An ad-hoc group conversation (a room is not one).
     pub fn is_group(&self) -> bool {
         self.peer.is_none() && self.room.is_none()

@@ -9,6 +9,7 @@ pub mod icons;
 pub mod main_window;
 pub mod meetings;
 pub mod options;
+pub mod palette;
 pub mod search;
 pub mod setup;
 pub mod shell;

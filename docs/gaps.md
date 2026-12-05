@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (push-to-talk, devices during a call)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (framing, light, data saver, pinned conversations, command palette)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is

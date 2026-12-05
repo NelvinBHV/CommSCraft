@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (avatar, push-to-talk, devices during a call)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (framing, light, data saver, pinned conversations, command palette)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -36,8 +36,10 @@ background blurred or replaced (#249, first phase). Live captions with Whisper t
 (MCE-04, first part) are done, on the GPU where that is faster (measured per machine on the first utterances); the translation of the captions with OPUS-MT (also on the GPU where that is faster) and a transcript of the captions with the consent
 of all participants are done (no summaries: owner decision); shortcuts and push-to-talk (also
 as the desktop's global shortcuts) and switching speaker and microphone during a call, also when a
-device is unplugged, are done (MCE-06, MCE-05 first parts), and an avatar instead of the camera
-(#249, second phase).
+device is unplugged, an avatar instead of the camera (#249, second phase), automatic framing and
+light correction of the camera (MCE-05), a data saver for weak connections (MCE-03), pinned
+conversations and a command palette (MCE-06) are done: the track's requested features are
+complete.
 
 ## Milestones
 

@@ -59,7 +59,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
           /follow N | /decline N (a transfer to another domain)
-          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|avatar [S,H,ST,SH,BG]|PICTURE (camera background, or an avatar without camera)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
+          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|avatar [S,H,ST,SH,BG]|PICTURE (camera background, or an avatar without camera)  /improve framing|light|off (camera framing, light correction)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
@@ -3985,6 +3985,27 @@ fn interactive(
                             println!("* captions translated into {l} (on this device; model opus-mt-…-{l}, `commscraft-cli models install`)");
                         }
                         _ => println!("* /translate off|en|de"),
+                    }
+                    None
+                }
+                "/improve" => {
+                    // Camera improvements (MCE-05, local): framing and light, or off.
+                    let words: Vec<&str> = arg.split_whitespace().collect();
+                    let framing = words.contains(&"framing");
+                    let light = words.contains(&"light");
+                    if words.is_empty()
+                        || words
+                            .iter()
+                            .any(|w| !matches!(*w, "framing" | "light" | "off"))
+                    {
+                        println!("* /improve framing|light|framing light|off");
+                    } else {
+                        commscraft_video_effects::improve::set_improvements(framing, light);
+                        println!(
+                            "* camera: framing {}, light correction {} (local, also in running calls)",
+                            if framing { "on" } else { "off" },
+                            if light { "on" } else { "off" }
+                        );
                     }
                     None
                 }

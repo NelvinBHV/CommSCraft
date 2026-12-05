@@ -40,6 +40,7 @@ const SHORTCUTS_DE: &[&str] = &[
     "Strg+N  Neue Unterhaltung",
     "Strg+1 … 4  Chats, Kontakte, Anrufe, Meetings",
     "Enter  Senden · Umschalt+Enter  Zeilenumbruch",
+    "Strg+Umschalt+P  Befehlspalette",
     "Strg+M  Anruf stumm/laut · Leertaste halten  Push-to-Talk (wenn eingeschaltet)",
     "Esc  Dialog oder Suche schließen",
     "Tab / Pfeiltasten  Fokus bewegen",
@@ -49,6 +50,7 @@ const SHORTCUTS_EN: &[&str] = &[
     "Ctrl+N  New conversation",
     "Ctrl+1 … 4  Chats, contacts, calls, meetings",
     "Enter  Send · Shift+Enter  New line",
+    "Ctrl+Shift+P  Command palette",
     "Ctrl+M  Mute or unmute the call · Hold space  Push-to-talk (when on)",
     "Esc  Close dialog or search",
     "Tab / arrow keys  Move focus",
@@ -326,6 +328,23 @@ texts! {
     opt_global_shortcuts: "Auch außerhalb des Fensters (Tastenkürzel des Desktops)", "Also outside the window (the desktop's shortcuts)";
     opt_keys_body: "Strg+M schaltet den Anruf stumm oder wieder laut. Die Tastenkürzel des Desktops (vorgeschlagen Strg+Umschalt+M und Strg+Umschalt+Leertaste) bestätigt und ändert man im Dialog des Desktops; nicht jeder Desktop bietet sie an.", "Ctrl+M mutes or unmutes the call. The desktop's shortcuts (proposed Ctrl+Shift+M and Ctrl+Shift+Space) are confirmed and changed in the desktop's own dialog; not every desktop offers them.";
     key_mute: "CommSCraft: Anruf stumm/laut", "CommSCraft: mute or unmute the call";
+    cmd_hint: "Befehl oder Person suchen …", "Find a command or a person …";
+    cmd_none: "Nichts gefunden", "Nothing found";
+    cmd_keys: "Enter ausführen · Pfeiltasten wählen · Esc schließen", "Enter runs · arrow keys choose · Esc closes";
+    cmd_chat: "Chat mit", "Chat with";
+    cmd_push_to_talk: "Push-to-Talk", "Push-to-talk";
+    cmd_on: "einschalten", "on";
+    cmd_off: "ausschalten", "off";
+    pin_chat: "Oben anheften", "Pin to the top";
+    opt_data_saver: "Sparmodus für schwache Verbindungen: kleineres Video mit 15 Bildern/s in beide Richtungen", "Data saver for weak connections: smaller video at 15 frames/s both ways";
+    opt_data_saver_body: "Ändert nur, was CommSCraft selbst sendet und erbittet; das eigene Video folgt sofort, das empfangene ab dem nächsten Video.", "Changes only what CommSCraft itself sends and asks for; the own video follows at once, the received one from the next video on.";
+    cmd_data_saver: "Sparmodus", "Data saver";
+    opt_improve: "Bild verbessern", "Improve the picture";
+    opt_framing: "Automatischer Bildausschnitt (Sie bleiben in der Bildmitte)", "Automatic framing (you stay in the middle of the picture)";
+    opt_light: "Lichtkorrektur (ein dunkles Bild wird aufgehellt)", "Light correction (a dark picture is brightened)";
+    opt_improve_body: "Wird nur auf diesem Gerät berechnet; die Vorschau zeigt das Ergebnis.", "Computed on this device only; the preview shows the result.";
+    unpin_chat: "Nicht mehr anheften", "Unpin";
+    pinned: "Angeheftet", "Pinned";
     key_talk: "CommSCraft: Push-to-Talk (halten)", "CommSCraft: push-to-talk (hold)";
     opt_voice_body: "Wird nur auf diesem Gerät berechnet und gilt sofort, auch im laufenden Anruf.", "Computed on this device only; applies at once, also in a running call.";
     opt_autostart: "Beim Anmelden am Computer starten", "Start when I log on to the computer";
