@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (contact list as in the Windows client)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (avatar, push-to-talk, devices during a call)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -34,9 +34,10 @@ that are not counted in the parity figures. Done: the connection quality of a ru
 (MCE-01), the search in this session's messages and the loaded history (MCE-06, first part), the camera
 background blurred or replaced (#249, first phase). Live captions with Whisper through tract
 (MCE-04, first part) are done, on the GPU where that is faster (measured per machine on the first utterances); the translation of the captions with OPUS-MT (also on the GPU where that is faster) and a transcript of the captions with the consent
-of all participants are done (no summaries: owner decision); next in order: shortcuts,
-push-to-talk and device switching during a call, shortcuts and push-to-talk, device switching during a call, an
-avatar instead of the camera (#249, second phase).
+of all participants are done (no summaries: owner decision); shortcuts and push-to-talk (also
+as the desktop's global shortcuts) and switching speaker and microphone during a call, also when a
+device is unplugged, are done (MCE-06, MCE-05 first parts), and an avatar instead of the camera
+(#249, second phase).
 
 ## Milestones
 

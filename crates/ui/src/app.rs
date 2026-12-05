@@ -1,6 +1,6 @@
 //! The interface shell: the panels, the keyboard shortcuts and the intents for the adapter.
 
-use crate::model::{AppState, Connection, ConvKey, Presence, View};
+use crate::model::{AppState, CallState, Connection, ConvKey, Presence, View};
 use crate::text::{Lang, Texts};
 use crate::theme::{self, Palette};
 use crate::views;
@@ -369,10 +369,18 @@ pub struct Prefs {
     pub echo_cancellation: bool,
     pub noise_suppression: u8,
     pub auto_gain: bool,
+    /// Push-to-talk (MCE-06): a call stays muted and speaks only while the key is held.
+    pub push_to_talk: bool,
+    /// The desktop's global shortcuts (portal) for mute and push-to-talk, also outside the
+    /// window (MCE-06; off until chosen: the desktop asks the user to confirm them).
+    pub global_shortcuts: bool,
     /// The camera's background (#249, local): 0 as it is, 1 blurred, 2 replaced by
-    /// `video_background` (a PNG or JPEG the user chose).
+    /// `video_background` (a PNG or JPEG the user chose), 3 an avatar instead of the camera.
     pub video_effect: u8,
     pub video_background: String,
+    /// The avatar's look: skin, hair colour, hair style, shirt, background (indices into
+    /// [`crate::theme::avatar`]'s palettes).
+    pub avatar: [u8; 5],
     /// The manifest version of local models the setup assistant last offered (0: never).
     pub models_seen: u32,
     /// Live captions of the other side in calls (MCE-04, computed on this device).
@@ -469,8 +477,11 @@ impl Default for Prefs {
             echo_cancellation: true,
             noise_suppression: 0,
             auto_gain: false,
+            push_to_talk: false,
+            global_shortcuts: false,
             video_effect: 0,
             video_background: String::new(),
+            avatar: [2, 1, 0, 0, 0],
             models_seen: 0,
             captions: false,
             captions_translate: 0,
@@ -601,6 +612,14 @@ pub struct AudioDevice {
     pub capture: bool,
 }
 
+/// A global shortcut the desktop reports (portal `org.freedesktop.portal.GlobalShortcuts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlobalKey {
+    ToggleMute,
+    TalkDown,
+    TalkUp,
+}
+
 /// The whole interface: state from the adapter plus the interface's own state.
 pub struct CommsUi {
     pub state: AppState,
@@ -683,6 +702,11 @@ pub struct CommsUi {
     reopened: bool,
     /// The sound devices the desktop offers: (ALSA name, label).
     pub audio_devices: Vec<AudioDevice>,
+    /// The push-to-talk key is held: in the window, through the desktop's global shortcut.
+    ptt_window: bool,
+    ptt_global: bool,
+    /// The call push-to-talk last muted at its start (once per call).
+    ptt_call: Option<u32>,
     /// The cameras for the options: (V4L2 device, the maker's name).
     pub cameras: Vec<(String, String)>,
     /// The camera's live picture on the options' video page (set by the adapter while the page
@@ -786,6 +810,9 @@ impl CommsUi {
             before_sharing: None,
             reopened: false,
             audio_devices: Vec::new(),
+            ptt_window: false,
+            ptt_global: false,
+            ptt_call: None,
             cameras: Vec::new(),
             camera_preview: None,
             meeting_dialog: None,
@@ -1323,8 +1350,78 @@ impl CommsUi {
         }
     }
 
+    /// A global shortcut of the desktop (portal), also while the window is not focused.
+    pub fn global_key(&mut self, key: GlobalKey) {
+        match key {
+            GlobalKey::ToggleMute => self.toggle_mute(),
+            GlobalKey::TalkDown => self.talk(self.ptt_window, true),
+            GlobalKey::TalkUp => self.talk(self.ptt_window, false),
+        }
+    }
+
+    /// Mutes or unmutes the running call.
+    fn toggle_mute(&mut self) {
+        if let Some((id, muted)) = self.connected_call() {
+            self.emit(UiIntent::Mute { id, muted: !muted });
+        }
+    }
+
+    /// The running, connected call: its id and whether it is muted.
+    fn connected_call(&self) -> Option<(u32, bool)> {
+        self.state
+            .active_call()
+            .filter(|c| matches!(c.state, CallState::Connected { .. }) && !c.held)
+            .map(|c| (c.id, c.muted))
+    }
+
+    /// Push-to-talk: a key pressed (in the window or globally) unmutes the running call, both
+    /// released mute it again.
+    fn talk(&mut self, window: bool, global: bool) {
+        let before = self.ptt_window || self.ptt_global;
+        self.ptt_window = window;
+        self.ptt_global = global;
+        let held = window || global;
+        if !self.prefs.push_to_talk || held == before {
+            return;
+        }
+        if let Some((id, muted)) = self.connected_call() {
+            if muted == held {
+                self.emit(UiIntent::Mute { id, muted: !held });
+            }
+        }
+    }
+
+    /// With push-to-talk a call starts muted (once; the user may unmute it by hand).
+    fn push_to_talk_tick(&mut self) {
+        if !self.prefs.push_to_talk {
+            self.ptt_window = false;
+            self.ptt_global = false;
+            return;
+        }
+        if let Some((id, muted)) = self.connected_call() {
+            if self.ptt_call != Some(id) {
+                self.ptt_call = Some(id);
+                if !muted && !self.ptt_window && !self.ptt_global {
+                    self.emit(UiIntent::Mute { id, muted: true });
+                }
+            }
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &Context) {
         let ctrl = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
+        // Ctrl+M mutes or unmutes the running call (MCE-06).
+        if ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::M))) {
+            self.toggle_mute();
+        }
+        // Push-to-talk with the space bar while no field or button has the keyboard focus.
+        if self.prefs.push_to_talk {
+            let free = ctx.memory(|m| m.focused().is_none());
+            // A field taking the focus while the key is held counts as released.
+            let down = free && ctx.input(|i| i.key_down(Key::Space));
+            self.talk(down, self.ptt_global);
+        }
+        self.push_to_talk_tick();
         if ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::K))) {
             self.focus_search = true;
         }

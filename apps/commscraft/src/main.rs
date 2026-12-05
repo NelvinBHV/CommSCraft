@@ -9,6 +9,7 @@
 mod desktop;
 mod emoticon_images;
 mod fonts;
+mod global_keys;
 mod idle;
 mod notify;
 mod photos;
@@ -346,6 +347,10 @@ pub(crate) struct DesktopApp {
     screenshot_after: u64,
     /// The desktop session's idle time (status automation).
     idle: Option<idle::Idle>,
+    /// The desktop's global shortcuts while the user wants them (MCE-06).
+    global_keys: Option<global_keys::GlobalKeys>,
+    /// The sound devices as read again every few seconds (plugged in or out; MCE-05).
+    devices_rx: Option<std::sync::mpsc::Receiver<Vec<commscraft_ui::app::AudioDevice>>>,
     /// The machine activity last handed to the session.
     machine: commscraft_presence::MachineActivity,
     /// A test script's idle time in place of the desktop's (`idle SECONDS`).
@@ -373,7 +378,7 @@ pub(crate) struct DesktopApp {
     /// The camera's live picture while the options' video page is open: (device, stream).
     preview: Option<(String, commscraft_client::video_call::Preview)>,
     /// The effect and picture the preview was last given from the open options (I-14).
-    preview_effect: Option<(u8, String)>,
+    preview_effect: Option<(u8, String, [u8; 5])>,
     /// In the background: something wants the window back (the icon, a notification, a call).
     wants_window: bool,
     /// Quit chosen in the icon's menu.
@@ -398,7 +403,7 @@ impl DesktopApp {
         let draft = self
             .ui
             .prefs_draft()
-            .map(|d| (d.video_effect, d.video_background.clone()));
+            .map(|d| (d.video_effect, d.video_background.clone(), d.avatar));
         if draft != self.preview_effect {
             commscraft_video_effects::set_preview_effect(self.ui.prefs_draft().map(effect_of));
             self.preview_effect = draft;
@@ -519,6 +524,58 @@ impl DesktopApp {
                 .is_some_and(|w| w.send(ToWorker::MachineActivity(a)))
         {
             self.machine = a;
+        }
+    }
+
+    /// The global shortcuts: bound while the user wants them, their events to the interface.
+    fn keys_tick(&mut self) {
+        let want = self.ui.prefs.global_shortcuts && self.shots.is_empty();
+        if want && self.global_keys.is_none() {
+            let t = self.ui.t;
+            self.global_keys = Some(global_keys::GlobalKeys::start(
+                t.key_mute,
+                t.key_talk,
+                self.repaint(),
+            ));
+        } else if !want {
+            self.global_keys = None;
+        }
+        let keys = self
+            .global_keys
+            .as_ref()
+            .map(|g| g.take())
+            .unwrap_or_default();
+        for k in keys {
+            self.ui.global_key(k);
+        }
+    }
+
+    /// Devices plugged in or out: the list in the interface; a running call leaves a chosen
+    /// device that is gone for the default one and comes back to it when it is there again.
+    fn devices_tick(&mut self) {
+        if self.ui.demo || !self.shots.is_empty() {
+            return;
+        }
+        if self.devices_rx.is_none() {
+            self.devices_rx = Some(desktop::watch_sound_devices(self.repaint()));
+        }
+        let Some(list) = self.devices_rx.as_ref().and_then(|rx| rx.try_iter().last()) else {
+            return;
+        };
+        if list == self.ui.audio_devices {
+            return;
+        }
+        self.ui.audio_devices = list;
+        let p = &self.ui.prefs;
+        let (audio_device, mic_device) = (
+            present(&p.audio_device, &self.ui.audio_devices),
+            present(&p.mic_device, &self.ui.audio_devices),
+        );
+        if let Some(w) = &self.worker {
+            w.send(ToWorker::AudioDevices {
+                audio_device,
+                mic_device,
+            });
         }
     }
 
@@ -694,8 +751,8 @@ impl DesktopApp {
                     sounds: p.sounds,
                     quiet_busy: p.quiet_sounds_busy,
                     save_history: p.save_history,
-                    audio_device: p.audio_device.clone(),
-                    mic_device: p.mic_device.clone(),
+                    audio_device: present(&p.audio_device, &self.ui.audio_devices),
+                    mic_device: present(&p.mic_device, &self.ui.audio_devices),
                     ring_device: p.ring_device.clone(),
                     location: if p.show_location {
                         p.location.clone()
@@ -915,8 +972,8 @@ impl DesktopApp {
                     sounds: p.sounds,
                     quiet_busy: p.quiet_sounds_busy,
                     save_history: p.save_history,
-                    audio_device: p.audio_device.clone(),
-                    mic_device: p.mic_device.clone(),
+                    audio_device: present(&p.audio_device, &self.ui.audio_devices),
+                    mic_device: present(&p.mic_device, &self.ui.audio_devices),
                     ring_device: p.ring_device.clone(),
                     location: if p.show_location {
                         p.location.clone()
@@ -1220,6 +1277,8 @@ impl DesktopApp {
         self.pump_session();
         self.notes_tick_seen(false);
         self.idle_tick();
+        self.keys_tick();
+        self.devices_tick();
         self.tray_tick(None);
         if self.worker_done {
             self.worker_done = false;
@@ -1372,6 +1431,8 @@ impl eframe::App for DesktopApp {
         self.notes_tick();
         self.spell_tick();
         self.idle_tick();
+        self.keys_tick();
+        self.devices_tick();
         self.tray_tick(Some(&ctx));
         if ctx.input(|i| i.viewport().close_requested()) && self.closes_to_tray() {
             // The window goes; main() keeps the session running behind the icon.
@@ -1614,6 +1675,8 @@ fn main() {
             started: std::time::Instant::now(),
             screenshot_after: args.screenshot_after,
             idle: None,
+            global_keys: None,
+            devices_rx: None,
             machine: commscraft_presence::MachineActivity::Active,
             idle_override: None,
             notifier: quiet_desktop.then_some(None),
@@ -2220,6 +2283,16 @@ fn effect_of(p: &commscraft_ui::app::Prefs) -> commscraft_video_effects::Effect 
     match p.video_effect {
         0 => Effect::Off,
         1 => Effect::Blur,
+        3 => {
+            let [skin, hair, style, shirt, backdrop] = p.avatar;
+            Effect::Avatar(commscraft_video_effects::avatar::Look {
+                skin,
+                hair,
+                style,
+                shirt,
+                backdrop,
+            })
+        }
         _ if p.video_background.is_empty() => Effect::Blur,
         _ => match load_background(std::path::Path::new(&p.video_background)) {
             Ok(b) => Effect::Replace(std::sync::Arc::new(b)),
@@ -2244,6 +2317,16 @@ fn apply_voice(p: &commscraft_ui::app::Prefs) {
         },
         gain_control: p.auto_gain,
     });
+}
+
+/// A chosen sound device while the desktop offers it, else the default (empty); an empty list
+/// (not known) keeps the choice.
+fn present(chosen: &str, devices: &[commscraft_ui::app::AudioDevice]) -> String {
+    if chosen.is_empty() || devices.is_empty() || devices.iter().any(|d| d.name == chosen) {
+        chosen.to_string()
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]
@@ -2281,5 +2364,40 @@ mod tests {
         let (w, h, rgba) = decode_png(ICON).unwrap();
         assert_eq!((w, h), (128, 128));
         assert_eq!(rgba.len(), 128 * 128 * 4);
+    }
+
+    #[test]
+    fn a_device_that_is_gone_means_the_default() {
+        use commscraft_ui::app::AudioDevice;
+        let d = |name: &str| AudioDevice {
+            name: name.into(),
+            label: name.into(),
+            playback: true,
+            capture: false,
+        };
+        let list = [d("pipewire:NODE=headset")];
+        assert_eq!(
+            super::present("pipewire:NODE=headset", &list),
+            "pipewire:NODE=headset"
+        );
+        assert_eq!(super::present("pipewire:NODE=usb", &list), "");
+        assert_eq!(super::present("", &list), "");
+        // An empty list (not known) keeps the choice.
+        assert_eq!(
+            super::present("pipewire:NODE=usb", &[]),
+            "pipewire:NODE=usb"
+        );
+    }
+
+    /// The avatar's colour swatches in the options are the drawing's colours (#249).
+    #[test]
+    fn avatar_palettes_agree() {
+        use commscraft_ui::theme::avatar as ui;
+        use commscraft_video_effects::avatar as drawn;
+        assert_eq!(ui::SKIN, drawn::SKIN);
+        assert_eq!(ui::HAIR, drawn::HAIR);
+        assert_eq!(ui::SHIRT, drawn::SHIRT);
+        assert_eq!(ui::BACKDROP, drawn::BACKDROP);
+        assert_eq!(ui::STYLES, drawn::STYLES);
     }
 }

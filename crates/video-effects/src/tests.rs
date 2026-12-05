@@ -209,3 +209,92 @@ fn bytes_round_as_before() {
         assert_eq!(to_byte(v), v.round().clamp(0.0, 255.0) as u8, "{v}");
     }
 }
+
+/// #249 phase 2: the avatar fills the picture, the mouth follows the voice, the look survives
+/// the settings, and the effect needs no camera picture (it replaces it whole).
+#[test]
+fn the_avatar_replaces_the_picture_and_talks() {
+    use crate::avatar::{render, render_rgb, set_voice_level, voice_level, Look};
+    let look = Look {
+        skin: 2,
+        hair: 1,
+        style: 1,
+        shirt: 0,
+        backdrop: 0,
+    };
+    assert_eq!(Look::from_text(&look.to_text()), look);
+    assert_eq!(
+        Look::from_text("99,x"),
+        Look {
+            skin: 99 % 6,
+            ..Look::default()
+        }
+    );
+    let quiet = render(look, 640, 480, 0.0, 1000);
+    let loud = render(look, 640, 480, 1.0, 1000);
+    assert_eq!(quiet.len(), 640 * 480 * 3 / 2);
+    assert_ne!(quiet, loud);
+    // Silence keeps the mouth shut; speech opens it; muted it stays shut.
+    set_voice_level(&[0; 320], false);
+    assert!(voice_level() < 0.05);
+    let speech: Vec<i16> = (0..320)
+        .map(|i| if i % 2 == 0 { 8000 } else { -8000 })
+        .collect();
+    set_voice_level(&speech, false);
+    assert!(voice_level() > 0.9);
+    set_voice_level(&speech, true);
+    assert_eq!(voice_level(), 0.0);
+    let mut e = Effects::with(Effect::Avatar(look));
+    let mut picture = vec![0u8; 640 * 480 * 3 / 2];
+    assert_eq!(e.apply(640, 480, &mut picture), Ok(true));
+    assert!(picture.iter().any(|b| *b != 0));
+    // For looking at the drawing: COMMSCRAFT_AVATAR_PNG=file.png
+    if let Some(path) = std::env::var_os("COMMSCRAFT_AVATAR_PNG") {
+        let mut all = Vec::new();
+        let looks = [
+            look,
+            Look {
+                skin: 0,
+                hair: 3,
+                style: 0,
+                shirt: 2,
+                backdrop: 1,
+            },
+            Look {
+                skin: 4,
+                hair: 0,
+                style: 2,
+                shirt: 1,
+                backdrop: 2,
+            },
+            Look {
+                skin: 5,
+                hair: 5,
+                style: 3,
+                shirt: 3,
+                backdrop: 4,
+            },
+        ];
+        for (i, l) in looks.iter().enumerate() {
+            all.push(render_rgb(
+                *l,
+                320,
+                240,
+                if i % 2 == 0 { 0.0 } else { 0.8 },
+                1000,
+            ));
+        }
+        let mut img = image::RgbImage::new(640, 480);
+        for (i, b) in all.iter().enumerate() {
+            let (ox, oy) = ((i % 2) as u32 * 320, (i / 2) as u32 * 240);
+            for y in 0..240u32 {
+                for x in 0..320u32 {
+                    let k = ((y * 320 + x) * 3) as usize;
+                    let px = [b.rgb[k], b.rgb[k + 1], b.rgb[k + 2]];
+                    img.put_pixel(ox + x, oy + y, image::Rgb(px));
+                }
+            }
+        }
+        img.save(path).unwrap();
+    }
+}

@@ -227,3 +227,18 @@ mod tests {
         }
     }
 }
+
+/// The avatar's palettes (#249), the same as the drawing's in `video-effects` (the desktop
+/// client's test compares them): skin tones, hair colours, shirts, backgrounds; and the number of
+/// hair styles.
+pub mod avatar {
+    pub const SKIN: [u32; 6] = [0xF6D7C3, 0xEAC09F, 0xD19F7A, 0xA9744F, 0x7C4F31, 0x4E3121];
+    pub const HAIR: [u32; 6] = [0x2B2420, 0x5A3A22, 0x9A6332, 0xD8B26A, 0xB24A2A, 0x9EA0A3];
+    pub const SHIRT: [u32; 6] = [0x2456B6, 0x2E7D5B, 0x8E3B7A, 0x3C3F44, 0xC0632B, 0xE7E2D9];
+    pub const BACKDROP: [u32; 5] = [0xDCE7F7, 0xE4F1E8, 0xF4E6EF, 0xE9E6DF, 0x3A4252];
+    pub const STYLES: usize = 4;
+
+    pub fn colour(c: u32) -> egui::Color32 {
+        super::hex(c)
+    }
+}

@@ -237,6 +237,12 @@ pub enum ToWorker {
     },
     /// How active the user is at keyboard and mouse.
     MachineActivity(pres::MachineActivity),
+    /// The speaker and microphone for calls changed without a settings change: a chosen device
+    /// was unplugged (empty: the default) or plugged in again (MCE-05).
+    AudioDevices {
+        audio_device: String,
+        mic_device: String,
+    },
     /// The personal note (empty: removed).
     SetNote(String),
     /// The members of a distribution group (address book).
@@ -2386,6 +2392,22 @@ impl Session {
 
     /// Asks the photo thread for the photos of the user and the contacts, once provisioning
     /// (the photo policy, the address book service) is known; the thread fetches each once.
+    /// The speaker and microphone for calls; running calls switch at once (MCE-05).
+    fn set_call_devices(&mut self, audio_device: String, mic_device: String) {
+        if audio_device == self.audio_device && mic_device == self.mic_device {
+            return;
+        }
+        self.audio_device = audio_device;
+        self.mic_device = mic_device;
+        let cfg = self.audio_config();
+        for h in self.media.values() {
+            let _ = h.tx.send(calls::ToMedia::Devices {
+                speaker: cfg.device.clone(),
+                microphone: cfg.capture_device.clone(),
+            });
+        }
+    }
+
     /// The audio device for calls: the user's choice if the adapter accepts it, else the
     /// default.
     fn audio_config(&self) -> commscraft_audio_alsa::Config {
@@ -2786,6 +2808,13 @@ impl Session {
                     },
                     t,
                 )
+            }
+            ToWorker::AudioDevices {
+                audio_device,
+                mic_device,
+            } => {
+                self.set_call_devices(audio_device, mic_device);
+                Vec::new()
             }
             ToWorker::MachineActivity(a) => {
                 trace_line(&format!("machine state: {a:?}"));
@@ -3319,8 +3348,7 @@ impl Session {
                 self.save_history = save_history;
                 self.block_strangers = block_strangers;
                 self.cues.set_device(ring_device);
-                self.audio_device = audio_device;
-                self.mic_device = mic_device;
+                self.set_call_devices(audio_device, mic_device);
                 self.v.camera = if camera.is_empty() {
                     crate::desktop::default_camera()
                 } else {

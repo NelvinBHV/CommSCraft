@@ -40,6 +40,7 @@ const SHORTCUTS_DE: &[&str] = &[
     "Strg+N  Neue Unterhaltung",
     "Strg+1 … 4  Chats, Kontakte, Anrufe, Meetings",
     "Enter  Senden · Umschalt+Enter  Zeilenumbruch",
+    "Strg+M  Anruf stumm/laut · Leertaste halten  Push-to-Talk (wenn eingeschaltet)",
     "Esc  Dialog oder Suche schließen",
     "Tab / Pfeiltasten  Fokus bewegen",
 ];
@@ -48,6 +49,7 @@ const SHORTCUTS_EN: &[&str] = &[
     "Ctrl+N  New conversation",
     "Ctrl+1 … 4  Chats, contacts, calls, meetings",
     "Enter  Send · Shift+Enter  New line",
+    "Ctrl+M  Mute or unmute the call · Hold space  Push-to-talk (when on)",
     "Esc  Close dialog or search",
     "Tab / arrow keys  Move focus",
 ];
@@ -247,7 +249,7 @@ texts! {
     opt_speaker: "Lautsprecher", "Speaker";
     opt_microphone: "Mikrofon", "Microphone";
     opt_ringer: "Klingeln", "Ringer";
-    audio_next_call: "Die Auswahl gilt nur für CommSCraft und ab dem nächsten Anruf; die Standardgeräte des Systems bleiben unverändert.", "The choice applies to CommSCraft only, from the next call on; the system's default devices stay as they are.";
+    audio_next_call: "Die Auswahl gilt nur für CommSCraft, auch sofort im laufenden Anruf (Lautsprecher und Mikrofon); die Standardgeräte des Systems bleiben unverändert.", "The choice applies to CommSCraft only, at once also in a running call (speaker and microphone); the system's default devices stay as they are.";
     audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
     opt_voice: "Sprachverbesserung", "Voice enhancement";
@@ -297,6 +299,18 @@ texts! {
     opt_background_off: "Wie er ist", "As it is";
     opt_background_blur: "Weichzeichnen", "Blur";
     opt_background_replace: "Durch ein Bild ersetzen", "Replace with a picture";
+    opt_avatar: "Avatar statt Kamera (die Kamera bleibt aus)", "Avatar instead of the camera (the camera stays off)";
+    opt_avatar_skin: "Hautton", "Skin";
+    opt_avatar_hair: "Haarfarbe", "Hair colour";
+    opt_avatar_style: "Frisur", "Hair style";
+    opt_avatar_shirt: "Oberteil", "Top";
+    opt_avatar_backdrop: "Hintergrund", "Background";
+    opt_avatar_short: "Kurz", "Short";
+    opt_avatar_long: "Lang", "Long";
+    opt_avatar_bun: "Dutt", "Bun";
+    opt_avatar_bald: "Ohne", "None";
+    opt_avatar_body: "Gezeichnet auf diesem Gerät und als normales Video gesendet; der Mund bewegt sich mit Ihrer Stimme (nie, wenn stummgeschaltet). Im Anruf steht „Avatar“ an Ihrem eigenen Bild.", "Drawn on this device and sent as ordinary video; the mouth moves with your voice (never while muted). In a call, \"Avatar\" is shown at your own picture.";
+    avatar_sent: "Avatar", "Avatar";
     opt_background_choose: "Bild wählen …", "Choose a picture …";
     opt_background_none: "Noch kein Bild gewählt", "No picture chosen yet";
     opt_background_body: "Wird nur auf diesem Gerät berechnet; die Vorschau zeigt, was gesendet wird. Schlägt der Effekt fehl, wird kein Kamerabild gesendet.", "Computed on this device only; the preview shows what is sent. If the effect fails, no camera picture is sent.";
@@ -307,6 +321,12 @@ texts! {
     opt_noise_moderate: "Mittel", "Moderate";
     opt_noise_high: "Stark", "High";
     opt_gain: "Lautstärke des Mikrofons automatisch angleichen", "Adjust the microphone level automatically";
+    opt_keys: "Tastenkürzel", "Shortcuts";
+    opt_push_to_talk: "Push-to-Talk: im Anruf stumm, sprechen nur bei gedrückter Leertaste", "Push-to-talk: muted in a call, speak only while the space bar is held";
+    opt_global_shortcuts: "Auch außerhalb des Fensters (Tastenkürzel des Desktops)", "Also outside the window (the desktop's shortcuts)";
+    opt_keys_body: "Strg+M schaltet den Anruf stumm oder wieder laut. Die Tastenkürzel des Desktops (vorgeschlagen Strg+Umschalt+M und Strg+Umschalt+Leertaste) bestätigt und ändert man im Dialog des Desktops; nicht jeder Desktop bietet sie an.", "Ctrl+M mutes or unmutes the call. The desktop's shortcuts (proposed Ctrl+Shift+M and Ctrl+Shift+Space) are confirmed and changed in the desktop's own dialog; not every desktop offers them.";
+    key_mute: "CommSCraft: Anruf stumm/laut", "CommSCraft: mute or unmute the call";
+    key_talk: "CommSCraft: Push-to-Talk (halten)", "CommSCraft: push-to-talk (hold)";
     opt_voice_body: "Wird nur auf diesem Gerät berechnet und gilt sofort, auch im laufenden Anruf.", "Computed on this device only; applies at once, also in a running call.";
     opt_autostart: "Beim Anmelden am Computer starten", "Start when I log on to the computer";
     opt_away_group: "Abwesende, Offline- und unbekannte Kontakte gesondert gruppieren", "Group away, offline and unknown contacts separately";

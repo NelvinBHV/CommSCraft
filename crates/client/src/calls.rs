@@ -43,6 +43,13 @@ pub enum ToMedia {
     /// Record what is heard, with the microphone mixed in, into a WAV file (`recording`) –
     /// a meeting's audio; `false` stops it.
     Record(bool),
+    /// Other devices during the call (MCE-05): the speaker's and the microphone's ALSA names
+    /// (the adapter's checked [`alsa::Config`] fields); both device threads open again, the
+    /// media goes on.
+    Devices {
+        speaker: String,
+        microphone: String,
+    },
     Stop,
 }
 
@@ -252,11 +259,7 @@ fn run(
     // (SD-50/SD-51); then ICE starts again with the answer instead of ending the call.
     let mut early_failed = false;
     let mut recorder: Option<crate::recording::Recorder> = None;
-    let stop = Arc::new(AtomicBool::new(false));
-    let (cap_tx, cap_rx) = mpsc::sync_channel::<Vec<i16>>(8);
-    let (play_tx, play_rx) = mpsc::sync_channel::<Vec<i16>>(8);
-    spawn_capture(device.clone(), cap_tx, stop.clone(), events.clone(), id);
-    spawn_playback(device, play_rx, stop.clone(), events.clone(), id);
+    let (mut stop, mut cap_rx, mut play_tx) = start_devices(&device, &events, id);
 
     let mut playout_clock = FrameClock::new(now_ms(), 20);
     let mut final_sent = false;
@@ -330,6 +333,25 @@ fn run(
                 }
             }
             Ok(ToMedia::Record(true)) => {}
+            Ok(ToMedia::Devices {
+                speaker,
+                microphone,
+            }) => {
+                let next = alsa::Config {
+                    device: speaker,
+                    capture_device: microphone,
+                    ..device.clone()
+                };
+                if next.validate().is_ok()
+                    && (next.device != device.device
+                        || next.capture_device != device.capture_device)
+                {
+                    // The old device threads end and close their devices; new ones open.
+                    stop.store(true, Ordering::Relaxed);
+                    device = next;
+                    (stop, cap_rx, play_tx) = start_devices(&device, &events, id);
+                }
+            }
             Ok(ToMedia::Hold { hold, music }) => {
                 held = hold;
                 hold_media.set_hold(hold, music.as_ref(), rate);
@@ -377,6 +399,8 @@ fn run(
         }
         while let Ok(mut frame) = cap_rx.try_recv() {
             voice.capture(&mut frame);
+            // The avatar's mouth follows the own voice (#249), never while muted or on hold.
+            commscraft_video_effects::avatar::set_voice_level(&frame, muted || held);
             if !muted && !held {
                 own_captions.feed(&frame, rate);
             }
@@ -568,6 +592,20 @@ fn spawn_capture(
             std::thread::sleep(Duration::from_millis(2));
         }
     });
+}
+
+/// The two device threads (microphone, speaker) for a call, with their stop flag and queues.
+fn start_devices(
+    device: &alsa::Config,
+    events: &Sender<FromMedia>,
+    id: u32,
+) -> (Arc<AtomicBool>, Receiver<Vec<i16>>, SyncSender<Vec<i16>>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (cap_tx, cap_rx) = mpsc::sync_channel::<Vec<i16>>(8);
+    let (play_tx, play_rx) = mpsc::sync_channel::<Vec<i16>>(8);
+    spawn_capture(device.clone(), cap_tx, stop.clone(), events.clone(), id);
+    spawn_playback(device.clone(), play_rx, stop.clone(), events.clone(), id);
+    (stop, cap_rx, play_tx)
 }
 
 /// One frame of silence for the device's rate and packet time (`rate × frame_ms / 1000`

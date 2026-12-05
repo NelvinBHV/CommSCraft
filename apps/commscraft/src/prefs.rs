@@ -131,6 +131,8 @@ pub fn parse(text: &str) -> Prefs {
                 }
             }
             "auto_gain" => p.auto_gain = v == "true",
+            "push_to_talk" => p.push_to_talk = v == "true",
+            "global_shortcuts" => p.global_shortcuts = v == "true",
             "captions" => p.captions = v == "true",
             "captions_translate" => {
                 if let Ok(n) = v.parse::<u8>() {
@@ -148,6 +150,18 @@ pub fn parse(text: &str) -> Prefs {
                 }
             }
             // A local file the user chose; bounded, no control characters.
+            "avatar" => {
+                let n: Vec<u8> = v
+                    .split(',')
+                    .map(|x| x.trim().parse().unwrap_or(0))
+                    .collect();
+                let max = [6u8, 6, 4, 6, 5];
+                for (i, m) in max.iter().enumerate() {
+                    if let (Some(slot), Some(x)) = (p.avatar.get_mut(i), n.get(i)) {
+                        *slot = x % m;
+                    }
+                }
+            }
             "video_background" if v.len() <= 4096 && !v.chars().any(char::is_control) => {
                 p.video_background = v.to_string();
             }
@@ -255,6 +269,10 @@ pub fn format(p: &Prefs) -> String {
         "captions_translate={}\n",
         p.captions_translate.min(2)
     ));
+    out.push_str(&format!(
+        "avatar={}\n",
+        p.avatar.map(|x| x.to_string()).join(",")
+    ));
     if !p.video_background.is_empty() && !p.video_background.chars().any(char::is_control) {
         out.push_str(&format!("video_background={}\n", p.video_background));
     }
@@ -282,6 +300,8 @@ pub fn format(p: &Prefs) -> String {
         ("dnd_while_sharing", p.dnd_while_sharing),
         ("echo_cancellation", p.echo_cancellation),
         ("auto_gain", p.auto_gain),
+        ("push_to_talk", p.push_to_talk),
+        ("global_shortcuts", p.global_shortcuts),
         ("captions", p.captions),
         ("block_strangers", p.block_strangers),
         ("show_my_picture", p.show_my_picture),
@@ -500,7 +520,10 @@ mod tests {
         p.echo_cancellation = false;
         p.noise_suppression = 2;
         p.auto_gain = true;
+        p.push_to_talk = true;
+        p.global_shortcuts = true;
         p.video_effect = 2;
+        p.avatar = [4, 3, 2, 1, 0];
         p.captions = true;
         p.models_seen = 1;
         p.captions_translate = 1;

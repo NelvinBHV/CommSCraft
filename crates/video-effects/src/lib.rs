@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 
 use tract_onnx::prelude::*;
 
+pub mod avatar;
+
 /// The model, bundled (462 338 bytes; `ATTRIBUTION.md`).
 const MODEL: &[u8] = include_bytes!("../../../assets/models/selfie_segmentation_landscape.onnx");
 /// The model's input size.
@@ -36,11 +38,17 @@ pub enum Effect {
     Blur,
     /// The background replaced by this picture (I420 at the camera's size, scaled on first use).
     Replace(Arc<Background>),
+    /// A drawn avatar instead of the camera picture (#249, second phase): no camera is used.
+    Avatar(avatar::Look),
 }
 
 impl Effect {
     pub fn is_on(&self) -> bool {
         !matches!(self, Effect::Off)
+    }
+
+    pub fn is_avatar(&self) -> bool {
+        matches!(self, Effect::Avatar(_))
     }
 }
 
@@ -150,6 +158,8 @@ pub struct Effects {
     mask: Vec<f32>,
     /// The background scaled to the picture (I420), for `Replace`.
     scaled: Option<(u32, u32, Vec<u8>)>,
+    /// When these effects began (the avatar's motion).
+    started: std::time::Instant,
 }
 
 fn load_plan() -> Result<Plan, Error> {
@@ -194,10 +204,17 @@ impl Effects {
             plan: None,
             mask: Vec::new(),
             scaled: None,
+            started: std::time::Instant::now(),
         }
     }
 
     pub fn effect(&self) -> &Effect {
+        &self.effect
+    }
+
+    /// The effect now (following the setting), e.g. whether an avatar replaces the camera.
+    pub fn current(&mut self) -> &Effect {
+        self.follow();
         &self.effect
     }
 
@@ -235,12 +252,21 @@ impl Effects {
         {
             return Err(Error::Picture);
         }
+        if let Effect::Avatar(look) = self.effect {
+            let t = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(0);
+            let drawn = avatar::render(look, width, height, avatar::voice_level(), t);
+            if drawn.len() != data.len() {
+                return Err(Error::Picture);
+            }
+            data.copy_from_slice(&drawn);
+            return Ok(true);
+        }
         if self.plan.is_none() {
             self.plan = Some(load_plan()?);
         }
         let mask = self.segment(width, height, data)?;
         match self.effect.clone() {
-            Effect::Off => {}
+            Effect::Off | Effect::Avatar(_) => {}
             Effect::Blur => blur_background(width, height, data, &mask),
             Effect::Replace(bg) => {
                 if self

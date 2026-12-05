@@ -77,6 +77,32 @@ fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), S
 /// The sound devices for the options: PipeWire's devices by the names the desktop shows, each
 /// reached as `pipewire:NODE=…` (only CommSCraft's stream goes there); without PipeWire the
 /// devices ALSA names.
+/// The sound devices read again every [`DEVICES_EVERY`] seconds in a thread of its own; a
+/// changed list goes through the channel (the thread ends with its receiver).
+pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<AudioDevice>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("sound-devices".into())
+        .spawn(move || {
+            let mut last = sound_devices();
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(DEVICES_EVERY));
+                let now = sound_devices();
+                if now != last {
+                    if tx.send(now.clone()).is_err() {
+                        break;
+                    }
+                    repaint();
+                    last = now;
+                }
+            }
+        });
+    rx
+}
+
+/// Seconds between two readings of the sound devices.
+const DEVICES_EVERY: u64 = 5;
+
 pub fn sound_devices() -> Vec<AudioDevice> {
     use commscraft_audio_devices::Kind;
     match commscraft_audio_devices::list() {

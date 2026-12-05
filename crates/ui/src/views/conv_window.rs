@@ -2124,6 +2124,20 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
             egui::Stroke::new(1.0, light),
             egui::StrokeKind::Outside,
         );
+        // Said clearly when the avatar goes out instead of the camera (#249).
+        if app.prefs.video_effect == 3 {
+            let at = shown.left_top() + egui::vec2(4.0, 4.0);
+            let galley = ui.painter().layout_no_wrap(
+                app.t.avatar_sent.to_string(),
+                egui::FontId::proportional(theme::text::SMALL),
+                egui::Color32::WHITE,
+            );
+            let back = egui::Rect::from_min_size(at, galley.size() + egui::vec2(8.0, 2.0));
+            ui.painter()
+                .rect_filled(back, 3.0, egui::Color32::from_black_alpha(160));
+            ui.painter()
+                .galley(at + egui::vec2(4.0, 1.0), galley, egui::Color32::WHITE);
+        }
     }
     ui.horizontal_centered(|ui| stage_controls(app, ui, pal, call, connected, &caps));
 }
