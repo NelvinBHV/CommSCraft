@@ -51,10 +51,10 @@ pub struct Encoder {
 }
 
 /// The initializers of the file, by name, with their shapes.
-struct Weights {
-    tensors: HashMap<String, (Vec<usize>, Vec<f32>)>,
+pub(crate) struct Weights {
+    pub(crate) tensors: HashMap<String, (Vec<usize>, Vec<f32>)>,
     /// node name -> the initializer of its second input (matrix products).
-    matmul: HashMap<String, String>,
+    pub(crate) matmul: HashMap<String, String>,
 }
 
 fn values(t: &pb::TensorProto) -> Result<Vec<f32>, Error> {
@@ -78,7 +78,7 @@ fn values(t: &pb::TensorProto) -> Result<Vec<f32>, Error> {
 
 impl Weights {
     /// The width of a 1-D tensor.
-    fn len_of(&self, name: &str) -> Result<usize, Error> {
+    pub(crate) fn len_of(&self, name: &str) -> Result<usize, Error> {
         match self.tensors.get(name).map(|(d, _)| d.as_slice()) {
             Some([n]) => Ok(*n),
             _ => Err(Error::Model(format!("no {name}"))),
@@ -86,14 +86,14 @@ impl Weights {
     }
 
     /// The rows and columns of a 2-D tensor.
-    fn dims2(&self, name: &str) -> Result<(usize, usize), Error> {
+    pub(crate) fn dims2(&self, name: &str) -> Result<(usize, usize), Error> {
         match self.tensors.get(name).map(|(d, _)| d.as_slice()) {
             Some([r, c]) => Ok((*r, *c)),
             _ => Err(Error::Model(format!("no {name}"))),
         }
     }
 
-    fn read(path: &Path) -> Result<Weights, Error> {
+    pub(crate) fn read(path: &Path) -> Result<Weights, Error> {
         let model = tract_onnx::onnx()
             .proto_model_for_path(path)
             .map_err(|e| Error::Model(e.to_string()))?;
@@ -120,7 +120,7 @@ impl Weights {
         Ok(Weights { tensors, matmul })
     }
 
-    fn get(&self, name: &str, shape: &[usize]) -> Result<&[f32], Error> {
+    pub(crate) fn get(&self, name: &str, shape: &[usize]) -> Result<&[f32], Error> {
         let (dims, v) = self
             .tensors
             .get(name)
@@ -134,7 +134,7 @@ impl Weights {
     }
 
     /// The weight of a matrix product, by the node that uses it.
-    fn product(&self, node: &str, shape: &[usize]) -> Result<&[f32], Error> {
+    pub(crate) fn product(&self, node: &str, shape: &[usize]) -> Result<&[f32], Error> {
         let init = self
             .matmul
             .get(node)
@@ -618,7 +618,7 @@ impl Decoder {
         let scale = 1.0 / (HEAD as f32).sqrt();
         let g = &self.gpu;
         let mut r = g.run();
-        r.embed(&self.embed, token, &self.pos, pos, &self.x, du);
+        r.embed(&self.embed, token, &self.pos, pos, &self.x, 0, du, 1.0);
         let row = |n: u32, k: u32, flags: u32| Params {
             n,
             k,

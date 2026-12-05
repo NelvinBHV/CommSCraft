@@ -105,6 +105,8 @@ struct Models {
     gpu: Option<commscraft_gpu_select::Gpu>,
     /// The GPU was chosen automatically: compare it with the CPU first.
     automatic: bool,
+    /// The opened GPU, shared by captions and translation (opened on first use).
+    device: Option<Result<std::sync::Arc<commscraft_gpu_infer::Gpu>, String>>,
 }
 
 /// The GPU the models compute on and whether it was chosen automatically:
@@ -135,6 +137,19 @@ impl commscraft_captions::Encode for GpuEncoder {
     }
 }
 
+/// The translation model on the GPU.
+struct GpuTranslator(commscraft_gpu_infer::marian::Translator);
+
+impl commscraft_translate::Compute for GpuTranslator {
+    fn begin(&mut self, tokens: &[u32]) -> Result<(), String> {
+        self.0.begin(tokens).map_err(|e| e.to_string())
+    }
+
+    fn next(&mut self, token: u32) -> Result<Vec<f32>, String> {
+        self.0.next(token).map_err(|e| e.to_string())
+    }
+}
+
 /// The Whisper decoder on the GPU.
 struct GpuDecoder(commscraft_gpu_infer::whisper::Decoder);
 
@@ -158,12 +173,9 @@ const MAX_ENCODER_ROWS: usize = 1500;
 /// Loads encoder and decoder onto the chosen GPU (one device for both); why not, when it
 /// cannot (tract is used then).
 fn gpu_whisper(
-    gpu: &commscraft_gpu_select::Gpu,
+    device: std::sync::Arc<commscraft_gpu_infer::Gpu>,
     dir: &std::path::Path,
 ) -> Result<(GpuEncoder, GpuDecoder), String> {
-    let device = std::sync::Arc::new(
-        commscraft_gpu_infer::Gpu::open(gpu.pci_address().as_deref()).map_err(|e| e.to_string())?,
-    );
     let name = device.name.clone();
     let encoder = commscraft_gpu_infer::whisper::Encoder::load(
         device.clone(),
@@ -183,6 +195,17 @@ fn gpu_whisper(
 }
 
 impl Models {
+    /// The chosen GPU, opened once for captions and translation; none: tract on the CPU.
+    fn device(&mut self) -> Option<Result<std::sync::Arc<commscraft_gpu_infer::Gpu>, String>> {
+        let gpu = self.gpu.as_ref()?;
+        let opened = self.device.get_or_insert_with(|| {
+            commscraft_gpu_infer::Gpu::open(gpu.pci_address().as_deref())
+                .map(std::sync::Arc::new)
+                .map_err(|e| e.to_string())
+        });
+        Some(opened.clone())
+    }
+
     fn whisper(&mut self) -> Result<&mut Transcriber, String> {
         if self.whisper.is_none() {
             let dir = model_dir().ok_or("no data directory")?;
@@ -197,14 +220,14 @@ impl Models {
                 } else {
                     crate::models::verify("whisper")
                 };
-                let gpu = self.gpu.clone();
+                let device = self.device();
                 let automatic = self.automatic;
                 checked
                     .and_then(|()| {
                         Transcriber::load(&dir, self.language.as_deref()).map_err(|e| e.to_string())
                     })
                     .map(|mut t| {
-                        match gpu.as_ref().map(|g| gpu_whisper(g, &dir)) {
+                        match device.map(|d| d.and_then(|d| gpu_whisper(d, &dir))) {
                             Some(Ok((e, d))) => {
                                 t.use_encoder(Box::new(e));
                                 t.use_decoder(Box::new(d));
@@ -238,6 +261,12 @@ impl Models {
             return text;
         }
         let pair = format!("{from}-{to}");
+        let device = if self.translators.contains_key(&pair) {
+            None
+        } else {
+            self.device()
+        };
+        let automatic = self.automatic;
         let t = self.translators.entry(pair.clone()).or_insert_with(|| {
             let dir = crate::models::root()
                 .map(|r| r.join(format!("opus-mt-{pair}")))
@@ -247,15 +276,55 @@ impl Models {
                     "no translation model {from} to {to} (set it up in the setup assistant)"
                 ));
             }
-            crate::models::verify(&format!("opus-mt-{pair}")).and_then(|()| {
-                commscraft_translate::Translator::load(&dir).map_err(|e| e.to_string())
-            })
+            crate::models::verify(&format!("opus-mt-{pair}"))
+                .and_then(|()| {
+                    commscraft_translate::Translator::load(&dir).map_err(|e| e.to_string())
+                })
+                .map(|mut t| {
+                    match device.map(|d| {
+                        d.and_then(|d| {
+                            let name = d.name.clone();
+                            commscraft_gpu_infer::marian::Translator::load(d, &dir)
+                                .map(|g| (g, name))
+                                .map_err(|e| e.to_string())
+                        })
+                    }) {
+                        Some(Ok((g, name))) => {
+                            t.use_gpu(Box::new(GpuTranslator(g)));
+                            if automatic {
+                                t.calibrate();
+                            }
+                            if verbose() {
+                                eprintln!("translation {pair}: computes on {name}");
+                            }
+                        }
+                        Some(Err(e)) if verbose() => {
+                            eprintln!("translation {pair}: on the CPU ({e})");
+                        }
+                        _ => {}
+                    }
+                    t
+                })
         });
         match t {
-            Ok(t) => match t.translate(&text) {
-                Ok(tr) if !tr.is_empty() => format!("{text}\n» {tr}"),
-                _ => text,
-            },
+            Ok(t) => {
+                let started = std::time::Instant::now();
+                let done = t.translate(&text);
+                if verbose() {
+                    if let Some(choice) = t.choice() {
+                        eprintln!("translation: {choice}");
+                    }
+                    eprintln!("translation: {} ms", started.elapsed().as_millis());
+                } else if let Some(choice) = t.choice() {
+                    if choice.contains("GPU:") {
+                        eprintln!("translation: the GPU failed, {choice}");
+                    }
+                }
+                match done {
+                    Ok(tr) if !tr.is_empty() => format!("{text}\n» {tr}"),
+                    _ => text,
+                }
+            }
             Err(e) => format!("{text}\n» ({e})"),
         }
     }
@@ -275,6 +344,7 @@ fn work(
         translators: HashMap::new(),
         gpu,
         automatic,
+        device: None,
     };
     let mut streams: HashMap<u8, Segmenter> = HashMap::new();
     // Streams that ended: their queued audio is dropped (stream numbers are not used again

@@ -178,6 +178,26 @@ fn norm_softmax_gelu_add() {
     close(&g.read(&ge, rows * width).unwrap(), &want_ge, 1e-5);
 }
 
+/// Swish (Marian's activation) and the scaled embedding row written at an offset.
+#[test]
+fn swish_and_scaled_embedding() {
+    let Some(g) = gpu() else { return };
+    let x = data(700, 3);
+    let sw = g.upload(&x).unwrap();
+    let (table, pos) = (data(4 * 8, 4), data(3 * 8, 5));
+    let (gt, gp) = (g.upload(&table).unwrap(), g.upload(&pos).unwrap());
+    let out = g.zeros(2 * 8).unwrap();
+    let mut r = g.run();
+    r.swish(&sw, 700);
+    r.embed(&gt, 2, &gp, 1, &out, 1, 8, 2.5);
+    r.submit().unwrap();
+    let want: Vec<f32> = x.iter().map(|v| v / (1.0 + (-v).exp())).collect();
+    close(&g.read(&sw, 700).unwrap(), &want, 1e-5);
+    let mut want = vec![0f32; 8];
+    want.extend((0..8).map(|i| 2.5 * table[16 + i] + pos[8 + i]));
+    close(&g.read(&out, 16).unwrap(), &want, 1e-6);
+}
+
 /// erf by its series (|x| ≤ 1 here), as the reference.
 fn libm_erf(x: f32) -> f32 {
     let x = f64::from(x);
@@ -446,4 +466,112 @@ fn learn_syscalls() {
             commscraft_seccomp::apply_program(&p).unwrap();
         }
     }
+}
+
+/// The translation model (OPUS-MT) on the GPU gives the logits of the ONNX files run by tract:
+/// encoder, then the decoder on three tokens. `COMMSCRAFT_MT_TEST_DIR` (default: the installed
+/// German–English model). Needs a GPU and the model: run with `--ignored`.
+#[test]
+#[ignore]
+fn translator_matches_tract() {
+    use tract_onnx::prelude::*;
+    learn_syscalls();
+    let dir = std::env::var_os("COMMSCRAFT_MT_TEST_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| {
+                std::path::PathBuf::from(h).join(".local/share/CommSCraft/models/opus-mt-de-en")
+            })
+        })
+        .unwrap();
+    let Some(g) = gpu() else { return };
+    let t = std::time::Instant::now();
+    let mut tr = marian::Translator::load(std::sync::Arc::new(g), &dir).unwrap();
+    eprintln!("load: {} ms", t.elapsed().as_millis());
+    let vocab = tr.vocab();
+    let pad = (vocab - 1) as i64;
+    let input: Vec<i64> = vec![1530, 23, 2310, 9, 88, 4021, 3, 0];
+    let out_tokens: Vec<i64> = vec![pad, 214, 32];
+    let n = input.len();
+    let t = std::time::Instant::now();
+    tr.begin(&input.iter().map(|&t| t as u32).collect::<Vec<_>>())
+        .unwrap();
+    let got: Vec<Vec<f32>> = out_tokens
+        .iter()
+        .map(|&t| tr.next(t as u32).unwrap())
+        .collect();
+    eprintln!("GPU: {} ms", t.elapsed().as_millis());
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        tr.next(500).unwrap();
+    }
+    eprintln!(
+        "GPU decoder step: {:.1} ms",
+        t.elapsed().as_secs_f64() * 1e3 / 20.0
+    );
+    let plan = |file: &str, facts: Vec<InferenceFact>| {
+        let mut m = tract_onnx::onnx()
+            .with_ignore_output_shapes(true)
+            .with_ignore_value_info(true)
+            .model_for_path(dir.join(file))
+            .unwrap();
+        for (i, f) in facts.into_iter().enumerate() {
+            m = m.with_input_fact(i, f).unwrap();
+        }
+        m.into_optimized().unwrap().into_runnable().unwrap()
+    };
+    let ids: Tensor = tract_ndarray::Array2::from_shape_vec((1, n), input.clone())
+        .unwrap()
+        .into();
+    let mask: Tensor = tract_ndarray::Array2::<i64>::ones((1, n)).into();
+    let enc = plan(
+        "encoder_model.onnx",
+        vec![i64::fact([1, n]).into(), i64::fact([1, n]).into()],
+    );
+    let states = enc
+        .run(tvec!(ids.into(), mask.clone().into()))
+        .unwrap()
+        .remove(0);
+    let width = states.shape()[2];
+    let dec = plan(
+        "decoder_model.onnx",
+        vec![
+            i64::fact([1, n]).into(),
+            i64::fact([1, out_tokens.len()]).into(),
+            f32::fact([1, n, width]).into(),
+        ],
+    );
+    let toks: Tensor = tract_ndarray::Array2::from_shape_vec((1, 3), out_tokens.clone())
+        .unwrap()
+        .into();
+    let out = dec.run(tvec!(mask.into(), toks.into(), states)).unwrap();
+    let logits = out[0].to_plain_array_view::<f32>().unwrap();
+    let argmax = |v: &[f32]| {
+        v.iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|x| x.0)
+    };
+    let mut worst = 0f32;
+    for (pos, g) in got.iter().enumerate() {
+        let want: Vec<f32> = logits
+            .iter()
+            .skip(pos * vocab)
+            .take(vocab)
+            .copied()
+            .collect();
+        let diff = g
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        eprintln!(
+            "position {pos}: largest difference {diff}, best {:?} / {:?}",
+            argmax(g),
+            argmax(&want)
+        );
+        assert_eq!(argmax(g), argmax(&want));
+        worst = worst.max(diff);
+    }
+    assert!(worst < 2e-2, "{worst}");
 }

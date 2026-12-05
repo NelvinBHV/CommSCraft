@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (system call allow lists, issue #315)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (translation on the GPU)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -133,7 +133,7 @@ This page lists the rules every crate follows and how each is enforced. The gene
   directory, no TCP; of the devices only the one GPU chosen for the models – its render node,
   with NVIDIA's proprietary driver also its `/dev/nvidia*` files – and none without a GPU) and
   the seccomp allow list of the GPU helpers (no socket, no program), fail closed like the video helpers. On the GPU
-  (`gpu-infer`) the weights are taken from the ONNX file only with the shapes the model
+  (`gpu-infer`, captions and translation) the weights are taken from the ONNX files only with the shapes the model
   requires, every buffer is bounded (1 GiB), every input length is checked before a kernel runs,
   and a wgpu validation or device error is returned (the captions then go on with tract) instead
   of ending the process. It gets audio as numbered streams over a `commscraft-helper-ipc` channel and
