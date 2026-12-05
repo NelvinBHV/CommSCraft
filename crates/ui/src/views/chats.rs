@@ -718,7 +718,16 @@ fn composer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
         app.state.capabilities.chat.clone()
     };
     let can_send = open && chat_gate.usable();
-    let file_gate = app.state.capabilities.file_transfer.clone();
+    // Files go to one person (1:1, as in the Windows client), not to groups or rooms.
+    let one_peer = app
+        .state
+        .conversation(key)
+        .is_some_and(|c| c.peer.is_some() && c.room.is_none());
+    let file_gate = if one_peer {
+        app.state.capabilities.file_transfer.clone()
+    } else {
+        crate::model::Gate::Unavailable(crate::model::Reason::NotImplemented)
+    };
     let rich_gate = app.state.capabilities.rich_text.clone();
     egui::Panel::bottom(("composer", key.0))
         .exact_size(108.0)
@@ -897,9 +906,13 @@ fn composer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                             widgets::gated(ui, t.formatting, &rich_gate, t, pal, |ui, l, en| {
                                 symbol(ui, crate::views::icons::Icon::Type, l, en)
                             });
-                            widgets::gated(ui, t.attach, &file_gate, t, pal, |ui, l, en| {
-                                symbol(ui, crate::views::icons::Icon::Paperclip, l, en)
-                            });
+                            let attach =
+                                widgets::gated(ui, t.attach, &file_gate, t, pal, |ui, l, en| {
+                                    symbol(ui, crate::views::icons::Icon::Paperclip, l, en)
+                                });
+                            if attach.is_some_and(|r| r.clicked()) {
+                                app.emit(UiIntent::SendFile { key });
+                            }
                         });
                     });
                 });

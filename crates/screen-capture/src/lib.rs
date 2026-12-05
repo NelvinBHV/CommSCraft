@@ -616,6 +616,24 @@ pub fn choose_picture(title: &str) -> Option<std::path::PathBuf> {
     })
 }
 
+/// Any one file through the desktop portal's file chooser (sending a file); `None` when the
+/// user cancels or the portal is missing.
+pub fn choose_file(title: &str) -> Option<std::path::PathBuf> {
+    use ashpd::desktop::file_chooser::SelectedFiles;
+    futures_lite::future::block_on(async {
+        let files = SelectedFiles::open_file()
+            .title(title)
+            .modal(true)
+            .multiple(false)
+            .send()
+            .await
+            .ok()?
+            .response()
+            .ok()?;
+        file_path(files.uris().first()?.as_str())
+    })
+}
+
 /// The local path of a `file://` URI (RFC 8089: an empty host or `localhost`), percent-decoded
 /// (RFC 3986 §2.1); `None` for other schemes, other hosts or a malformed escape.
 pub fn file_path(uri: &str) -> Option<std::path::PathBuf> {

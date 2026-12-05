@@ -6,7 +6,7 @@
 //! `search TEXT` ·
 //! `send TEXT` (to the selected conversation) · `group sip:ADDRESS` · `accept [N]` (the first invitation, or invitation N from 0) ·
 //! `call sip:ADDRESS` · `videocall sip:ADDRESS` · `transfer sip:ADDRESS` · `answer` · `answervideo` ·
-//! `viewscreen` · `urgent on|off` · `location [TEXT]` · `style [bold] [italic] [underline] [RRGGBB]` · `options [PAGE]` · `impane on|off` (the IM pane beside a call's stage) · `share [window]` (the desktop's dialog still asks) · `hangup` · `addvideo` · `audioonly` · `hold` · `resume` · `mute` · `unmute` ·
+//! `viewscreen` · `sendfile PATH` (to the selected conversation, the file the dialog would pick) · `acceptfile` · `declinefile` (the newest offered file) · `urgent on|off` · `location [TEXT]` · `style [bold] [italic] [underline] [RRGGBB]` · `options [PAGE]` · `impane on|off` (the IM pane beside a call's stage) · `share [window]` (the desktop's dialog still asks) · `hangup` · `addvideo` · `audioonly` · `hold` · `resume` · `mute` · `unmute` ·
 //! `content` · `vote CONTENT CHOICE` · `draw CONTENT pen|highlighter|line X,Y X,Y …` ·
 //! `draw CONTENT text X,Y TEXT` · `draw CONTENT erase ID` · `draw CONTENT clear` (on a whiteboard) ·
 //! `newboard [TITLE]` · `newpoll QUESTION | CHOICE | CHOICE …` (new meeting content) ·
@@ -126,6 +126,38 @@ pub fn run(app: &mut DesktopApp, line: &str) {
             // The chat button on a call's stage: `impane on|off`.
             if let Some(key) = app.ui.selected_conversation() {
                 app.ui.set_im_pane(key, arg != "off");
+            }
+        }
+        "sendfile" => {
+            // As Present → send a file in the selected conversation, with the file the user
+            // would pick in the desktop's dialog.
+            let peer = app
+                .ui
+                .selected_conversation()
+                .and_then(|k| app.ui.state.conversation(k))
+                .and_then(|c| c.peer.clone());
+            if let (Some(to), Some(w)) = (peer, app.worker.as_ref()) {
+                let _ = w.sender().try_send(crate::session::ToWorker::SendFile {
+                    to,
+                    path: PathBuf::from(arg),
+                });
+            }
+        }
+        "acceptfile" | "declinefile" => {
+            // The Accept or Decline button of the newest offered file.
+            if let Some(f) = app
+                .ui
+                .state
+                .files
+                .iter()
+                .rev()
+                .find(|f| f.state == commscraft_ui::model::FileState::Offered)
+            {
+                let id = f.id;
+                app.handle(UiIntent::FileDecision {
+                    id,
+                    accept: cmd == "acceptfile",
+                });
             }
         }
         "share" => {

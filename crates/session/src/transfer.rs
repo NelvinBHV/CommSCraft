@@ -460,6 +460,7 @@ impl<R: Random> Engine<R> {
                 screen: false,
                 rdp: false,
                 share: false,
+                file: None,
             },
             now,
             out,

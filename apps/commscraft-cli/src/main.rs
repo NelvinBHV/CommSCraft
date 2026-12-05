@@ -27,7 +27,7 @@ macro_rules! eprint {
 }
 
 mod term;
-use commscraft_client::{meeting_content, rdp_call, video_call, video_window};
+use commscraft_client::{file_call, meeting_content, rdp_call, video_call, video_window};
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -65,7 +65,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -1420,6 +1420,15 @@ fn interactive(
     // Function 43 over RDP: calls offering only RDP (a shared window), the viewer of each call
     // being viewed, and the viewers waiting for their data stream (id → call).
     let (rdp_tx, rdp_rx) = mpsc::channel::<rdp_call::FromRdp>();
+    // Sending and receiving files: the transfer threads (by their ID), the call of each, the
+    // transfer of each call, the sends waiting for their data stream, the last progress shown.
+    let (file_tx, file_rx) = mpsc::channel::<file_call::FromFile>();
+    let mut file_handles: BTreeMap<u32, file_call::FileHandle> = BTreeMap::new();
+    let mut file_call_of: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut file_of_call: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut pending_file_send: BTreeMap<u32, (String, commscraft_session::ft::FileInfo)> =
+        BTreeMap::new();
+    let mut file_shown: BTreeMap<u32, u64> = BTreeMap::new();
     // Function 44: the content connection of each meeting (whiteboard, slides, polls).
     let (content_tx, content_rx) = mpsc::channel::<meeting_content::FromContent>();
     let mut content_handles: BTreeMap<u32, meeting_content::ContentHandle> = BTreeMap::new();
@@ -1654,6 +1663,60 @@ fn interactive(
                             });
                         }
                     }
+                    E::IncomingFile {
+                        call,
+                        from,
+                        file,
+                        request,
+                    } => {
+                        // The data stream is answered at once (as the Windows client does); the
+                        // user decides with /acceptfile or /declinefile.
+                        let id = next_media;
+                        next_media = next_media.wrapping_add(1).max(1);
+                        let dir =
+                            file_call::download_folder().unwrap_or_else(|| PathBuf::from("."));
+                        println!(
+                            "* call {call}: {from} sends the file \"{}\" ({} bytes) – /acceptfile {call} or /declinefile {call}",
+                            file_call::safe_name(&file.name),
+                            file.size
+                        );
+                        file_handles.insert(
+                            id,
+                            file_call::spawn(
+                                id,
+                                local_ip,
+                                engine.own_aor().to_string(),
+                                file,
+                                file_call::Role::Receive(dir, request),
+                                file_tx.clone(),
+                            ),
+                        );
+                        file_call_of.insert(id, call);
+                        file_of_call.insert(call, id);
+                        current_call = Some(call);
+                    }
+                    E::FileData {
+                        call,
+                        data,
+                        controlling,
+                    } => {
+                        if let Some(h) = file_of_call.get(&call).and_then(|i| file_handles.get(i)) {
+                            let _ = h.tx.send(file_call::ToFile::Start { data, controlling });
+                        }
+                    }
+                    E::FileControl { call, message } => {
+                        match &message {
+                            commscraft_session::ft::Message::Cancel { .. }
+                            | commscraft_session::ft::Message::Response {
+                                code: commscraft_session::ft::Code::Failure,
+                                ..
+                            } => println!("* call {call}: the peer stopped ({message:?})"),
+                            _ => {}
+                        }
+                        if let Some(h) = file_of_call.get(&call).and_then(|i| file_handles.get(i)) {
+                            let _ = h.tx.send(file_call::ToFile::Control(message));
+                        }
+                    }
                     E::ScreenRdp {
                         call,
                         rdp,
@@ -1882,6 +1945,9 @@ fn interactive(
                         rdp_offers.remove(&call);
                         if let Some(h) = rdp_handles.remove(&call) {
                             let _ = h.tx.send(rdp_call::ToRdp::Stop);
+                        }
+                        if let Some(h) = file_of_call.get(&call).and_then(|i| file_handles.get(i)) {
+                            let _ = h.tx.send(file_call::ToFile::Stop);
                         }
                         if let Some(v) = video_of_call.remove(&call) {
                             if let Some(h) = video_handles.remove(&v) {
@@ -2558,6 +2624,71 @@ fn interactive(
                 }
             }
         }
+        // File transfers: data stream ready, final offer, control messages, progress.
+        while let Ok(f) = file_rx.try_recv() {
+            match f {
+                file_call::FromFile::Ready(id, local) => {
+                    let policy = calls::policy(services.as_ref().and_then(|s| s.av_encryption));
+                    if let Some((to, file)) = pending_file_send.remove(&id) {
+                        let call = engine.next_call_id();
+                        file_call_of.insert(id, call);
+                        file_of_call.insert(call, id);
+                        println!("* call {call}: offering \"{}\" to {to} …", file.name);
+                        outputs.extend(engine.command(
+                            C::SendFile {
+                                to,
+                                local,
+                                file,
+                                policy,
+                            },
+                            now(),
+                        ));
+                    } else if let Some(&call) = file_call_of.get(&id) {
+                        outputs.extend(engine.command(
+                            C::AnswerFile {
+                                call,
+                                local,
+                                policy,
+                            },
+                            now(),
+                        ));
+                    }
+                }
+                file_call::FromFile::Selected(id, local) => {
+                    if let Some(&call) = file_call_of.get(&id) {
+                        outputs.extend(engine.command(C::UpdateCall { call, local }, now()));
+                    }
+                }
+                file_call::FromFile::Control(id, message) => {
+                    if let Some(&call) = file_call_of.get(&id) {
+                        outputs.extend(engine.command(C::SendFileControl { call, message }, now()));
+                    }
+                }
+                file_call::FromFile::Progress(id, done, total) => {
+                    // A line per tenth of the file.
+                    let tenth = done.saturating_mul(10) / total.max(1);
+                    if file_shown.get(&id) != Some(&tenth) {
+                        file_shown.insert(id, tenth);
+                        println!("* [file {id}] {done} of {total} bytes");
+                    }
+                }
+                file_call::FromFile::Saved(id, path) => {
+                    println!("* [file {id}] saved as {}", path.display());
+                }
+                file_call::FromFile::Notice(id, n) => println!("* [file {id}] {n}"),
+                file_call::FromFile::Ended(id, why) => {
+                    println!("* [file {id}] {why}");
+                    file_handles.remove(&id);
+                    file_shown.remove(&id);
+                    pending_file_send.remove(&id);
+                    if let Some(call) = file_call_of.remove(&id) {
+                        file_of_call.remove(&call);
+                        // The sender ends the call (observed); a call already ended is ignored.
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
+                }
+            }
+        }
         // Function 43: viewers of windows shared over RDP.
         while let Ok(r) = rdp_rx.try_recv() {
             match r {
@@ -3040,6 +3171,66 @@ fn interactive(
                         None
                     }
                 },
+                "/sendfile" => {
+                    let (to, path) = arg.split_once(' ').unwrap_or((arg.as_str(), ""));
+                    let path = PathBuf::from(path.trim());
+                    let meta = std::fs::metadata(&path);
+                    let mut random = [0u8; 16];
+                    let random_ok = {
+                        use commscraft_register::Random;
+                        commscraft_net::OsRandom::new()
+                            .map(|mut r| r.fill(&mut random))
+                            .is_ok()
+                    };
+                    match (to.starts_with("sip:") && random_ok, meta) {
+                        (true, Ok(m)) if m.is_file() => {
+                            let file = commscraft_session::ft::FileInfo {
+                                id: commscraft_session::ft::file_id(random),
+                                name: path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| "file".into()),
+                                size: m.len(),
+                            };
+                            let id = next_media;
+                            next_media = next_media.wrapping_add(1).max(1);
+                            file_handles.insert(
+                                id,
+                                file_call::spawn(
+                                    id,
+                                    local_ip,
+                                    engine.own_aor().to_string(),
+                                    file.clone(),
+                                    file_call::Role::Send(path),
+                                    file_tx.clone(),
+                                ),
+                            );
+                            pending_file_send.insert(id, (to.to_string(), file));
+                        }
+                        _ => println!("* /sendfile sip:URI PATH"),
+                    }
+                    None
+                }
+                "/acceptfile" | "/declinefile" => {
+                    let accept = cmd == "/acceptfile";
+                    match arg
+                        .parse::<u32>()
+                        .ok()
+                        .or(current_call)
+                        .and_then(|c| file_of_call.get(&c))
+                        .and_then(|i| file_handles.get(i))
+                    {
+                        Some(h) => {
+                            let _ = h.tx.send(if accept {
+                                file_call::ToFile::Accept
+                            } else {
+                                file_call::ToFile::Cancel
+                            });
+                        }
+                        None => println!("* no file offered"),
+                    }
+                    None
+                }
                 "/chat" => Some(C::StartConversation {
                     to: arg,
                     first: None,

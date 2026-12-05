@@ -526,6 +526,7 @@ fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                 im_pane_head(app, ui, pal, key);
                 conv_bar(app, ui, pal, key, &c);
                 sharing_banner(app, ui, pal, key, &c);
+                file_cards(app, ui, pal, key, &c);
                 crate::views::chats::conversation_im(app, ui, pal, key);
             });
         egui::CentralPanel::default()
@@ -544,6 +545,7 @@ fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
             .show(ui, |ui| {
                 conv_bar(app, ui, pal, key, &c);
                 sharing_banner(app, ui, pal, key, &c);
+                file_cards(app, ui, pal, key, &c);
                 crate::views::chats::conversation_im(app, ui, pal, key);
             });
         egui::CentralPanel::default()
@@ -555,6 +557,7 @@ fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
     }
     conv_bar(app, ui, pal, key, &c);
     sharing_banner(app, ui, pal, key, &c);
+    file_cards(app, ui, pal, key, &c);
     side_panel(app, ui, pal, key, &c);
     crate::views::chats::conversation_body(app, ui, pal, key);
 }
@@ -774,6 +777,109 @@ fn sharing_banner(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c
                 });
             });
     }
+}
+
+/// A size for people (the file sizes are far below `i64::MAX`).
+fn size_text(n: u64) -> String {
+    crate::format::bytes(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+/// The files of a 1:1 conversation: an offer with Accept/Decline, a running transfer with its
+/// progress and Cancel, the result (the newest few).
+fn file_cards(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &Conversation) {
+    let Some(peer) = c.peer.clone() else {
+        return;
+    };
+    let t = app.t;
+    let files: Vec<crate::model::FileTransfer> = app
+        .state
+        .files
+        .iter()
+        .filter(|f| f.peer == peer)
+        .rev()
+        .take(3)
+        .cloned()
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    egui::Panel::top(("conv-files", key.0))
+        .frame(
+            Frame::new()
+                .fill(pal.primary_soft)
+                .inner_margin(Margin::symmetric(10, 6)),
+        )
+        .show(ui, |ui| {
+            for f in files.iter().rev() {
+                use crate::model::FileState as S;
+                ui.horizontal(|ui| {
+                    let who = if f.incoming {
+                        format!("{} {}: ", app.state.name_of(&f.peer), t.file_offered)
+                    } else {
+                        String::new()
+                    };
+                    widgets::ellipsis(
+                        ui,
+                        RichText::new(format!("{who}{} ({})", f.name, size_text(f.size)))
+                            .color(pal.ink),
+                    );
+                });
+                ui.horizontal(|ui| match &f.state {
+                    S::Offered => {
+                        if ui.button(t.file_accept).clicked() {
+                            app.emit(UiIntent::FileDecision {
+                                id: f.id,
+                                accept: true,
+                            });
+                        }
+                        if ui.button(t.file_decline).clicked() {
+                            app.emit(UiIntent::FileDecision {
+                                id: f.id,
+                                accept: false,
+                            });
+                        }
+                    }
+                    S::Waiting | S::Running => {
+                        if f.state == S::Waiting {
+                            ui.label(RichText::new(t.file_waiting).color(pal.muted));
+                        } else {
+                            let part = if f.size == 0 {
+                                1.0
+                            } else {
+                                (f.done as f64 / f.size as f64) as f32
+                            };
+                            ui.add(
+                                egui::ProgressBar::new(part)
+                                    .desired_width(180.0)
+                                    .text(format!("{} / {}", size_text(f.done), size_text(f.size))),
+                            );
+                        }
+                        if ui.button(t.file_cancel).clicked() {
+                            app.emit(UiIntent::FileDecision {
+                                id: f.id,
+                                accept: false,
+                            });
+                        }
+                    }
+                    S::Saved(_) => {
+                        ui.label(RichText::new(t.file_saved).color(pal.muted));
+                        if ui.button(t.file_open_folder).clicked() {
+                            app.emit(UiIntent::OpenDownloads);
+                        }
+                    }
+                    S::Sent => {
+                        ui.label(RichText::new(t.file_sent).color(pal.muted));
+                    }
+                    S::Cancelled => {
+                        ui.label(RichText::new(t.file_cancelled).color(pal.muted));
+                    }
+                    S::Failed(why) => {
+                        ui.label(RichText::new(t.file_failed).color(pal.muted))
+                            .on_hover_text(why);
+                    }
+                });
+            }
+        });
 }
 
 /// Participants and meeting content at the right.
@@ -1256,6 +1362,19 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
         .conversation(key)
         .is_some_and(|c| c.peer.is_some() || (c.is_group() && c.session.is_some()));
     let can_share = shareable && app.state.capabilities.video_call.usable();
+    // A file to the other person (1:1, as the Windows client's paper clip).
+    let one_peer = app
+        .state
+        .conversation(key)
+        .is_some_and(|c| c.peer.is_some() && c.room.is_none())
+        && app.state.capabilities.file_transfer.usable();
+    if ui
+        .add_enabled(one_peer, egui::Button::new(t.file_send))
+        .clicked()
+    {
+        app.emit(UiIntent::SendFile { key });
+        ui.close();
+    }
     for (label, windows) in [(t.share_desktop, false), (t.share_window, true)] {
         if ui
             .add_enabled(can_share, egui::Button::new(label))

@@ -53,6 +53,17 @@ pub enum UiIntent {
         key: ConvKey,
         urgent: bool,
     },
+    /// Send a file to the conversation's peer (the desktop's dialog picks it).
+    SendFile {
+        key: ConvKey,
+    },
+    /// Take an offered file (`true`), or decline it / stop a transfer (`false`).
+    FileDecision {
+        id: u32,
+        accept: bool,
+    },
+    /// Open the folder of the received files.
+    OpenDownloads,
     /// Share the own screen (`windows`: or a window) with the conversation's peer (function 43).
     ShareScreen {
         key: ConvKey,
@@ -1156,7 +1167,28 @@ impl CommsUi {
                 .map(|c| (c.uri.clone(), self.now)),
             _ => None,
         };
+        // A file offered to us opens the conversation with the sender (as the Windows client).
+        let file_offer = match &e {
+            crate::model::AppEvent::FileOffered {
+                peer,
+                incoming: true,
+                ..
+            } => Some(crate::model::label(peer)),
+            _ => None,
+        };
         self.state.apply(e);
+        if let Some(peer) = file_offer {
+            let key = self
+                .state
+                .conversations
+                .iter()
+                .rev()
+                .find(|c| c.peer.as_deref() == Some(peer.as_str()) && c.room.is_none())
+                .map(|c| c.key);
+            if let Some(k) = key {
+                self.open_window(Win::Conv(k));
+            }
+        }
         if let Some((uri, at)) = alert {
             let text = self.t.now_available(&self.state.name_of(&uri));
             self.state.apply(crate::model::AppEvent::Notice(

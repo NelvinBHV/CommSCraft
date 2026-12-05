@@ -37,6 +37,7 @@ commscraft-psom = { path = "../psom" }
 commscraft-rdp-view = { path = "../rdp-view" }
 commscraft-rtp = { path = "../rtp" }
 commscraft-session = { path = "../session" }
+commscraft-ft = { path = "../ft" }
 commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 sonora = "0.3.0"
 commscraft-video-effects = { path = "../video-effects" }

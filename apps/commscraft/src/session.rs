@@ -8,7 +8,7 @@
 //! the password goes into the registrar's wiped container at once; both queues are bounded.
 //! Calls go only to SIP addresses chosen in the interface (no telephony).
 
-use commscraft_client::{calls, cues, meeting_content, rdp_call, setup, video_call};
+use commscraft_client::{calls, cues, file_call, meeting_content, rdp_call, setup, video_call};
 use commscraft_net::{OsRandom, SipConnection, TlsClient};
 use commscraft_presence as pres;
 use commscraft_register::{Config as RegConfig, Password, Registrar};
@@ -116,6 +116,16 @@ pub enum ToWorker {
     },
     AnswerVideo {
         id: u32,
+    },
+    /// Send this file to `to`.
+    SendFile {
+        to: String,
+        path: std::path::PathBuf,
+    },
+    /// Take an offered file, or decline it / stop a transfer (the transfer's ID).
+    FileDecision {
+        id: u32,
+        accept: bool,
     },
     /// View the screen or window someone shares (function 43).
     ViewScreen {
@@ -503,7 +513,7 @@ pub fn online_capabilities(rooms: bool) -> Capabilities {
         transfer: Gate::Available,
         video_call: Gate::Available,
         meetings: Gate::Available,
-        file_transfer: none.clone(),
+        file_transfer: Gate::Available,
         rich_text: none.clone(),
         meeting_content: Gate::Available,
         persistent_chat: if rooms {
@@ -734,6 +744,7 @@ struct Session {
     /// Rooms whose history was asked for (once per room and sign-in).
     room_history: BTreeSet<String>,
     v: Videos,
+    files: Files,
     /// Ringing and alert sounds (the options); fewer while busy.
     sounds: bool,
     /// The user's choice to keep IM conversations in Exchange.
@@ -929,6 +940,28 @@ pub fn contact_command(l: Option<&pres::ContactList>, c: ContactChange) -> Resul
         },
         ContactChange::Acknowledge { uri } => C::AcknowledgeSubscriber { uri },
     })
+}
+
+/// The file transfers: their threads by ID (the ID the interface knows), the call of each, the
+/// transfer of each call, and the sends waiting for their data stream.
+struct Files {
+    tx: mpsc::Sender<file_call::FromFile>,
+    handles: BTreeMap<u32, file_call::FileHandle>,
+    call_of: BTreeMap<u32, u32>,
+    of_call: BTreeMap<u32, u32>,
+    pending_send: BTreeMap<u32, (String, commscraft_session::ft::FileInfo)>,
+}
+
+impl Files {
+    fn new(tx: mpsc::Sender<file_call::FromFile>) -> Self {
+        Self {
+            tx,
+            handles: BTreeMap::new(),
+            call_of: BTreeMap::new(),
+            of_call: BTreeMap::new(),
+            pending_send: BTreeMap::new(),
+        }
+    }
 }
 
 /// The video streams and RDP viewers of the calls (function 28, function 43).
@@ -1362,6 +1395,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
     let (media_tx, media_rx) = mpsc::channel();
     let (video_tx, video_rx) = mpsc::channel();
     let (rdp_tx, rdp_rx) = mpsc::channel();
+    let (file_tx, file_rx) = mpsc::channel();
     let (content_tx, content_rx) = mpsc::channel();
     let (ntlm_tx, ntlm_rx) = mpsc::channel::<crate::photos::NtlmAsk>();
     let (thumb_tx, thumb_rx) = mpsc::channel::<crate::photos::Done>();
@@ -1400,6 +1434,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         room_history: BTreeSet::new(),
         password_given,
         v: Videos::new(video_tx, rdp_tx),
+        files: Files::new(file_tx),
         sounds: true,
         save_history: true,
         block_strangers: false,
@@ -1501,6 +1536,9 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         }
         while let Ok(r) = rdp_rx.try_recv() {
             outputs.extend(s.rdp_event(r, out));
+        }
+        while let Ok(f) = file_rx.try_recv() {
+            outputs.extend(s.file_event(f, out));
         }
         while let Ok(c) = content_rx.try_recv() {
             meeting_content::taken(&c);
@@ -2165,6 +2203,88 @@ impl Session {
                     });
                 }
                 Vec::new()
+            }
+        }
+    }
+
+    /// A file transfer thread's news: its data stream for the INVITE or the 200 OK, the final
+    /// offer, control messages to send, progress and the end.
+    fn file_event(&mut self, e: file_call::FromFile, out: &Out) -> Vec<Output> {
+        use file_call::FromFile as F;
+        let t = now();
+        match e {
+            F::Ready(id, local) => {
+                let policy = self.policy();
+                if let Some((to, file)) = self.files.pending_send.remove(&id) {
+                    let call = self.engine.next_call_id();
+                    self.files.call_of.insert(id, call);
+                    self.files.of_call.insert(call, id);
+                    self.engine.command(
+                        C::SendFile {
+                            to,
+                            local,
+                            file,
+                            policy,
+                        },
+                        t,
+                    )
+                } else if let Some(&call) = self.files.call_of.get(&id) {
+                    self.engine.command(
+                        C::AnswerFile {
+                            call,
+                            local,
+                            policy,
+                        },
+                        t,
+                    )
+                } else {
+                    Vec::new()
+                }
+            }
+            F::Selected(id, local) => match self.files.call_of.get(&id) {
+                Some(&call) => self.engine.command(C::UpdateCall { call, local }, t),
+                None => Vec::new(),
+            },
+            F::Control(id, message) => match self.files.call_of.get(&id) {
+                Some(&call) => self.engine.command(C::SendFileControl { call, message }, t),
+                None => Vec::new(),
+            },
+            F::Progress(id, done, _) => {
+                out.event(AppEvent::FileProgress { id, done });
+                Vec::new()
+            }
+            F::Saved(id, path) => {
+                out.event(AppEvent::FileState {
+                    id,
+                    state: commscraft_ui::model::FileState::Saved(path.display().to_string()),
+                });
+                Vec::new()
+            }
+            F::Notice(_, n) => {
+                out.notice(NoticeKind::Info, n);
+                Vec::new()
+            }
+            F::Ended(id, why) => {
+                use commscraft_ui::model::FileState as S;
+                let state = match why.as_str() {
+                    "sent" => S::Sent,
+                    "received" => S::Saved(String::new()),
+                    "cancelled" | "stopped" | "the receiver declined" | "the sender stopped" => {
+                        S::Cancelled
+                    }
+                    _ => S::Failed(why),
+                };
+                out.event(AppEvent::FileState { id, state });
+                self.files.handles.remove(&id);
+                self.files.pending_send.remove(&id);
+                match self.files.call_of.remove(&id) {
+                    Some(call) => {
+                        self.files.of_call.remove(&call);
+                        // The sender ends the call (observed); an ended call is ignored.
+                        self.engine.command(C::Hangup { call }, t)
+                    }
+                    None => Vec::new(),
+                }
             }
         }
     }
@@ -2917,6 +3037,53 @@ impl Session {
                 );
                 self.v.handles.insert(vid, h);
                 self.v.pending_share.insert(vid, (to, conference));
+                Vec::new()
+            }
+            ToWorker::SendFile { to, path } => {
+                let meta = std::fs::metadata(&path);
+                let mut random = [0u8; 16];
+                match meta {
+                    Ok(m) if m.is_file() && getrandom_fill(&mut random) => {
+                        let file = commscraft_session::ft::FileInfo {
+                            id: commscraft_session::ft::file_id(random),
+                            name: path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "file".into()),
+                            size: m.len(),
+                        };
+                        let id = self.next_id();
+                        out.event(AppEvent::FileOffered {
+                            id,
+                            peer: to.clone(),
+                            name: file.name.clone(),
+                            size: file.size,
+                            incoming: false,
+                            at: now(),
+                        });
+                        let h = file_call::spawn(
+                            id,
+                            self.local_ip,
+                            self.engine.own_aor().to_string(),
+                            file.clone(),
+                            file_call::Role::Send(path),
+                            self.files.tx.clone(),
+                        );
+                        self.files.handles.insert(id, h);
+                        self.files.pending_send.insert(id, (to, file));
+                    }
+                    _ => out.notice(NoticeKind::Warning, "the file cannot be read"),
+                }
+                Vec::new()
+            }
+            ToWorker::FileDecision { id, accept } => {
+                if let Some(h) = self.files.handles.get(&id) {
+                    let _ = h.tx.send(if accept {
+                        file_call::ToFile::Accept
+                    } else {
+                        file_call::ToFile::Cancel
+                    });
+                }
                 Vec::new()
             }
             ToWorker::ViewScreen { id: call } => {
@@ -4450,6 +4617,14 @@ impl Session {
             E::CallEarlyMediaEnded { call } => self.to_media(call, calls::ToMedia::EndEarly),
             E::CallUpdated { call, media } => self.to_media(call, calls::ToMedia::Update(media)),
             E::CallEnded { call, status } => {
+                if let Some(h) = self
+                    .files
+                    .of_call
+                    .get(&call)
+                    .and_then(|i| self.files.handles.get(i))
+                {
+                    let _ = h.tx.send(file_call::ToFile::Stop);
+                }
                 self.v.own_shares.remove(&call);
                 self.early_ready.remove(&call);
                 let unused: Vec<u32> = self
@@ -4532,6 +4707,61 @@ impl Session {
                     .or(diagnostic.reason)
                     .unwrap_or_default();
                 out.notice(NoticeKind::Warning, format!("{method} {status}: {why}"));
+            }
+            E::IncomingFile {
+                call,
+                from,
+                file,
+                request,
+            } => {
+                // The data stream is answered at once (as the Windows client does); the user
+                // decides in the conversation.
+                let id = self.next_id();
+                let dir =
+                    file_call::download_folder().unwrap_or_else(|| std::path::PathBuf::from("."));
+                out.event(AppEvent::FileOffered {
+                    id,
+                    peer: from,
+                    name: file_call::safe_name(&file.name),
+                    size: file.size,
+                    incoming: true,
+                    at: t,
+                });
+                let h = file_call::spawn(
+                    id,
+                    self.local_ip,
+                    self.engine.own_aor().to_string(),
+                    file,
+                    file_call::Role::Receive(dir, request),
+                    self.files.tx.clone(),
+                );
+                self.files.handles.insert(id, h);
+                self.files.call_of.insert(id, call);
+                self.files.of_call.insert(call, id);
+            }
+            E::FileData {
+                call,
+                data,
+                controlling,
+            } => {
+                if let Some(h) = self
+                    .files
+                    .of_call
+                    .get(&call)
+                    .and_then(|i| self.files.handles.get(i))
+                {
+                    let _ = h.tx.send(file_call::ToFile::Start { data, controlling });
+                }
+            }
+            E::FileControl { call, message } => {
+                if let Some(h) = self
+                    .files
+                    .of_call
+                    .get(&call)
+                    .and_then(|i| self.files.handles.get(i))
+                {
+                    let _ = h.tx.send(file_call::ToFile::Control(message));
+                }
             }
             E::Notice(n) => out.notice(NoticeKind::Info, n),
             // Not shown by the desktop interface yet.
@@ -4966,7 +5196,7 @@ mod tests {
     fn the_desktop_gates_match_what_it_wires() {
         let c = online_capabilities(false);
         assert!(c.chat.usable() && c.audio_call.usable() && c.meetings.usable());
-        assert!(!c.file_transfer.usable());
+        assert!(c.file_transfer.usable());
         assert!(!c.read_receipts.usable());
         assert!(c.video_call.usable());
         assert!(c.transfer.usable() && c.directory_search.usable());

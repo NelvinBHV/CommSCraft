@@ -955,6 +955,7 @@ dependencies = [
  "commscraft-discovery",
  "commscraft-dlx",
  "commscraft-ews",
+ "commscraft-ft",
  "commscraft-gpu-infer",
  "commscraft-gpu-select",
  "commscraft-h264uc",
@@ -1019,6 +1020,13 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ews"
+version = "0.92.24"
+dependencies = [
+ "commscraft-xml",
+]
+
+[[package]]
+name = "commscraft-ft"
 version = "0.92.24"
 dependencies = [
  "commscraft-xml",
@@ -1220,6 +1228,7 @@ version = "0.92.24"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
+ "commscraft-ft",
  "commscraft-im",
  "commscraft-ocer",
  "commscraft-presence",

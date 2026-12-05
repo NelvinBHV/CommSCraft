@@ -26,6 +26,7 @@ members = [
     "crates/provisioning",
     "crates/presence",
     "crates/im",
+    "crates/ft",
     "crates/session",
     "crates/dlx",
     "crates/ews",
