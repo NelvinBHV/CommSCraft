@@ -2,7 +2,7 @@
 //! follows. They trigger exactly the actions a user can take in the interface, nothing more;
 //! they exist for scripted tests on the owner's lab and for screenshots.
 //!
-//! `view chats|contacts|calls|meetings|settings` · `chat sip:ADDRESS` · `select TEXT|group` ·
+//! `view chats|contacts|calls|meetings|settings` · `contacts groups|status|relationships|new` · `later` (the setup assistant's Later button) · `chat sip:ADDRESS` · `select TEXT|group` ·
 //! `search TEXT` ·
 //! `send TEXT` (to the selected conversation) · `group sip:ADDRESS` · `accept [N]` (the first invitation, or invitation N from 0) ·
 //! `call sip:ADDRESS` · `videocall sip:ADDRESS` · `transfer sip:ADDRESS` · `answer` · `answervideo` ·
@@ -66,6 +66,23 @@ pub fn run(app: &mut DesktopApp, line: &str) {
                 _ => View::Chats,
             };
             app.ui.set_view(v);
+        }
+        "later" => {
+            // The setup assistant's Later button.
+            app.ui.close_setup();
+            let intents = app.ui.take_intents();
+            for i in intents {
+                app.handle(i);
+            }
+        }
+        "contacts" => {
+            use commscraft_ui::app::ContactsView as V;
+            app.ui.set_contacts_view(match arg {
+                "status" => V::Status,
+                "relationships" => V::Relationships,
+                "new" => V::New,
+                _ => V::Groups,
+            });
         }
         "chat" => {
             app.ui.chat_with(arg);

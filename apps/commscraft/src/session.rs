@@ -4691,6 +4691,23 @@ impl Session {
                     kind: CallKind::Screen,
                 });
             }
+            E::Relationships(list) => {
+                use commscraft_ui::model::Relation as R;
+                let list = list
+                    .into_iter()
+                    .map(|(r, users)| {
+                        let r = match r {
+                            pres::Relationship::External => R::External,
+                            pres::Relationship::Colleagues => R::Colleagues,
+                            pres::Relationship::Workgroup => R::Workgroup,
+                            pres::Relationship::Family => R::Family,
+                            pres::Relationship::Blocked => R::Blocked,
+                        };
+                        (r, users)
+                    })
+                    .collect();
+                out.event(AppEvent::Relationships(list));
+            }
             E::NewSubscriber { uri, name } => {
                 out.event(AppEvent::NewSubscriber(commscraft_ui::model::Subscriber {
                     uri,

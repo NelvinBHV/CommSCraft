@@ -728,3 +728,33 @@ fn messages_are_searched_locally() {
     assert!(s.search_messages("b", 10).is_empty(), "too short");
     assert!(s.search_messages("Urlaub", 10).is_empty());
 }
+
+#[test]
+fn relationships_replace_the_known_ones() {
+    let mut s = online();
+    s.apply(AppEvent::Relationships(vec![
+        (Relation::Workgroup, vec!["Bob@Contoso.com".into()]),
+        (Relation::Blocked, vec!["eve@contoso.com".into()]),
+    ]));
+    assert_eq!(
+        s.relations.get(&relation_key("sip:bob@contoso.com;gruu")),
+        Some(&Relation::Workgroup)
+    );
+    assert_eq!(s.relations.get("eve@contoso.com"), Some(&Relation::Blocked));
+    // The next report is the whole set: bob is no longer in a relationship.
+    s.apply(AppEvent::Relationships(vec![(
+        Relation::Family,
+        vec!["carol@contoso.com".into()],
+    )]));
+    assert_eq!(s.relations.len(), 1);
+    assert_eq!(
+        s.relations.get("carol@contoso.com"),
+        Some(&Relation::Family)
+    );
+    // Bounded.
+    let many: Vec<String> = (0..MAX_RELATIONS + 10)
+        .map(|i| format!("u{i}@x.test"))
+        .collect();
+    s.apply(AppEvent::Relationships(vec![(Relation::Colleagues, many)]));
+    assert_eq!(s.relations.len(), MAX_RELATIONS);
+}

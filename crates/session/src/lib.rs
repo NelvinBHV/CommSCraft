@@ -523,6 +523,9 @@ pub enum Event {
     Delegates(Vec<String>),
     /// The own picture card (whether others see the picture), from the self subscription.
     OwnPictureCard(pres::SelfPictureCard),
+    /// The users with a set privacy relationship, per relationship, whenever the user's
+    /// containers change ([MS-PRES] §2.2.2.5.1, containers 100–400 and 32000).
+    Relationships(Vec<(pres::Relationship, Vec<String>)>),
     /// Someone added the user to their contact list and was not acknowledged yet (PR-19).
     NewSubscriber {
         uri: String,
@@ -943,6 +946,8 @@ pub struct Engine<R: Random> {
     told_subscribers: HashSet<String>,
     /// A membership change is under way until the changed containers arrive, at most until then.
     privacy_edit_until: Option<u64>,
+    /// Whether the relationships were reported once (the first containers, even if empty).
+    relationships_told: bool,
     /// RG-45: the server's container manifest, and how often its members were tried to set up.
     container_manifest: Option<prov::ContainerManifest>,
     manifest_tries: u8,
@@ -1067,6 +1072,7 @@ impl<R: Random> Engine<R> {
             report_errors: true,
             told_subscribers: HashSet::new(),
             privacy_edit_until: None,
+            relationships_told: false,
             block_version: None,
             contact_edit_until: None,
             next_call: 1,
@@ -1721,7 +1727,13 @@ impl<R: Random> Engine<R> {
                 self.self_seen = true;
                 self.apply_picture(now, out);
                 if let Ok(Some(c)) = pres::parse_containers(body) {
+                    let before = self.relationships();
                     self.on_containers(c);
+                    let after = self.relationships();
+                    if after != before || !self.relationships_told {
+                        self.relationships_told = true;
+                        out.push(Output::Event(Event::Relationships(after)));
+                    }
                 } else if self.containers.is_none() {
                     // The first self document without containers: the user has none yet.
                     self.containers = Some(BTreeMap::new());

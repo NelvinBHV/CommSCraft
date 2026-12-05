@@ -727,6 +727,8 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     } else {
         all.sort_by(by_name);
     }
+    // The note under an empty group, in the views that group by a property (status, relationship).
+    let mut empty_hint: std::collections::BTreeMap<String, &str> = Default::default();
     let groups: Vec<(String, Vec<Contact>)> = match app.contacts_view {
         ContactsView::Groups => {
             let mut out: Vec<(String, Vec<Contact>)> = Vec::new();
@@ -796,28 +798,40 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             out
         }
         ContactsView::Status => {
+            // As the Windows client groups them (observed in the lab): online (signed in and
+            // not away – available, busy, in a call, do not disturb), away, unknown and
+            // unavailable (signed out).
+            // (heading, note when empty, who belongs there)
+            type StatusGroup<'a> = (&'a str, &'a str, fn(Presence) -> bool);
+            let groups: [StatusGroup; 4] = [
+                (t.status_group_online, t.status_none_online, |p| {
+                    matches!(
+                        p,
+                        Presence::Available
+                            | Presence::Busy
+                            | Presence::InACall
+                            | Presence::DoNotDisturb
+                    )
+                }),
+                (t.status_group_away, t.status_none_away, |p| {
+                    matches!(
+                        p,
+                        Presence::Away
+                            | Presence::BeRightBack
+                            | Presence::Inactive
+                            | Presence::OffWork
+                    )
+                }),
+                (t.status_group_unknown, t.status_none_unknown, |p| {
+                    p == Presence::Unknown
+                }),
+                (t.status_group_unavailable, t.status_none_unavailable, |p| {
+                    p == Presence::Offline
+                }),
+            ];
             let mut out: Vec<(String, Vec<Contact>)> = Vec::new();
-            for (label, f) in [
-                (
-                    t.status_online,
-                    &(|p: Presence| matches!(p, Presence::Available)) as &dyn Fn(Presence) -> bool,
-                ),
-                (t.status_busy, &|p| {
-                    matches!(
-                        p,
-                        Presence::Busy | Presence::InACall | Presence::DoNotDisturb
-                    )
-                }),
-                (t.status_away, &|p| {
-                    matches!(
-                        p,
-                        Presence::Away | Presence::BeRightBack | Presence::OffWork
-                    )
-                }),
-                (t.status_offline, &|p| {
-                    matches!(p, Presence::Offline | Presence::Unknown)
-                }),
-            ] {
+            for (label, none, f) in groups {
+                empty_hint.insert(label.to_string(), none);
                 out.push((
                     label.to_string(),
                     all.iter().filter(|c| f(c.presence)).cloned().collect(),
@@ -830,8 +844,29 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             return;
         }
         ContactsView::Relationships => {
-            ui.label(RichText::new(t.relationships_unavailable).color(pal.muted));
-            return;
+            // The five access levels in the Windows client's order, each with the contacts the
+            // user put there; contacts without a set relationship are not listed (as observed).
+            use crate::model::Relation as R;
+            let mut out: Vec<(String, Vec<Contact>)> = Vec::new();
+            for (r, label) in [
+                (R::Family, t.rel_family),
+                (R::Workgroup, t.rel_workgroup),
+                (R::Colleagues, t.rel_colleagues),
+                (R::External, t.rel_external),
+                (R::Blocked, t.rel_blocked),
+            ] {
+                empty_hint.insert(label.to_string(), t.rel_none);
+                out.push((
+                    label.to_string(),
+                    all.iter()
+                        .filter(|c| {
+                            app.state.relations.get(&crate::model::relation_key(&c.uri)) == Some(&r)
+                        })
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            out
         }
     };
     egui::ScrollArea::vertical()
@@ -931,6 +966,16 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 }
                 if app.state.groups.contains(&name) {
                     group_menu(app, &header, &name, members.is_empty());
+                }
+                if open && members.is_empty() {
+                    if let Some(hint) = empty_hint.get(&name) {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(20.0);
+                            ui.label(RichText::new(*hint).color(pal.muted));
+                        });
+                        ui.add_space(4.0);
+                    }
                 }
                 if open {
                     let uris: Vec<String> = members.iter().map(|c| c.uri.clone()).collect();
