@@ -979,6 +979,8 @@ impl CommsUi {
         presence: Option<Presence>,
         pal: &Palette,
     ) {
+        let oof = presence.is_some()
+            && uri.is_some_and(|u| self.state.oof_notes.contains(&u.to_ascii_lowercase()));
         let photo = uri
             .filter(|_| self.prefs.show_pictures)
             .and_then(|u| self.state.photos.get(u).map(|p| (u.to_string(), p.clone())));
@@ -993,9 +995,9 @@ impl CommsUi {
                         .load_texture(format!("photo:{u}"), img, egui::TextureOptions::LINEAR)
                 })
                 .clone();
-            crate::widgets::avatar_photo(ui, &tex, diameter, presence, pal);
+            crate::widgets::avatar_photo(ui, &tex, diameter, presence, oof, pal);
         } else {
-            crate::widgets::avatar(ui, name, diameter, presence, pal);
+            crate::widgets::avatar_marked(ui, name, diameter, presence, oof, pal);
         }
     }
 

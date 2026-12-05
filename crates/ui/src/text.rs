@@ -211,7 +211,7 @@ texts! {
     department: "Abteilung", "Department";
     dial_pad: "Tastenfeld", "Keypad";
     filter_calls: "Anrufe", "Calls";
-    find_someone: "Person suchen", "Find a person";
+    find_someone: "Jemanden suchen", "Find someone";
     ignore: "Ignorieren", "Ignore";
     incoming_call: "ruft an", "is calling";
     incoming_video_call: "ruft mit Video an", "is calling with video";
@@ -222,7 +222,7 @@ texts! {
     menu_tools: "Extras", "Tools";
     more_options: "Weitere Optionen", "More options";
     no_conversations_yet: "Hier erscheinen Ihre letzten Unterhaltungen.", "Your recent conversations appear here.";
-    note_hint: "Was gibt es Neues?", "What's new?";
+    note_hint: "Was passiert heute?", "What's happening today?";
     note_label: "Persönliche Notiz", "Personal note";
     notifications: "Benachrichtigungen", "Notifications";
     opt_im_font: "Schrift meiner Nachrichten", "Font of my messages";
@@ -469,7 +469,8 @@ texts! {
     start_group: "Als Gruppe starten", "Start as group";
     start_group_tip: "Eine Gruppenunterhaltung (Ad-hoc-Konferenz) öffnen und die Person einladen", "Open a group conversation (ad-hoc conference) and invite the person";
     contacts_sub: "Personen und Verfügbarkeit", "People and availability";
-    other_contacts: "Weitere Kontakte", "Other contacts";
+    other_contacts: "Andere Kontakte", "Other contacts";
+    group_empty_hint: "Ziehen Sie Kontakte aus einer anderen Gruppe hierher oder fügen Sie sie über die Suche hinzu.", "Drag contacts here from another group or add them through the search.";
     no_contacts: "Die Kontaktliste ist leer.", "The contact list is empty.";
     contacts_offline: "Ohne Verbindung sind keine Kontakte verfügbar.", "Without a connection no contacts are available.";
     no_contacts_filter: "Kein Kontakt passt zum Filter.", "No contact matches the filter.";
@@ -782,7 +783,11 @@ impl Texts {
         let Some(since) = since.filter(|s| *s <= now) else {
             return name.to_string();
         };
-        if !matches!(p, Presence::Offline | Presence::Away | Presence::OffWork) {
+        // With the time also when inactive, as the Windows client shows it (I-26).
+        if !matches!(
+            p,
+            Presence::Offline | Presence::Away | Presence::OffWork | Presence::Inactive
+        ) {
             return name.to_string();
         }
         let secs = now - since;
@@ -808,7 +813,11 @@ impl Texts {
             (
                 n,
                 if de {
-                    "Std."
+                    if n == 1 {
+                        "Stunde"
+                    } else {
+                        "Stunden"
+                    }
                 } else if n == 1 {
                     "hour"
                 } else {
@@ -820,7 +829,11 @@ impl Texts {
             (
                 n,
                 if de {
-                    "Min."
+                    if n == 1 {
+                        "Minute"
+                    } else {
+                        "Minuten"
+                    }
                 } else if n == 1 {
                     "min"
                 } else {

@@ -17,6 +17,8 @@ const SANS: &[&str] = &[
     "Liberation Sans",
     "sans-serif",
 ];
+/// System faces with many symbols, the last fallbacks of a build without craft-fonts.
+const SYMBOLS: &[&str] = &["Noto Sans Symbols2", "Noto Sans Symbols", "DejaVu Sans"];
 const MONO: &[&str] = &[
     "DejaVu Sans Mono",
     "Noto Sans Mono",
@@ -141,6 +143,26 @@ pub fn system_fonts() -> Result<FontDefinitions, String> {
     defs.font_data
         .insert("emoji".into(), Arc::new(FontData::from_static(EMOJI_FONT)));
     fallbacks.push("emoji".into());
+    // Without the craft-fonts faces: the system's symbol faces last, for signs the sans face
+    // and Noto Emoji lack (I-26: "♡" U+2661 was a box in a build without craft-fonts).
+    if CRAFT_FONTS.is_empty() {
+        let mut seen = Vec::new();
+        for (i, pattern) in SYMBOLS.iter().enumerate() {
+            let Some(path) = fc_match(pattern, "Regular") else {
+                continue;
+            };
+            if seen.contains(&path) {
+                continue;
+            }
+            if let Some(bytes) = read_font(&path) {
+                let name = format!("system-symbols-{i}");
+                defs.font_data
+                    .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+                fallbacks.push(name);
+                seen.push(path);
+            }
+        }
+    }
     let mut proportional = vec![regular.clone()];
     proportional.extend(fallbacks.iter().cloned());
     let mut bold_family = vec![bold, regular.clone()];

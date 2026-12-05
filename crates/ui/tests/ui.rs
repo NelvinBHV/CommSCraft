@@ -859,10 +859,10 @@ fn the_new_view_adds_a_subscriber_to_the_contacts() {
 fn the_note_is_published_when_the_field_is_left() {
     let mut h = harness(demo_quiet(), (420.0, 760.0));
     h.run();
-    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Was gibt es Neues?");
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Was passiert heute?");
     field.click();
     h.run();
-    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Was gibt es Neues?")
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Was passiert heute?")
         .type_text("Heute im Büro");
     h.run();
     h.key_press(egui::Key::Enter);
@@ -2220,7 +2220,12 @@ fn offline_since_is_shown_like_the_windows_client() {
     );
     assert_eq!(
         de.presence_since(Presence::Away, Some(now - 20 * 60), now),
-        "Abwesend 20 Min."
+        "Abwesend 20 Minuten"
+    );
+    // I-26: hours spelled out, and the time also when inactive.
+    assert_eq!(
+        de.presence_since(Presence::Inactive, Some(now - 13 * 3600), now),
+        "Inaktiv 13 Stunden"
     );
     assert_eq!(
         en.presence_since(Presence::Away, Some(now - 3 * 3600), now),
@@ -2260,4 +2265,87 @@ fn a_contact_listed_by_address_keeps_the_name_from_the_presence() {
     assert_eq!(ui.state.contacts[uri].display_name(), "Carol Xander");
     ui.state.apply(AppEvent::Contacts(listed()));
     assert_eq!(ui.state.contacts[uri].display_name(), "Carol Xander");
+}
+
+/// I-26: the group view as the Windows client's – "other contacts" only for contacts in no group
+/// of their own and first, the groups in the server's order with a distribution group at its
+/// place, an empty group with a note, and the note on a line of its own.
+#[test]
+fn the_group_view_follows_the_windows_client() {
+    use commscraft_ui::model::{AppEvent, Contact, Presence, Source};
+    let mut ui = demo_quiet();
+    ui.prefs.favorites_group = false;
+    ui.prefs.away_group = false;
+    ui.state.contacts.clear();
+    let mut a = Contact::new("sip:anna@beispiel.invalid", "Anna Alt", Source::ContactList);
+    a.group = "Zeta".into();
+    a.presence = Presence::Available;
+    a.note = "Bis Montag im Urlaub".into();
+    let mut b = Contact::new(
+        "sip:bert@beispiel.invalid",
+        "Bert Bunt",
+        Source::ContactList,
+    );
+    b.group = String::new();
+    b.more_groups = vec!["Alpha".into()];
+    let c = Contact::new(
+        "sip:cora@beispiel.invalid",
+        "Cora Chor",
+        Source::ContactList,
+    );
+    ui.state.apply(AppEvent::Contacts(vec![a, b, c]));
+    ui.state.apply(AppEvent::Groups(vec![
+        "Zeta".into(),
+        "Alpha".into(),
+        "Leer".into(),
+    ]));
+    ui.state.apply(AppEvent::DistributionGroups(vec![(
+        "VL Mitte".into(),
+        "vl@beispiel.invalid".into(),
+    )]));
+    ui.state.apply(AppEvent::GroupOrder(vec![
+        "Zeta".into(),
+        "dg:vl@beispiel.invalid".into(),
+        "Alpha".into(),
+        "Leer".into(),
+    ]));
+    ui.state.apply(AppEvent::OutOfOffice {
+        uri: "sip:anna@beispiel.invalid".into(),
+        oof: true,
+    });
+    // A presence document without a state: offline, as the Windows client shows it.
+    ui.state.apply(AppEvent::Presence {
+        uri: "sip:cora@beispiel.invalid".into(),
+        presence: None,
+        note: String::new(),
+        name: None,
+    });
+    assert_eq!(
+        ui.state
+            .contacts
+            .values()
+            .find(|c| c.name == "Cora Chor")
+            .map(|c| c.presence),
+        Some(Presence::Offline)
+    );
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    // Only Cora is in no group of her own; Bert is in "Alpha" only.
+    assert!(h.query_by_label("ANDERE KONTAKTE (1)").is_some());
+    assert!(h.query_by_label("ALPHA (1)").is_some());
+    assert!(h.query_by_label("LEER (0)").is_some());
+    assert!(h
+        .query_by_label("Ziehen Sie Kontakte aus einer anderen Gruppe hierher oder fügen Sie sie über die Suche hinzu.")
+        .is_some());
+    assert!(h.query_by_label("Bis Montag im Urlaub").is_some());
+    let y = |label: &str| {
+        h.query_by_label_contains(label)
+            .map(|n| n.rect().min.y)
+            .unwrap_or_else(|| panic!("{label}"))
+    };
+    assert!(y("ANDERE KONTAKTE") < y("ZETA"));
+    assert!(y("ZETA") < y("VL MITTE"));
+    assert!(y("VL MITTE") < y("ALPHA"));
+    assert!(y("ALPHA") < y("LEER"));
 }

@@ -1120,6 +1120,14 @@ pub enum AppEvent {
     DistributionGroups(Vec<(String, String)>),
     /// The plain groups of the contact list.
     Groups(Vec<String>),
+    /// The order of the contact list's groups on the server (I-26): plain groups by name,
+    /// distribution groups as `dg:` and their mail address.
+    GroupOrder(Vec<String>),
+    /// Whether a contact's note is an out-of-office note (I-26: marked in the list).
+    OutOfOffice {
+        uri: String,
+        oof: bool,
+    },
     /// Someone added the user to their contact list.
     NewSubscriber(Subscriber),
     /// The users with a set privacy relationship (addresses as `user@domain`).
@@ -1280,6 +1288,10 @@ pub struct AppState {
     pub distribution: Vec<DistGroup>,
     /// The locations contacts set, by lower-case address.
     pub locations: BTreeMap<String, String>,
+    /// The order of the groups on the server (`GroupOrder`).
+    pub group_order: Vec<String>,
+    /// Contacts (lowercase address) whose note is an out-of-office note.
+    pub oof_notes: std::collections::BTreeSet<String>,
     /// The plain groups of the contact list (names; the default group is not among them).
     pub groups: Vec<String>,
     /// People who added the user and were not acknowledged yet.
@@ -1332,6 +1344,8 @@ impl Default for AppState {
             photos: BTreeMap::new(),
             distribution: Vec::new(),
             locations: BTreeMap::new(),
+            group_order: Vec::new(),
+            oof_notes: Default::default(),
             groups: Vec::new(),
             subscribers: Vec::new(),
             relations: BTreeMap::new(),
@@ -1739,6 +1753,10 @@ impl AppState {
                 if let Some(c) = key.and_then(|k| self.contacts.get_mut(&k)) {
                     if let Some(p) = presence {
                         c.presence = p;
+                    } else if c.presence == Presence::Unknown {
+                        // A presence document without a state: the person publishes none (never
+                        // signed in, or not now) – the Windows client shows "Offline" (I-26).
+                        c.presence = Presence::Offline;
                     }
                     c.note = clean(&note, 1024, false);
                     if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
@@ -2466,6 +2484,17 @@ impl AppState {
             }
             AppEvent::Groups(list) => {
                 self.groups = list.iter().take(200).map(|g| label(g)).collect();
+            }
+            AppEvent::GroupOrder(list) => {
+                self.group_order = list.iter().take(400).map(|g| label(g)).collect();
+            }
+            AppEvent::OutOfOffice { uri, oof } => {
+                let key = uri.to_ascii_lowercase();
+                if !oof {
+                    self.oof_notes.remove(&key);
+                } else if self.oof_notes.len() < MAX_CONTACTS {
+                    self.oof_notes.insert(key);
+                }
             }
             AppEvent::Relationships(list) => {
                 self.relations.clear();

@@ -3912,6 +3912,18 @@ impl Session {
                 }
                 let list = contacts_of(&l);
                 out.event(AppEvent::DistributionGroups(distribution_groups_of(&l)));
+                out.event(AppEvent::GroupOrder(
+                    l.groups
+                        .iter()
+                        .filter_map(|g| match pres::group_extension(&g.external) {
+                            pres::GroupExtension::Plain if g.name != "~" => Some(g.name.clone()),
+                            pres::GroupExtension::Distribution { email } => {
+                                Some(format!("dg:{email}"))
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                ));
                 out.event(AppEvent::Groups(
                     l.groups
                         .iter()
@@ -4034,6 +4046,10 @@ impl Session {
                         out.event(AppEvent::OwnName(self.profile.name.clone()));
                     }
                 }
+                out.event(AppEvent::OutOfOffice {
+                    uri: p.uri.clone(),
+                    oof: p.note_is_oof && p.note.as_deref().is_some_and(|n| !n.trim().is_empty()),
+                });
                 out.event(AppEvent::Presence {
                     presence: p
                         .availability
