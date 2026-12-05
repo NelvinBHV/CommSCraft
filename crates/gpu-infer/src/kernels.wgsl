@@ -313,3 +313,53 @@ fn softmax(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l
     let inv = 1.0 / reduce_sum(l.x, s);
     for (var i = l.x; i < p.n; i += 256u) { c[base + i] = c[base + i] * inv; }
 }
+
+// Vector times matrix (one row, the decoder's steps): c[offc + col] = Σ_k a[offa + k] · B(k, col)
+// (+ d[col] with BIAS, + c with ACCUMULATE), n columns, k values. B is [k][n] (row stride ldb)
+// or with TRANS_B [n][k]. Neighbouring threads read neighbouring values of B either way: for
+// [k][n] a workgroup takes 32 columns with 8 lanes along k, for [n][k] 8 columns with 32 lanes.
+@compute @workgroup_size(256)
+fn gemv(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let trans = (p.flags & TRANS_B) != 0u;
+    let group = wg.y * 65535u + wg.x;
+    var cols = 32u;
+    var lanes = 8u;
+    var col_local = l.x % 32u;
+    var lane = l.x / 32u;
+    if (trans) {
+        cols = 8u;
+        lanes = 32u;
+        col_local = l.x / 32u;
+        lane = l.x % 32u;
+    }
+    let col = group * cols + col_local;
+    var s = 0.0;
+    if (col < p.n) {
+        if (trans) {
+            let base = p.offb + col * p.ldb;
+            for (var k = lane; k < p.k; k += lanes) { s += a[p.offa + k] * b[base + k]; }
+        } else {
+            for (var k = lane; k < p.k; k += lanes) { s += a[p.offa + k] * b[p.offb + k * p.ldb + col]; }
+        }
+    }
+    red[l.x] = s;
+    workgroupBarrier();
+    if (lane == 0u && col < p.n) {
+        var total = 0.0;
+        for (var i = 0u; i < lanes; i++) {
+            if (trans) { total += red[col_local * 32u + i]; } else { total += red[i * 32u + col_local]; }
+        }
+        if ((p.flags & BIAS) != 0u) { total += d[col]; }
+        let at = p.offc + col;
+        if ((p.flags & ACCUMULATE) != 0u) { total += c[at]; }
+        c[at] = total;
+    }
+}
+
+// c[i] = a[offa + i] + b[offb + i] for the first `count` values (token embedding plus position).
+@compute @workgroup_size(256)
+fn embed(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let i = global_index(wg, l);
+    if (i >= p.count) { return; }
+    c[i] = a[p.offa + i] + b[p.offb + i];
+}

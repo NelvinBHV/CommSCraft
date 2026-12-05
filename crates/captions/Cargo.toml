@@ -15,3 +15,7 @@ tract-onnx = "=0.23.10"
 tract-hir = "=0.23.10"
 tract-linalg = { version = "=0.23.10", features = ["multithread-mm"] }
 serde_json = "1.0.149"
+
+[dev-dependencies]
+# The GPU encoder and decoder for the end-to-end check with a real model (test only).
+commscraft-gpu-infer = { path = "../gpu-infer" }

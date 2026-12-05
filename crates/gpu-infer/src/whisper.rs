@@ -7,9 +7,16 @@
 //! table, then per layer self-attention (heads of 64) and a feed-forward block, each after a
 //! layer norm and added back; a last layer norm. Any number of mel frames up to the table's
 //! length (twice its rows) is accepted, as CommSCraft shortens the window to the speech.
+//!
+//! The decoder (`decoder_model.onnx`): token embedding plus positional table, per layer masked
+//! self-attention over the tokens so far (keys and values kept on the GPU), attention over the
+//! encoder's output (its keys and values computed once per utterance) and a feed-forward block,
+//! each after a layer norm and added back; a last layer norm; the logits are the product with
+//! the token embedding (shared weights). One token per step, as a row times the weights.
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use tract_onnx::pb;
 use tract_onnx::prelude::Framework;
@@ -31,7 +38,7 @@ struct Layer {
 }
 
 pub struct Encoder {
-    gpu: Gpu,
+    gpu: Arc<Gpu>,
     mels: usize,
     width: usize,
     ffn: usize,
@@ -70,6 +77,22 @@ fn values(t: &pb::TensorProto) -> Result<Vec<f32>, Error> {
 }
 
 impl Weights {
+    /// The width of a 1-D tensor.
+    fn len_of(&self, name: &str) -> Result<usize, Error> {
+        match self.tensors.get(name).map(|(d, _)| d.as_slice()) {
+            Some([n]) => Ok(*n),
+            _ => Err(Error::Model(format!("no {name}"))),
+        }
+    }
+
+    /// The rows and columns of a 2-D tensor.
+    fn dims2(&self, name: &str) -> Result<(usize, usize), Error> {
+        match self.tensors.get(name).map(|(d, _)| d.as_slice()) {
+            Some([r, c]) => Ok((*r, *c)),
+            _ => Err(Error::Model(format!("no {name}"))),
+        }
+    }
+
     fn read(path: &Path) -> Result<Weights, Error> {
         let model = tract_onnx::onnx()
             .proto_model_for_path(path)
@@ -122,7 +145,7 @@ impl Weights {
 
 impl Encoder {
     /// Loads the encoder of `encoder_model.onnx` onto the GPU.
-    pub fn load(gpu: Gpu, path: &Path) -> Result<Encoder, Error> {
+    pub fn load(gpu: Arc<Gpu>, path: &Path) -> Result<Encoder, Error> {
         let w = Weights::read(path)?;
         let (pdims, _) = w
             .tensors
@@ -216,7 +239,7 @@ impl Encoder {
         })
     }
 
-    pub fn gpu(&self) -> &Gpu {
+    pub fn gpu(&self) -> &Arc<Gpu> {
         &self.gpu
     }
 
@@ -396,5 +419,316 @@ impl Encoder {
         r.layer_norm(&x, &out, &self.ln.0, &self.ln.1, tu, du, EPS);
         r.submit()?;
         g.read(&out, t * d)
+    }
+}
+
+struct DecoderLayer {
+    ln1: (Buffer, Buffer),
+    q: (Buffer, Buffer),
+    k: Buffer,
+    v: (Buffer, Buffer),
+    out: (Buffer, Buffer),
+    ln2: (Buffer, Buffer),
+    xq: (Buffer, Buffer),
+    xk: Buffer,
+    xv: (Buffer, Buffer),
+    xout: (Buffer, Buffer),
+    ln3: (Buffer, Buffer),
+    fc1: (Buffer, Buffer),
+    fc2: (Buffer, Buffer),
+    /// The keys and values of the tokens so far ([positions][width]).
+    own_k: Buffer,
+    own_v: Buffer,
+    /// The encoder output's keys and values ([rows][width], rows as in `begin`).
+    cross_k: Buffer,
+    cross_v: Buffer,
+}
+
+/// The Whisper decoder on the GPU, one token per step.
+pub struct Decoder {
+    gpu: Arc<Gpu>,
+    width: usize,
+    ffn: usize,
+    vocab: usize,
+    positions: usize,
+    /// The largest encoder output (rows) the cross caches hold.
+    max_rows: usize,
+    embed: Buffer,
+    pos: Buffer,
+    layers: Vec<DecoderLayer>,
+    ln: (Buffer, Buffer),
+    // Work buffers of one step.
+    x: Buffer,
+    y: Buffer,
+    q: Buffer,
+    o: Buffer,
+    ff: Buffer,
+    scores: Buffer,
+    logits: Buffer,
+    /// Rows of the current encoder output, and the next position.
+    rows: usize,
+    step: usize,
+}
+
+impl Decoder {
+    /// Loads the decoder of `decoder_model.onnx` onto the GPU; `max_rows` is the longest encoder
+    /// output it will attend to (1500 for the full 30 s window).
+    pub fn load(gpu: Arc<Gpu>, path: &Path, max_rows: usize) -> Result<Decoder, Error> {
+        let w = Weights::read(path)?;
+        let p = "model.decoder";
+        let (vocab, width) = w.dims2(&format!("{p}.embed_tokens.weight"))?;
+        let (positions, pw) = w.dims2(&format!("{p}.embed_positions.weight"))?;
+        if width == 0 || width % HEAD != 0 || pw != width {
+            return Err(Error::Model("decoder width".into()));
+        }
+        let ffn = w.len_of(&format!("{p}.layers.0.fc1.bias"))?;
+        let up = |v: &[f32]| gpu.upload(v);
+        let vector = |name: &str, n: usize| w.get(name, &[n]).and_then(up);
+        let pair = |prefix: &str| -> Result<(Buffer, Buffer), Error> {
+            Ok((
+                vector(&format!("{prefix}.weight"), width)?,
+                vector(&format!("{prefix}.bias"), width)?,
+            ))
+        };
+        let embed = w
+            .get(&format!("{p}.embed_tokens.weight"), &[vocab, width])
+            .and_then(up)?;
+        let pos = w
+            .get(&format!("{p}.embed_positions.weight"), &[positions, width])
+            .and_then(up)?;
+        let mut layers = Vec::new();
+        for i in 0.. {
+            let node = |n: &str| format!("/model/decoder/layers.{i}/{n}/MatMul");
+            if !w.matmul.contains_key(&node("self_attn/q_proj")) {
+                break;
+            }
+            let square = |n: &str| w.product(&node(n), &[width, width]).and_then(up);
+            let bias = |n: &str, len: usize| vector(&format!("{p}.layers.{i}.{n}.bias"), len);
+            let with_bias = |n: &str| -> Result<(Buffer, Buffer), Error> {
+                Ok((square(&n.replace('.', "/"))?, bias(n, width)?))
+            };
+            layers.push(DecoderLayer {
+                ln1: pair(&format!("{p}.layers.{i}.self_attn_layer_norm"))?,
+                q: with_bias("self_attn.q_proj")?,
+                k: square("self_attn/k_proj")?,
+                v: with_bias("self_attn.v_proj")?,
+                out: with_bias("self_attn.out_proj")?,
+                ln2: pair(&format!("{p}.layers.{i}.encoder_attn_layer_norm"))?,
+                xq: with_bias("encoder_attn.q_proj")?,
+                xk: square("encoder_attn/k_proj")?,
+                xv: with_bias("encoder_attn.v_proj")?,
+                xout: with_bias("encoder_attn.out_proj")?,
+                ln3: pair(&format!("{p}.layers.{i}.final_layer_norm"))?,
+                fc1: (
+                    w.product(&node("fc1"), &[width, ffn]).and_then(up)?,
+                    bias("fc1", ffn)?,
+                ),
+                fc2: (
+                    w.product(&node("fc2"), &[ffn, width]).and_then(up)?,
+                    bias("fc2", width)?,
+                ),
+                own_k: gpu.zeros(positions * width)?,
+                own_v: gpu.zeros(positions * width)?,
+                cross_k: gpu.zeros(max_rows * width)?,
+                cross_v: gpu.zeros(max_rows * width)?,
+            });
+        }
+        if layers.is_empty() {
+            return Err(Error::Model("no decoder layers".into()));
+        }
+        let ln = pair(&format!("{p}.layer_norm"))?;
+        let heads = width / HEAD;
+        Ok(Decoder {
+            x: gpu.zeros(width)?,
+            y: gpu.zeros(width)?,
+            q: gpu.zeros(width)?,
+            o: gpu.zeros(width)?,
+            ff: gpu.zeros(ffn)?,
+            scores: gpu.zeros(heads * max_rows.max(positions))?,
+            logits: gpu.zeros(vocab)?,
+            gpu,
+            width,
+            ffn,
+            vocab,
+            positions,
+            max_rows,
+            embed,
+            pos,
+            layers,
+            ln,
+            rows: 0,
+            step: 0,
+        })
+    }
+
+    /// The vocabulary size (the length of the logits).
+    pub fn vocab(&self) -> usize {
+        self.vocab
+    }
+
+    /// Starts an utterance: the encoder output (`rows` rows of the model width); computes its
+    /// keys and values for every layer and forgets the tokens of the last utterance.
+    pub fn begin(&mut self, features: &[f32], rows: usize) -> Result<(), Error> {
+        let d = self.width;
+        if rows == 0 || rows > self.max_rows || features.len() != rows * d {
+            return Err(Error::Model(format!(
+                "{rows} encoder rows do not fit the decoder"
+            )));
+        }
+        let u = |x: usize| u32::try_from(x).map_err(|_| Error::Model("too large".into()));
+        let (du, ru) = (u(d)?, u(rows)?);
+        let g = &self.gpu;
+        let enc = g.upload(features)?;
+        let mut r = g.run();
+        let dense = Params {
+            m: ru,
+            n: du,
+            k: du,
+            lda: du,
+            ldb: du,
+            ldc: du,
+            ..Params::default()
+        };
+        for l in &self.layers {
+            r.matmul(&enc, &l.xk, &l.cross_k, None, dense, 1);
+            r.matmul(&enc, &l.xv.0, &l.cross_v, Some(&l.xv.1), dense, 1);
+        }
+        r.submit()?;
+        self.rows = rows;
+        self.step = 0;
+        Ok(())
+    }
+
+    /// Feeds the next token and returns the logits for the token after it.
+    pub fn next(&mut self, token: u32) -> Result<Vec<f32>, Error> {
+        let d = self.width;
+        if self.rows == 0 {
+            return Err(Error::Model("decoder: no utterance begun".into()));
+        }
+        if self.step >= self.positions || token as usize >= self.vocab {
+            return Err(Error::Model(
+                "decoder: token or position out of range".into(),
+            ));
+        }
+        let u = |x: usize| u32::try_from(x).map_err(|_| Error::Model("too large".into()));
+        let (du, fu, hu, head) = (u(d)?, u(self.ffn)?, u(d / HEAD)?, u(HEAD)?);
+        let pos = u(self.step)?;
+        let len = pos + 1;
+        let rows = u(self.rows)?;
+        let scale = 1.0 / (HEAD as f32).sqrt();
+        let g = &self.gpu;
+        let mut r = g.run();
+        r.embed(&self.embed, token, &self.pos, pos, &self.x, du);
+        let row = |n: u32, k: u32, flags: u32| Params {
+            n,
+            k,
+            ldb: n,
+            flags,
+            ..Params::default()
+        };
+        // Attention of the one query row over `keys` rows of the caches.
+        let attend = |r: &mut crate::Run<'_>,
+                      kc: &Buffer,
+                      vc: &Buffer,
+                      keys: u32,
+                      q: &Buffer,
+                      o: &Buffer| {
+            r.matmul(
+                q,
+                kc,
+                &self.scores,
+                None,
+                Params {
+                    m: 1,
+                    n: keys,
+                    k: head,
+                    lda: du,
+                    ldb: du,
+                    ldc: keys,
+                    sa: head,
+                    sb: head,
+                    sc: keys,
+                    flags: TRANS_B,
+                    ..Params::default()
+                },
+                hu,
+            );
+            r.softmax(&self.scores, hu, keys, scale);
+            r.matmul(
+                &self.scores,
+                vc,
+                o,
+                None,
+                Params {
+                    m: 1,
+                    n: head,
+                    k: keys,
+                    lda: keys,
+                    ldb: du,
+                    ldc: du,
+                    sa: keys,
+                    sb: head,
+                    sc: head,
+                    ..Params::default()
+                },
+                hu,
+            );
+        };
+        for l in &self.layers {
+            r.layer_norm(&self.x, &self.y, &l.ln1.0, &l.ln1.1, 1, du, EPS);
+            r.gemv(&self.y, &l.q.0, &self.q, Some(&l.q.1), row(du, du, 0));
+            let at = Params {
+                offc: pos * du,
+                ..row(du, du, 0)
+            };
+            r.gemv(&self.y, &l.k, &l.own_k, None, at);
+            r.gemv(&self.y, &l.v.0, &l.own_v, Some(&l.v.1), at);
+            attend(&mut r, &l.own_k, &l.own_v, len, &self.q, &self.o);
+            r.gemv(
+                &self.o,
+                &l.out.0,
+                &self.x,
+                Some(&l.out.1),
+                row(du, du, ACCUMULATE),
+            );
+            r.layer_norm(&self.x, &self.y, &l.ln2.0, &l.ln2.1, 1, du, EPS);
+            r.gemv(&self.y, &l.xq.0, &self.q, Some(&l.xq.1), row(du, du, 0));
+            attend(&mut r, &l.cross_k, &l.cross_v, rows, &self.q, &self.o);
+            r.gemv(
+                &self.o,
+                &l.xout.0,
+                &self.x,
+                Some(&l.xout.1),
+                row(du, du, ACCUMULATE),
+            );
+            r.layer_norm(&self.x, &self.y, &l.ln3.0, &l.ln3.1, 1, du, EPS);
+            r.gemv(&self.y, &l.fc1.0, &self.ff, Some(&l.fc1.1), row(fu, du, 0));
+            r.gelu(&self.ff, fu);
+            r.gemv(
+                &self.ff,
+                &l.fc2.0,
+                &self.x,
+                Some(&l.fc2.1),
+                row(du, fu, ACCUMULATE),
+            );
+        }
+        r.layer_norm(&self.x, &self.y, &self.ln.0, &self.ln.1, 1, du, EPS);
+        let vu = u(self.vocab)?;
+        r.gemv(
+            &self.y,
+            &self.embed,
+            &self.logits,
+            None,
+            Params {
+                n: vu,
+                k: du,
+                ldb: du,
+                flags: TRANS_B,
+                ..Params::default()
+            },
+        );
+        r.submit()?;
+        self.step += 1;
+        g.read(&self.logits, self.vocab)
     }
 }

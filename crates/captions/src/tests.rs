@@ -165,6 +165,33 @@ fn transcribes_with_a_real_model() {
     };
     let lang = std::env::var("COMMSCRAFT_WHISPER_TEST_LANG").ok();
     let mut t = Transcriber::load(std::path::Path::new(&dir), lang.as_deref()).unwrap();
+    // With COMMSCRAFT_WHISPER_TEST_GPU: encoder and decoder on the GPU.
+    if std::env::var_os("COMMSCRAFT_WHISPER_TEST_GPU").is_some() {
+        use commscraft_gpu_infer::{whisper, Gpu};
+        struct E(whisper::Encoder);
+        impl Encode for E {
+            fn encode(&self, mel: &[f32], frames: usize) -> Result<Vec<f32>, String> {
+                self.0.encode(mel, frames).map_err(|e| e.to_string())
+            }
+        }
+        struct D(whisper::Decoder);
+        impl Decode for D {
+            fn begin(&mut self, f: &[f32], rows: usize) -> Result<(), String> {
+                self.0.begin(f, rows).map_err(|e| e.to_string())
+            }
+            fn next(&mut self, token: u32) -> Result<Vec<f32>, String> {
+                self.0.next(token).map_err(|e| e.to_string())
+            }
+        }
+        let dir = std::path::Path::new(&dir);
+        let g = std::sync::Arc::new(Gpu::open(None).unwrap());
+        eprintln!("on {}", g.name);
+        let e = whisper::Encoder::load(g.clone(), &dir.join("encoder_model.onnx")).unwrap();
+        let d = whisper::Decoder::load(g, &dir.join("decoder_model.onnx"), 1500).unwrap();
+        t.use_encoder(Box::new(E(e)));
+        t.use_decoder(Box::new(D(d)));
+        t.calibrate();
+    }
     let raw = std::fs::read(pcm).unwrap();
     let samples: Vec<f32> = raw
         .as_chunks::<2>()
@@ -172,9 +199,19 @@ fn transcribes_with_a_real_model() {
         .iter()
         .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
         .collect();
-    let start = std::time::Instant::now();
-    let text = t.transcribe(&samples).unwrap();
-    eprintln!("transcribed in {:?}: {text}", start.elapsed());
+    let mut text = String::new();
+    for _ in 0..4 {
+        let start = std::time::Instant::now();
+        text = t.transcribe(&samples).unwrap();
+        if let Some(c) = t.take_choice() {
+            eprintln!("chosen: {c}");
+        }
+        let (enc, dec) = t.timing();
+        eprintln!(
+            "transcribed in {:?} (encoder {enc:?}, decoder {dec:?}): {text}",
+            start.elapsed()
+        );
+    }
     assert!(
         text.to_lowercase().contains(&expect.to_lowercase()),
         "{text}"

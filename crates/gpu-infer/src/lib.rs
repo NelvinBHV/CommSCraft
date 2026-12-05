@@ -103,6 +103,8 @@ struct Pipelines {
     add: wgpu::ComputePipeline,
     layer_norm: wgpu::ComputePipeline,
     softmax: wgpu::ComputePipeline,
+    gemv: wgpu::ComputePipeline,
+    embed: wgpu::ComputePipeline,
 }
 
 /// The chosen GPU with the kernels compiled.
@@ -249,6 +251,8 @@ impl Gpu {
             add: pipeline("add"),
             layer_norm: pipeline("layer_norm"),
             softmax: pipeline("softmax"),
+            gemv: pipeline("gemv"),
+            embed: pipeline("embed"),
         };
         let placeholder = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -582,6 +586,47 @@ impl Run<'_> {
         let (gx, gy) = rows_2d(rows);
         let pl = &self.gpu.pipelines.softmax;
         self.dispatch(pl, None, None, x, None, &p, (gx, gy, 1));
+    }
+
+    /// One row times a matrix (see `gemv` in the shader): `p.n` columns, `p.k` values, offsets
+    /// and strides as there.
+    pub(crate) fn gemv(
+        &mut self,
+        a: &Buffer,
+        b: &Buffer,
+        c: &Buffer,
+        bias: Option<&Buffer>,
+        p: Params,
+    ) {
+        let mut p = p;
+        if bias.is_some() {
+            p.flags |= BIAS;
+        }
+        let cols = if p.flags & TRANS_B != 0 { 8 } else { 32 };
+        let (gx, gy) = rows_2d(p.n.div_ceil(cols));
+        let pl = &self.gpu.pipelines.gemv;
+        self.dispatch(pl, Some(a), Some(b), c, bias, &p, (gx, gy, 1));
+    }
+
+    /// out = table[row] + positions[pos] (rows of `width`).
+    pub(crate) fn embed(
+        &mut self,
+        table: &Buffer,
+        row: u32,
+        positions: &Buffer,
+        pos: u32,
+        out: &Buffer,
+        width: u32,
+    ) {
+        let p = Params {
+            offa: row.saturating_mul(width),
+            offb: pos.saturating_mul(width),
+            count: width,
+            ..Params::default()
+        };
+        let (gx, gy) = groups_1d(width);
+        let pl = &self.gpu.pipelines.embed;
+        self.dispatch(pl, Some(table), Some(positions), out, None, &p, (gx, gy, 1));
     }
 
     /// Runs what was recorded.

@@ -248,7 +248,7 @@ fn encoder_matches_tract() {
     let path = dir.join("encoder_model.onnx");
     let Some(g) = gpu() else { return };
     eprintln!("{}: 128 tiles {}", g.name, g.big_tiles());
-    let enc = whisper::Encoder::load(g, &path).unwrap();
+    let enc = whisper::Encoder::load(std::sync::Arc::new(g), &path).unwrap();
     let frames = 3000;
     let mel: Vec<f32> = (0..enc.mels() * frames)
         .map(|i| (i as f32 * 0.013).sin() * 0.8)
@@ -340,4 +340,93 @@ fn matmul_speed() {
             2.0 * (m * n * k * reps) as f64 / s / 1e9
         );
     }
+}
+
+/// The decoder on the GPU gives the logits tract gives for the installed model: four tokens
+/// (start, German, transcribe, no timestamps) against a made-up encoder output of 500 rows.
+/// Needs a GPU and the model: run with `--ignored`.
+#[test]
+#[ignore]
+fn decoder_matches_tract() {
+    use tract_onnx::prelude::*;
+    let dir = std::env::var_os("COMMSCRAFT_WHISPER_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|h| std::path::PathBuf::from(h).join(".local/share/CommSCraft/models/whisper"))
+        })
+        .unwrap();
+    let path = dir.join("decoder_model.onnx");
+    let Some(g) = gpu() else { return };
+    let mut dec = whisper::Decoder::load(std::sync::Arc::new(g), &path, 1500).unwrap();
+    let (rows, width) = (500usize, 768usize);
+    let features: Vec<f32> = (0..rows * width)
+        .map(|i| ((i as f32) * 0.0071).sin() * 0.9)
+        .collect();
+    let tokens: [i64; 4] = [50258, 50261, 50359, 50363];
+    let t = std::time::Instant::now();
+    dec.begin(&features, rows).unwrap();
+    eprintln!("begin: {} ms", t.elapsed().as_millis());
+    let mut got = Vec::new();
+    for &tok in &tokens {
+        got.push(dec.next(tok as u32).unwrap());
+    }
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        dec.next(1000).unwrap();
+    }
+    eprintln!(
+        "GPU decoder step: {:.1} ms",
+        t.elapsed().as_secs_f64() * 1e3 / 20.0
+    );
+    let plan = tract_onnx::onnx()
+        .with_ignore_output_shapes(true)
+        .with_ignore_value_info(true)
+        .model_for_path(&path)
+        .unwrap()
+        .with_input_fact(0, i64::fact([1, 4]).into())
+        .unwrap()
+        .with_input_fact(1, f32::fact([1, rows, width]).into())
+        .unwrap()
+        .into_optimized()
+        .unwrap()
+        .into_runnable()
+        .unwrap();
+    let ids: Tensor = tract_ndarray::Array2::from_shape_vec((1, 4), tokens.to_vec())
+        .unwrap()
+        .into();
+    let enc: Tensor = tract_ndarray::Array3::from_shape_vec((1, rows, width), features)
+        .unwrap()
+        .into();
+    let out = plan.run(tvec!(ids.into(), enc.into())).unwrap();
+    let logits = out[0].to_plain_array_view::<f32>().unwrap();
+    let vocab = dec.vocab();
+    let mut worst = 0f32;
+    for (pos, g) in got.iter().enumerate() {
+        let want: Vec<f32> = logits
+            .iter()
+            .skip(pos * vocab)
+            .take(vocab)
+            .copied()
+            .collect();
+        let diff = g
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        let argmax = |v: &[f32]| {
+            v.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|x| x.0)
+        };
+        eprintln!(
+            "position {pos}: largest difference {diff}, best {:?} / {:?}",
+            argmax(g),
+            argmax(&want)
+        );
+        assert_eq!(argmax(g), argmax(&want));
+        worst = worst.max(diff);
+    }
+    assert!(worst < 2e-2, "{worst}");
 }

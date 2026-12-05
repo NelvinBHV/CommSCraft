@@ -44,7 +44,7 @@ pub fn helper_main() -> i32 {
     // Ends with the client (a parent that is already gone closed the channel: seen below).
     let _ = commscraft_helper_ipc::die_with_parent();
     // The GPU for the models is chosen before the sandbox, which then grants only its device.
-    let gpu = compute_gpu();
+    let (gpu, automatic) = compute_gpu();
     let devices = gpu.as_ref().map(|g| g.device_files()).unwrap_or_default();
     // Before any model file is read (issue #144: fail closed).
     if let Err(code) = crate::video_window::confine_infer(&devices) {
@@ -64,7 +64,7 @@ pub fn helper_main() -> i32 {
             closed.store(true, Ordering::SeqCst);
         })
     };
-    work(&jobs, &channel, &closed, gpu);
+    work(&jobs, &channel, &closed, gpu, automatic);
     drop(jobs);
     let _ = reader.join();
     0
@@ -101,25 +101,29 @@ struct Models {
     translate: Option<String>,
     whisper: Option<Result<Transcriber, String>>,
     translators: HashMap<String, Result<commscraft_translate::Translator, String>>,
-    /// The GPU for the encoder (I-22), or none: tract on the CPU.
+    /// The GPU for encoder and decoder (I-22), or none: tract on the CPU.
     gpu: Option<commscraft_gpu_select::Gpu>,
+    /// The GPU was chosen automatically: compare it with the CPU first.
+    automatic: bool,
 }
 
-/// The GPU the models compute on: `COMMSCRAFT_MODELS_GPU` = `auto` (the automatic choice) or a
-/// render node (`renderD129`); otherwise the CPU (measured: the GPU encoder alone is not faster
-/// on every machine yet).
-fn compute_gpu() -> Option<commscraft_gpu_select::Gpu> {
+/// The GPU the models compute on and whether it was chosen automatically:
+/// `COMMSCRAFT_MODELS_GPU` = `cpu` (only the CPU), a render node (`renderD129`, always that GPU)
+/// or unset/`auto` (the automatic choice; the first utterances then compare it with the CPU,
+/// since a weak integrated GPU is slower than tract – measured).
+fn compute_gpu() -> (Option<commscraft_gpu_select::Gpu>, bool) {
     use commscraft_gpu_select::{choose, list, Preference, Purpose};
     let preference = match std::env::var("COMMSCRAFT_MODELS_GPU")
         .ok()
         .as_deref()
         .map(str::trim)
     {
-        Some("auto") => Preference::Automatic,
+        Some("cpu") => Preference::CpuOnly,
         Some(n) if n.starts_with("renderD") => Preference::Node(n.to_string()),
-        _ => Preference::CpuOnly,
+        _ => Preference::Automatic,
     };
-    choose(&list(), &preference, Purpose::Compute)
+    let automatic = preference == Preference::Automatic;
+    (choose(&list(), &preference, Purpose::Compute), automatic)
 }
 
 /// The Whisper encoder on the GPU (`commscraft-gpu-infer`).
@@ -131,25 +135,51 @@ impl commscraft_captions::Encode for GpuEncoder {
     }
 }
 
+/// The Whisper decoder on the GPU.
+struct GpuDecoder(commscraft_gpu_infer::whisper::Decoder);
+
+impl commscraft_captions::Decode for GpuDecoder {
+    fn begin(&mut self, features: &[f32], rows: usize) -> Result<(), String> {
+        self.0.begin(features, rows).map_err(|e| e.to_string())
+    }
+
+    fn next(&mut self, token: u32) -> Result<Vec<f32>, String> {
+        self.0.next(token).map_err(|e| e.to_string())
+    }
+}
+
 fn verbose() -> bool {
     std::env::var_os("COMMSCRAFT_VERBOSE").is_some()
 }
 
-/// Loads the encoder onto the chosen GPU; why not, when it cannot (tract is used then).
-fn gpu_encoder(
+/// The longest encoder output the GPU decoder attends to (the full 30 s window).
+const MAX_ENCODER_ROWS: usize = 1500;
+
+/// Loads encoder and decoder onto the chosen GPU (one device for both); why not, when it
+/// cannot (tract is used then).
+fn gpu_whisper(
     gpu: &commscraft_gpu_select::Gpu,
     dir: &std::path::Path,
-) -> Result<GpuEncoder, String> {
-    let device =
-        commscraft_gpu_infer::Gpu::open(gpu.pci_address().as_deref()).map_err(|e| e.to_string())?;
+) -> Result<(GpuEncoder, GpuDecoder), String> {
+    let device = std::sync::Arc::new(
+        commscraft_gpu_infer::Gpu::open(gpu.pci_address().as_deref()).map_err(|e| e.to_string())?,
+    );
     let name = device.name.clone();
-    let encoder =
-        commscraft_gpu_infer::whisper::Encoder::load(device, &dir.join("encoder_model.onnx"))
-            .map_err(|e| e.to_string())?;
+    let encoder = commscraft_gpu_infer::whisper::Encoder::load(
+        device.clone(),
+        &dir.join("encoder_model.onnx"),
+    )
+    .map_err(|e| e.to_string())?;
+    let decoder = commscraft_gpu_infer::whisper::Decoder::load(
+        device,
+        &dir.join("decoder_model.onnx"),
+        MAX_ENCODER_ROWS,
+    )
+    .map_err(|e| e.to_string())?;
     if verbose() {
-        eprintln!("captions: the encoder computes on {name}");
+        eprintln!("captions: encoder and decoder compute on {name}");
     }
-    Ok(GpuEncoder(encoder))
+    Ok((GpuEncoder(encoder), GpuDecoder(decoder)))
 }
 
 impl Models {
@@ -168,13 +198,20 @@ impl Models {
                     crate::models::verify("whisper")
                 };
                 let gpu = self.gpu.clone();
+                let automatic = self.automatic;
                 checked
                     .and_then(|()| {
                         Transcriber::load(&dir, self.language.as_deref()).map_err(|e| e.to_string())
                     })
                     .map(|mut t| {
-                        match gpu.as_ref().map(|g| gpu_encoder(g, &dir)) {
-                            Some(Ok(e)) => t.use_encoder(Box::new(e)),
+                        match gpu.as_ref().map(|g| gpu_whisper(g, &dir)) {
+                            Some(Ok((e, d))) => {
+                                t.use_encoder(Box::new(e));
+                                t.use_decoder(Box::new(d));
+                                if automatic {
+                                    t.calibrate();
+                                }
+                            }
                             Some(Err(e)) if verbose() => {
                                 eprintln!("captions: on the CPU ({e})");
                             }
@@ -229,6 +266,7 @@ fn work(
     out: &Channel,
     closed: &AtomicBool,
     gpu: Option<commscraft_gpu_select::Gpu>,
+    automatic: bool,
 ) {
     let mut models = Models {
         language: None,
@@ -236,6 +274,7 @@ fn work(
         whisper: None,
         translators: HashMap::new(),
         gpu,
+        automatic,
     };
     let mut streams: HashMap<u8, Segmenter> = HashMap::new();
     // Streams that ended: their queued audio is dropped (stream numbers are not used again
@@ -281,6 +320,11 @@ fn work(
                 if let Some(Ok(t)) = models.whisper.as_mut() {
                     if let Some(fault) = t.take_gpu_fault() {
                         eprintln!("captions: the GPU failed, on the CPU from now on ({fault})");
+                    }
+                    if let Some(choice) = t.take_choice() {
+                        if verbose() {
+                            eprintln!("captions: compared with the CPU: {choice}");
+                        }
                     }
                 }
                 if verbose() {

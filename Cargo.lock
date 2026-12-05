@@ -893,6 +893,7 @@ dependencies = [
 name = "commscraft-captions"
 version = "0.92.23"
 dependencies = [
+ "commscraft-gpu-infer",
  "serde_json",
  "tract-hir",
  "tract-linalg",
