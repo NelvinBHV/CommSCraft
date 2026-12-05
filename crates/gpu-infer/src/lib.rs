@@ -97,6 +97,7 @@ impl Buffer {
 
 struct Pipelines {
     matmul: wgpu::ComputePipeline,
+    matmul_big: wgpu::ComputePipeline,
     im2col: wgpu::ComputePipeline,
     gelu: wgpu::ComputePipeline,
     add: wgpu::ComputePipeline,
@@ -113,6 +114,9 @@ pub struct Gpu {
     placeholder: wgpu::Buffer,
     /// What wgpu reported outside an error scope (taken after each run).
     fault: Arc<Mutex<Option<String>>>,
+    /// Large products with 128 × 128 tiles (faster on some GPUs, slower on others: measured
+    /// once when the GPU is opened).
+    big_tiles: bool,
     pub name: String,
 }
 
@@ -239,6 +243,7 @@ impl Gpu {
         };
         let pipelines = Pipelines {
             matmul: pipeline("matmul"),
+            matmul_big: pipeline("matmul_big"),
             im2col: pipeline("im2col"),
             gelu: pipeline("gelu"),
             add: pipeline("add"),
@@ -254,15 +259,59 @@ impl Gpu {
         if let Some(e) = scope.pop().await {
             return Err(Error::Gpu(format!("kernels: {e}")));
         }
-        Ok(Gpu {
+        let mut gpu = Gpu {
             device,
             queue,
             layout,
             pipelines,
             placeholder,
             fault,
+            big_tiles: false,
             name: format!("{} ({})", info.name, info.driver),
-        })
+        };
+        gpu.big_tiles = gpu.big_tiles_faster()?;
+        Ok(gpu)
+    }
+
+    /// Times both matmul kernels on a product of the size of a Whisper layer and says whether
+    /// the 128-tile kernel won. Each kernel runs once to warm up, then three times timed.
+    fn big_tiles_faster(&self) -> Result<bool, Error> {
+        let (m, n, k) = (1024u32, 1024u32, 512u32);
+        let a = self.zeros((m * k) as usize)?;
+        let b = self.zeros((n * k) as usize)?;
+        let c = self.zeros((m * n) as usize)?;
+        let p = Params {
+            m,
+            n,
+            k,
+            lda: k,
+            ldb: k,
+            ldc: n,
+            flags: TRANS_B,
+            ..Params::default()
+        };
+        let time = |big: bool| -> Result<std::time::Duration, Error> {
+            let mut r = self.run();
+            r.matmul_with(&a, &b, &c, None, p, 1, big);
+            r.submit()?;
+            self.read(&c, 1)?;
+            let start = std::time::Instant::now();
+            let mut r = self.run();
+            for _ in 0..3 {
+                r.matmul_with(&a, &b, &c, None, p, 1, big);
+            }
+            r.submit()?;
+            self.read(&c, 1)?;
+            Ok(start.elapsed())
+        };
+        let small = time(false)?;
+        let big = time(true)?;
+        Ok(big < small)
+    }
+
+    /// Whether large products use the 128-tile kernel on this GPU.
+    pub fn big_tiles(&self) -> bool {
+        self.big_tiles
     }
 
     fn check_size(&self, len: usize) -> Result<u64, Error> {
@@ -438,16 +487,39 @@ impl Run<'_> {
         p: Params,
         batch: u32,
     ) {
+        let big = self.gpu.big_tiles && p.m >= 256 && p.n >= 256;
+        self.matmul_with(a, b, c, bias, p, batch, big);
+    }
+
+    /// `matmul` with the kernel chosen by the caller.
+    #[allow(clippy::too_many_arguments)]
+    fn matmul_with(
+        &mut self,
+        a: &Buffer,
+        b: &Buffer,
+        c: &Buffer,
+        bias: Option<&Buffer>,
+        p: Params,
+        batch: u32,
+        big: bool,
+    ) {
         let mut p = p;
         if bias.is_some() {
             p.flags |= BIAS;
         }
+        // Large products may use 128 × 128 tiles; small ones (attention heads, decoder rows)
+        // would leave most of such a tile empty.
+        let tile = if big { 128 } else { 64 };
         let groups = (
-            p.n.div_ceil(64).max(1),
-            p.m.div_ceil(64).max(1),
+            p.n.div_ceil(tile).max(1),
+            p.m.div_ceil(tile).max(1),
             batch.max(1),
         );
-        let pl = &self.gpu.pipelines.matmul;
+        let pl = if big {
+            &self.gpu.pipelines.matmul_big
+        } else {
+            &self.gpu.pipelines.matmul
+        };
         self.dispatch(pl, Some(a), Some(b), c, bias, &p, groups);
     }
 

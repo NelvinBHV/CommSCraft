@@ -86,6 +86,106 @@ fn matmul(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l:
     store_row(base_c, row0 + l.y * 4u + 3u, col0 + l.x * 4u, acc3);
 }
 
+// matmul for large products: a tile of 128 × 128 per workgroup, 8 × 8 per thread (rows
+// 8·y…8·y+7, columns 4·x…4·x+3 and 64+4·x…64+4·x+3), k in steps of 8. Same parameters and
+// result as `matmul`; more arithmetic per value read from workgroup memory.
+const BT: u32 = 128u;
+const BK: u32 = 8u;
+
+@compute @workgroup_size(16, 16)
+fn matmul_big(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let row0 = wg.y * BT;
+    let col0 = wg.x * BT;
+    let base_a = p.offa + wg.z * p.sa;
+    let base_b = p.offb + wg.z * p.sb;
+    let base_c = p.offc + wg.z * p.sc;
+    let trans = (p.flags & TRANS_B) != 0u;
+    var acc0l = vec4<f32>(0.0);
+    var acc0r = vec4<f32>(0.0);
+    var acc1l = vec4<f32>(0.0);
+    var acc1r = vec4<f32>(0.0);
+    var acc2l = vec4<f32>(0.0);
+    var acc2r = vec4<f32>(0.0);
+    var acc3l = vec4<f32>(0.0);
+    var acc3r = vec4<f32>(0.0);
+    var acc4l = vec4<f32>(0.0);
+    var acc4r = vec4<f32>(0.0);
+    var acc5l = vec4<f32>(0.0);
+    var acc5r = vec4<f32>(0.0);
+    var acc6l = vec4<f32>(0.0);
+    var acc6r = vec4<f32>(0.0);
+    var acc7l = vec4<f32>(0.0);
+    var acc7r = vec4<f32>(0.0);
+    let li = l.y * 16u + l.x;
+    for (var k0 = 0u; k0 < p.k; k0 += BK) {
+        for (var i = 0u; i < 4u; i++) {
+            let e = li + i * 256u;
+            // A: 8 neighbouring k per row; stored as [k][row].
+            let ar = e / BK;
+            let ak = e % BK;
+            let gr = row0 + ar;
+            let gk = k0 + ak;
+            var va = 0.0;
+            if (gr < p.m && gk < p.k) { va = a[base_a + gr * p.lda + gk]; }
+            tile_a[ak * BT + ar] = va;
+            var bk: u32;
+            var bc: u32;
+            if (trans) { bc = e / BK; bk = e % BK; } else { bk = e / BT; bc = e % BT; }
+            let gk2 = k0 + bk;
+            let gc = col0 + bc;
+            var vb = 0.0;
+            if (gk2 < p.k && gc < p.n) {
+                if (trans) { vb = b[base_b + gc * p.ldb + gk2]; } else { vb = b[base_b + gk2 * p.ldb + gc]; }
+            }
+            tile_b[bk * BT + bc] = vb;
+        }
+        workgroupBarrier();
+        for (var kk = 0u; kk < BK; kk++) {
+            let oa = kk * BT + l.y * 8u;
+            let av0 = vec4<f32>(tile_a[oa], tile_a[oa + 1u], tile_a[oa + 2u], tile_a[oa + 3u]);
+            let av1 = vec4<f32>(tile_a[oa + 4u], tile_a[oa + 5u], tile_a[oa + 6u], tile_a[oa + 7u]);
+            let ob = kk * BT + l.x * 4u;
+            let bl = vec4<f32>(tile_b[ob], tile_b[ob + 1u], tile_b[ob + 2u], tile_b[ob + 3u]);
+            let br = vec4<f32>(tile_b[ob + 64u], tile_b[ob + 65u], tile_b[ob + 66u], tile_b[ob + 67u]);
+            acc0l += av0[0] * bl;
+            acc0r += av0[0] * br;
+            acc1l += av0[1] * bl;
+            acc1r += av0[1] * br;
+            acc2l += av0[2] * bl;
+            acc2r += av0[2] * br;
+            acc3l += av0[3] * bl;
+            acc3r += av0[3] * br;
+            acc4l += av1[0] * bl;
+            acc4r += av1[0] * br;
+            acc5l += av1[1] * bl;
+            acc5r += av1[1] * br;
+            acc6l += av1[2] * bl;
+            acc6r += av1[2] * br;
+            acc7l += av1[3] * bl;
+            acc7r += av1[3] * br;
+        }
+        workgroupBarrier();
+    }
+    let r0 = row0 + l.y * 8u;
+    let c0 = col0 + l.x * 4u;
+    store_row(base_c, r0 + 0u, c0, acc0l);
+    store_row(base_c, r0 + 0u, c0 + 64u, acc0r);
+    store_row(base_c, r0 + 1u, c0, acc1l);
+    store_row(base_c, r0 + 1u, c0 + 64u, acc1r);
+    store_row(base_c, r0 + 2u, c0, acc2l);
+    store_row(base_c, r0 + 2u, c0 + 64u, acc2r);
+    store_row(base_c, r0 + 3u, c0, acc3l);
+    store_row(base_c, r0 + 3u, c0 + 64u, acc3r);
+    store_row(base_c, r0 + 4u, c0, acc4l);
+    store_row(base_c, r0 + 4u, c0 + 64u, acc4r);
+    store_row(base_c, r0 + 5u, c0, acc5l);
+    store_row(base_c, r0 + 5u, c0 + 64u, acc5r);
+    store_row(base_c, r0 + 6u, c0, acc6l);
+    store_row(base_c, r0 + 6u, c0 + 64u, acc6r);
+    store_row(base_c, r0 + 7u, c0, acc7l);
+    store_row(base_c, r0 + 7u, c0 + 64u, acc7r);
+}
+
 // Writes four results of one row (bias, accumulate, bounds as the flags say).
 fn store_row(base_c: u32, r: u32, col: u32, v: vec4<f32>) {
     if (r >= p.m) { return; }

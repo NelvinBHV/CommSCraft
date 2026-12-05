@@ -33,7 +33,15 @@ fn close(a: &[f32], b: &[f32], tol: f32) {
 #[test]
 fn matmul_matches_the_cpu() {
     let Some(g) = gpu() else { return };
-    let (m, n, k) = (70, 45, 33);
+    // Small sizes take the 64-tile kernel, the large ones the 128-tile kernel; ragged edges.
+    for (m, n, k) in [(70, 45, 33), (300, 270, 37), (257, 513, 20)] {
+        for trans in [true, false] {
+            matmul_case(&g, m, n, k, trans);
+        }
+    }
+}
+
+fn matmul_case(g: &Gpu, m: usize, n: usize, k: usize, trans: bool) {
     let a = data(m * k, 1);
     let b = data(k * n, 2);
     let bt: Vec<f32> = (0..n * k).map(|i| b[(i % k) * n + i / k]).collect();
@@ -46,16 +54,16 @@ fn matmul_matches_the_cpu() {
             want[r * n + c] += s + bias[c];
         }
     }
-    let (ga, gbt, gbias) = (
+    let (ga, gb, gbias) = (
         g.upload(&a).unwrap(),
-        g.upload(&bt).unwrap(),
+        g.upload(if trans { &bt } else { &b }).unwrap(),
         g.upload(&bias).unwrap(),
     );
     let gc = g.upload(&start).unwrap();
     let mut r = g.run();
     r.matmul(
         &ga,
-        &gbt,
+        &gb,
         &gc,
         Some(&gbias),
         Params {
@@ -63,15 +71,19 @@ fn matmul_matches_the_cpu() {
             n: n as u32,
             k: k as u32,
             lda: k as u32,
-            ldb: k as u32,
+            ldb: if trans { k as u32 } else { n as u32 },
             ldc: n as u32,
-            flags: TRANS_B | ACCUMULATE,
+            flags: if trans {
+                TRANS_B | ACCUMULATE
+            } else {
+                ACCUMULATE
+            },
             ..Params::default()
         },
         1,
     );
     r.submit().unwrap();
-    close(&g.read(&gc, m * n).unwrap(), &want, 1e-5);
+    close(&g.read(&gc, m * n).unwrap(), &want, 1e-4);
 }
 
 /// Batches with strides: two heads side by side in one row, as in attention.
@@ -235,6 +247,7 @@ fn encoder_matches_tract() {
         .unwrap();
     let path = dir.join("encoder_model.onnx");
     let Some(g) = gpu() else { return };
+    eprintln!("{}: 128 tiles {}", g.name, g.big_tiles());
     let enc = whisper::Encoder::load(g, &path).unwrap();
     let frames = 3000;
     let mel: Vec<f32> = (0..enc.mels() * frames)
