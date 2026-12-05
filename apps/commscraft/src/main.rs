@@ -1263,17 +1263,35 @@ impl DesktopApp {
 }
 
 impl DesktopApp {
-    /// Notes the main window's size and saves it once it stayed the same for two seconds (a
-    /// drag does not write the file on every frame; issue I-13).
+    /// Notes the main window's size and whether it is maximised, and saves them once they
+    /// stayed the same for two seconds (a drag does not write the file on every frame; issues
+    /// I-13, I-25). The size is the viewport's: egui's `inner_rect` needs the window's position,
+    /// which a Wayland client is never told (winit: `inner_position` is not supported there).
+    /// The position itself cannot be kept under Wayland for that reason; the compositor places
+    /// the window.
     fn keep_window_size(&mut self, ctx: &egui::Context) {
         if !self.keeps_size {
             return;
         }
-        let Some(r) = ctx.input(|i| i.viewport().inner_rect) else {
+        let (r, maximized, minimized) = ctx.input(|i| {
+            (
+                i.viewport_rect(),
+                i.viewport().maximized,
+                i.viewport().minimized,
+            )
+        });
+        if minimized == Some(true) || r.width() <= 0.0 || r.height() <= 0.0 {
             return;
-        };
+        }
+        let maximized = maximized == Some(true);
+        if maximized != self.ui.prefs.window_maximized {
+            self.ui.prefs.window_maximized = maximized;
+            self.size_changed = Some(std::time::Instant::now());
+        }
+        // A maximised window keeps the size it had before, for when it is restored.
         let now = [r.width().round(), r.height().round()];
-        if prefs::window_size(&format!("{}x{}", now[0], now[1])).is_some()
+        if !maximized
+            && prefs::window_size(&format!("{}x{}", now[0], now[1])).is_some()
             && self.ui.prefs.window_size != Some(now)
         {
             self.ui.prefs.window_size = Some(now);
@@ -1484,15 +1502,20 @@ fn main() {
     };
     // The size the window had when it was last changed (issue I-13), unless one is given or
     // the run takes screenshots.
-    let size = (!args.size_given && args.screenshot.is_none() && !args.demo)
-        .then(|| prefs::load().window_size)
-        .flatten()
+    let restore = !args.size_given && args.screenshot.is_none() && !args.demo;
+    let saved = restore.then(prefs::load);
+    let size = saved
+        .as_ref()
+        .and_then(|p| p.window_size)
         .unwrap_or([args.size.0, args.size.1]);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CommSCraft")
         .with_app_id("commscraft")
         .with_inner_size(size)
         .with_min_inner_size([340.0, 480.0]);
+    if saved.as_ref().is_some_and(|p| p.window_maximized) {
+        viewport = viewport.with_maximized(true);
+    }
     if let Some((w, h, rgba)) = decode_png(ICON) {
         viewport = viewport.with_icon(egui::IconData {
             rgba,
@@ -1631,13 +1654,16 @@ fn main() {
         let (sh, make) = (shared.clone(), first.take());
         // A window opened again from the notification area gets the size it last had.
         let mut opts = options.clone();
-        if let Some(size) = shared
+        if let Some(prefs) = shared
             .borrow()
             .as_ref()
             .filter(|a| a.keeps_size)
-            .and_then(|a| a.ui.prefs.window_size)
+            .map(|a| (a.ui.prefs.window_size, a.ui.prefs.window_maximized))
         {
-            opts.viewport = opts.viewport.with_inner_size(size);
+            if let Some(size) = prefs.0 {
+                opts.viewport = opts.viewport.with_inner_size(size);
+            }
+            opts.viewport = opts.viewport.with_maximized(prefs.1);
         }
         let result = eframe::run_native(
             "CommSCraft",

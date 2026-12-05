@@ -282,9 +282,16 @@ fn run(
     // becomes reachable through the contactCard endpoint.
     let mut no_photo: std::collections::BTreeMap<String, Services> =
         std::collections::BTreeMap::new();
+    // Requests taken from the channel and not yet worked on, and the photos already shown from
+    // the cache that still are to be asked for (issue I-24).
+    let mut queued: std::collections::VecDeque<Job> = std::collections::VecDeque::new();
+    let mut shown_kept = std::collections::BTreeSet::new();
     loop {
-        // New requests first; else a failed photo whose time has come; else wait.
-        let job = match rx.try_recv() {
+        // Requests taken before first; then new requests; else a failed photo whose time has
+        // come; else wait.
+        let from_queue = queued.pop_front();
+        let fresh_requests = from_queue.is_none();
+        let job = match from_queue.map(Ok).unwrap_or_else(|| rx.try_recv()) {
             Ok(j) => j,
             Err(mpsc::TryRecvError::Disconnected) => return,
             Err(mpsc::TryRecvError::Empty) => {
@@ -311,6 +318,28 @@ fn run(
                 }
             }
         };
+        // Issue I-24: every kept photo of the requests waiting is shown before any of them is
+        // asked of the servers – one slow request must not hold back the photos on the disk.
+        if fresh_requests {
+            queued.extend(rx.try_iter().take(QUEUE));
+            for j in std::iter::once(&job).chain(queued.iter()) {
+                let Job::Photo(uri, _) = j else { continue };
+                let key = uri.to_ascii_lowercase();
+                if seen.contains(&key) || shown_kept.contains(&key) {
+                    continue;
+                }
+                if let Some((bytes, fresh)) = kept(aor, uri) {
+                    if send_thumb(done, uri, &bytes).is_err() {
+                        return;
+                    }
+                    if fresh {
+                        seen.insert(key);
+                    } else {
+                        shown_kept.insert(key);
+                    }
+                }
+            }
+        }
         let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| {
             let (reply, answer) = mpsc::channel();
             ntlm_tx
@@ -588,10 +617,11 @@ fn run(
         if seen.contains(&key) {
             continue;
         }
-        // A kept photo at once (as the mobile clients show theirs); a fresh one needs no request.
+        // A kept photo at once (as the mobile clients show theirs; shown above already when it
+        // came with the requests); a fresh one needs no request.
         let had = kept(aor, &uri);
         if let Some((bytes, fresh)) = &had {
-            if send_thumb(done, &uri, bytes).is_err() {
+            if !shown_kept.remove(&key) && send_thumb(done, &uri, bytes).is_err() {
                 return;
             }
             if *fresh {
