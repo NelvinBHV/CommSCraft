@@ -274,6 +274,11 @@ fn encoder_matches_tract() {
     let input: Tensor = tract_ndarray::Array3::from_shape_vec((1, enc.mels(), frames), mel)
         .unwrap()
         .into();
+    for _ in 0..2 {
+        let t = std::time::Instant::now();
+        let _ = plan.run(tvec!(input.clone().into())).unwrap();
+        eprintln!("tract 30 s: {} ms", t.elapsed().as_millis());
+    }
     let want: Vec<f32> = plan.run(tvec!(input.into())).unwrap()[0]
         .to_plain_array_view::<f32>()
         .unwrap()
@@ -287,4 +292,39 @@ fn encoder_matches_tract() {
         .fold(0f32, f32::max);
     eprintln!("largest difference {worst}");
     assert!(worst < 1e-2, "{worst}");
+}
+
+#[test]
+#[ignore]
+fn matmul_speed() {
+    let Some(g) = gpu() else { return };
+    let (m, n, k) = (1500usize, 3072usize, 768usize);
+    let ga = g.upload(&data(m * k, 1)).unwrap();
+    let gb = g.upload(&data(n * k, 2)).unwrap();
+    let gc = g.zeros(m * n).unwrap();
+    let p = Params {
+        m: m as u32,
+        n: n as u32,
+        k: k as u32,
+        lda: k as u32,
+        ldb: k as u32,
+        ldc: n as u32,
+        flags: TRANS_B,
+        ..Params::default()
+    };
+    for reps in [1usize, 20] {
+        let t = std::time::Instant::now();
+        let mut r = g.run();
+        for _ in 0..reps {
+            r.matmul(&ga, &gb, &gc, None, p, 1);
+        }
+        r.submit().unwrap();
+        let _ = g.read(&gc, 4).unwrap();
+        let s = t.elapsed().as_secs_f64();
+        eprintln!(
+            "matmul x{reps}: {:.1} ms, {:.0} GFLOPS",
+            s * 1e3,
+            2.0 * (m * n * k * reps) as f64 / s / 1e9
+        );
+    }
 }

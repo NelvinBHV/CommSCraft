@@ -37,50 +37,66 @@ fn matmul(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) l:
     let base_b = p.offb + wg.z * p.sb;
     let base_c = p.offc + wg.z * p.sc;
     let trans = (p.flags & TRANS_B) != 0u;
-    var acc: array<f32, 16>;
+    // Four rows of four columns in registers (vectors, no indexed arrays: some drivers keep
+    // indexed function arrays in slow memory).
+    var acc0 = vec4<f32>(0.0);
+    var acc1 = vec4<f32>(0.0);
+    var acc2 = vec4<f32>(0.0);
+    var acc3 = vec4<f32>(0.0);
     let li = l.y * 16u + l.x;
     for (var k0 = 0u; k0 < p.k; k0 += KT) {
         for (var i = 0u; i < 4u; i++) {
             let e = li + i * 256u;
+            // A: neighbouring threads read neighbouring k (rows are k-contiguous).
             let ar = e / KT;
             let ak = e % KT;
             let gr = row0 + ar;
             let gk = k0 + ak;
             var va = 0.0;
             if (gr < p.m && gk < p.k) { va = a[base_a + gr * p.lda + gk]; }
-            tile_a[e] = va;
-            let bk = e / T;
-            let bc = e % T;
+            tile_a[ar * KT + ak] = va;
+            // B: neighbouring threads read along the contiguous axis of the stored matrix
+            // (k when B is given as [n][k], n otherwise); the tile is always [k][n].
+            var bk: u32;
+            var bc: u32;
+            if (trans) { bc = e / KT; bk = e % KT; } else { bk = e / T; bc = e % T; }
             let gk2 = k0 + bk;
             let gc = col0 + bc;
             var vb = 0.0;
             if (gk2 < p.k && gc < p.n) {
                 if (trans) { vb = b[base_b + gc * p.ldb + gk2]; } else { vb = b[base_b + gk2 * p.ldb + gc]; }
             }
-            tile_b[e] = vb;
+            tile_b[bk * T + bc] = vb;
         }
         workgroupBarrier();
         for (var kk = 0u; kk < KT; kk++) {
-            var bv: array<f32, 4>;
-            for (var j = 0u; j < 4u; j++) { bv[j] = tile_b[kk * T + l.x * 4u + j]; }
-            for (var i = 0u; i < 4u; i++) {
-                let av = tile_a[(l.y * 4u + i) * KT + kk];
-                for (var j = 0u; j < 4u; j++) { acc[i * 4u + j] += av * bv[j]; }
-            }
+            let o = kk * T + l.x * 4u;
+            let bv = vec4<f32>(tile_b[o], tile_b[o + 1u], tile_b[o + 2u], tile_b[o + 3u]);
+            let r = l.y * 4u;
+            acc0 += tile_a[r * KT + kk] * bv;
+            acc1 += tile_a[(r + 1u) * KT + kk] * bv;
+            acc2 += tile_a[(r + 2u) * KT + kk] * bv;
+            acc3 += tile_a[(r + 3u) * KT + kk] * bv;
         }
         workgroupBarrier();
     }
-    for (var i = 0u; i < 4u; i++) {
-        let r = row0 + l.y * 4u + i;
-        for (var j = 0u; j < 4u; j++) {
-            let col = col0 + l.x * 4u + j;
-            if (r < p.m && col < p.n) {
-                var v = acc[i * 4u + j];
-                if ((p.flags & BIAS) != 0u) { v += d[col]; }
-                let at = base_c + r * p.ldc + col;
-                if ((p.flags & ACCUMULATE) != 0u) { v += c[at]; }
-                c[at] = v;
-            }
+    store_row(base_c, row0 + l.y * 4u, col0 + l.x * 4u, acc0);
+    store_row(base_c, row0 + l.y * 4u + 1u, col0 + l.x * 4u, acc1);
+    store_row(base_c, row0 + l.y * 4u + 2u, col0 + l.x * 4u, acc2);
+    store_row(base_c, row0 + l.y * 4u + 3u, col0 + l.x * 4u, acc3);
+}
+
+// Writes four results of one row (bias, accumulate, bounds as the flags say).
+fn store_row(base_c: u32, r: u32, col: u32, v: vec4<f32>) {
+    if (r >= p.m) { return; }
+    for (var j = 0u; j < 4u; j++) {
+        let cc = col + j;
+        if (cc < p.n) {
+            var x = v[j];
+            if ((p.flags & BIAS) != 0u) { x += d[cc]; }
+            let at = base_c + r * p.ldc + cc;
+            if ((p.flags & ACCUMULATE) != 0u) { x += c[at]; }
+            c[at] = x;
         }
     }
 }
