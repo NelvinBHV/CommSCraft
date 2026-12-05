@@ -837,6 +837,14 @@ impl CommsUi {
             .collect();
     }
 
+    /// The setup assistant's Later (or Close) button.
+    pub fn close_setup(&mut self) {
+        if self.setup_open {
+            self.setup_open = false;
+            self.emit(UiIntent::SetupSeen);
+        }
+    }
+
     pub fn setup_open(&self) -> bool {
         self.setup_open
     }
@@ -863,6 +871,12 @@ impl CommsUi {
     }
 
     /// Selects what the main window shows (the views of the command line map to its tabs).
+    /// The contacts tab's sub-view (Groups, Status, Relationships, New), as its buttons choose.
+    pub fn set_contacts_view(&mut self, v: ContactsView) {
+        self.set_view(View::Contacts);
+        self.contacts_view = v;
+    }
+
     pub fn set_view(&mut self, v: View) {
         self.view = v;
         self.tab = match v {

@@ -142,7 +142,15 @@ texts! {
     copy: "Kopieren", "Copy";
     find_previous: "Frühere Unterhaltungen suchen", "Find previous conversations";
     status_alert: "Für Statusänderungsbenachrichtigungen markieren", "Tag for status change alerts";
-    relationships_unavailable: "Die Beziehungen bestehender Kontakte liest diese Oberfläche noch nicht; ändern lassen sie sich im Kontaktmenü.", "This interface does not read the relationships of existing contacts yet; change them in the contact menu.";
+    rel_none: "Niemand hat diese Beziehung.", "No one has this relationship.";
+    status_group_online: "Online", "Online";
+    status_group_away: "Abwesend", "Away";
+    status_group_unknown: "Unbekannt", "Unknown";
+    status_group_unavailable: "Nicht verfügbar", "Unavailable";
+    status_none_online: "Niemand ist online.", "No one is online.";
+    status_none_away: "Niemand ist abwesend.", "No one is away.";
+    status_none_unknown: "Bei niemandem ist der Status unbekannt.", "No one's status is unknown.";
+    status_none_unavailable: "Niemand ist nicht verfügbar.", "No one is unavailable.";
     no_new_subscribers: "Niemand Neues hat Sie hinzugefügt.", "Nobody new has added you.";
     added_you: "hat Sie zur Kontaktliste hinzugefügt", "added you to their contacts";
     distribution_group: "Verteilerliste", "Distribution list";

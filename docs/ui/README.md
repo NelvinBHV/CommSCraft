@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-05 · **Change:** minor (file transfer)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-05 · **Change:** minor (contact views)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -298,8 +298,9 @@ copied (clean-room rule).
   (*File*, *Meet now*, *Tools*, *Help*). A yellow bar shows the newest warning until it is closed;
   the footer has the audio device button and the state of the connection in words.
 - **Contacts:** search (contacts, conversations, the address book on the server), views by
-  *groups* (favourites, the groups of the contact list) and *status*; *relationships* and *new* are
-  not built. A contact opens with a double click; its menu offers a message, a call, a video call,
+  *groups* (favourites, the groups of the contact list), *status* (online, away, unknown,
+  unavailable, as the Windows client groups them), *relationships* (the five access levels with the
+  contacts the user put there) and *new* (people who added the user); an empty group says so. A contact opens with a double click; its menu offers a message, a call, a video call,
   the favourite mark and the contact card.
 - **Conversations:** all, missed (unread), calls (the call history).
 - **No telephony:** the interface shows no phone tab, no keypad for numbers and no phones area in

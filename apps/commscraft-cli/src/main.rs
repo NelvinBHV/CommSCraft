@@ -2021,6 +2021,8 @@ fn interactive(
                     }
                     E::OwnStatus(s) => println!("* your state: {s:?} (until you sign out)"),
                     E::OwnStatusFailed(c) => println!("* setting your state failed ({c})"),
+                    // `/privacy` lists them when asked.
+                    E::Relationships(_) => {}
                     E::NewSubscriber { uri, name } => {
                         // The URI comes from the server, the name from the other person.
                         println!("* {uri} (\"{name}\") added you to their contact list – /seen {uri}, /contact add {uri} or /privacy {uri} blocked");

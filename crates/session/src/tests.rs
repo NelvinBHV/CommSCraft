@@ -6185,3 +6185,71 @@ a=setup:passive\r\na=connection:existing\r\na=mid:1\r\na=recvonly\r\na=rtpmap:12
     );
     assert!(body.contains("a=setup:active"));
 }
+
+/// The set relationships go to the interface with the first containers (even when nobody is in
+/// them) and again only when a member changes ([MS-PRES] §2.2.2.5.1).
+#[test]
+fn relationships_are_reported_when_they_change() {
+    let (mut e, mut server, out) = signed_in();
+    let self_sub = sends(&out)
+        .into_iter()
+        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-roaming-self"))
+        .expect("self SUBSCRIBE");
+    let doc = |containers: &str| {
+        format!(
+            r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><containers xmlns="http://schemas.microsoft.com/2006/09/sip/containers">{containers}</containers></roamingData>"#
+        )
+    };
+    let told = |out: &[Output]| -> Vec<Vec<(pres::Relationship, Vec<String>)>> {
+        events(out)
+            .into_iter()
+            .filter_map(|ev| match ev {
+                Event::Relationships(l) => Some(l.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let first = e.on_message(
+        &answer(
+            &mut server,
+            &self_sub,
+            200,
+            Some("application/vnd-microsoft-roaming-self+xml"),
+            &doc(r#"<container id="200" version="1"><member type="sameEnterprise"/></container>"#),
+            &[("Expires", "600")],
+        ),
+        NOW,
+    );
+    let t = told(&first);
+    assert_eq!(t.len(), 1);
+    assert!(t[0].iter().all(|(_, users)| users.is_empty()));
+    // A NOTIFY with bob in the workgroup: reported.
+    let body = doc(
+        r#"<container id="300" version="2"><member type="user" value="bob@contoso.com"/></container>"#,
+    );
+    let notify = |server: &mut _, cseq: u32, body: &str| {
+        peer_request(
+            server,
+            &self_sub,
+            "NOTIFY",
+            cseq,
+            Some("application/vnd-microsoft-roaming-self+xml"),
+            body,
+            &[
+                ("Event", "vnd-microsoft-roaming-self"),
+                ("subscription-state", "active;expires=600"),
+            ],
+        )
+    };
+    let out = e.on_message(&notify(&mut server, 2, &body), NOW + 1);
+    let t = told(&out);
+    assert_eq!(t.len(), 1);
+    let workgroup = t[0]
+        .iter()
+        .find(|(r, _)| *r == pres::Relationship::Workgroup)
+        .unwrap();
+    assert_eq!(workgroup.1, vec!["bob@contoso.com".to_string()]);
+    // The same members again: nothing new for the interface.
+    let out = e.on_message(&notify(&mut server, 3, &body), NOW + 2);
+    assert!(told(&out).is_empty());
+}

@@ -1122,6 +1122,8 @@ pub enum AppEvent {
     Groups(Vec<String>),
     /// Someone added the user to their contact list.
     NewSubscriber(Subscriber),
+    /// The users with a set privacy relationship (addresses as `user@domain`).
+    Relationships(Vec<(Relation, Vec<String>)>),
     /// The members of a distribution group, or why there are none.
     DistributionMembers {
         email: String,
@@ -1214,6 +1216,20 @@ pub enum Relation {
     Blocked,
 }
 
+/// Set relationships kept at most.
+pub const MAX_RELATIONS: usize = 2000;
+
+/// The key of an address in [`AppState::relations`]: `user@domain` in lower case, without the
+/// `sip:` scheme or parameters (as the containers name their members, [MS-PRES] §4.9).
+pub fn relation_key(uri: &str) -> String {
+    let base = uri.split(';').next().unwrap_or("");
+    let base = base
+        .strip_prefix("sip:")
+        .or_else(|| base.strip_prefix("SIP:"))
+        .unwrap_or(base);
+    label(base).to_ascii_lowercase()
+}
+
 /// Someone who added the user to their contact list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscriber {
@@ -1268,6 +1284,8 @@ pub struct AppState {
     pub groups: Vec<String>,
     /// People who added the user and were not acknowledged yet.
     pub subscribers: Vec<Subscriber>,
+    /// The set privacy relationships by address (`user@domain`, lower case; bounded).
+    pub relations: BTreeMap<String, Relation>,
     /// The user's appointments from Exchange (`None`: not loaded or switched off by the server).
     pub appointments: Option<Vec<Appointment>>,
     /// The user's automatic reply while it is on.
@@ -1316,6 +1334,7 @@ impl Default for AppState {
             locations: BTreeMap::new(),
             groups: Vec::new(),
             subscribers: Vec::new(),
+            relations: BTreeMap::new(),
             quality_rating: false,
             mic_level: None,
             history: None,
@@ -2447,6 +2466,17 @@ impl AppState {
             }
             AppEvent::Groups(list) => {
                 self.groups = list.iter().take(200).map(|g| label(g)).collect();
+            }
+            AppEvent::Relationships(list) => {
+                self.relations.clear();
+                for (r, users) in list {
+                    for u in users.iter().take(MAX_RELATIONS) {
+                        if self.relations.len() >= MAX_RELATIONS {
+                            break;
+                        }
+                        self.relations.insert(relation_key(u), r);
+                    }
+                }
             }
             AppEvent::NewSubscriber(s) => {
                 let uri = label(&s.uri);

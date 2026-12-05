@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (file transfer 1:1)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (contact views)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **57 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **888 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **57 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **895 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-05 | Contact views as in the Windows client: *Relationships* lists the five access levels (friends and family, workgroup, colleagues, external contacts, blocked) with the contacts the user put there, from the containers of the self subscription and updated live when they change (also when another of the user's clients changes them); *Status* groups by online, away, unknown and unavailable; an empty group says so. `tested-in-lab`. Version 0.93.1. |
 | 2026-12-05 | File transfer 1:1 (new crate `ft`): sending and receiving a file as the Windows client does – the offer with the file description in a multipart INVITE, the data stream over ICE-TCP with SRTP, the control messages (publish, download, progress, cancel) as INFO, the file in framed blocks; the control messages and the framing were observed in the lab and confirmed by a secondary source, as no public specification describes them. The sender waits while the TCP send buffer fills. Received files go to the download folder (subfolder CommSCraft) under a new name, never overwriting, first as a `.part` file. CLI `/sendfile`, `/acceptfile`, `/declinefile`; desktop client: the paper clip and Present → send a file, the offer with Accept/Decline, progress, cancel, result and a button to open the folder. `tested-in-lab` both ways with the Windows client (100 KB and 8 MB, same SHA-256). Parity 93 %, version 0.93.0. |
 | 2026-12-05 | Live captions on the GPU (new crate `gpu-infer`): the Whisper encoder and decoder as own WGSL compute shaders on wgpu over Vulkan – one path for AMD, Intel and NVIDIA, pure Rust, no `unsafe` –, checked against tract (same tokens; logits within 5·10⁻⁵). The matrix product picks its tile size per GPU by a short timing. With the automatic choice (now the default) the first utterances are timed on the GPU and on the CPU and the encoder and the decoder each keep the faster side. Measured for 7–8 s of speech: an NVIDIA T400 3.4 s → 1.3 s, an AMD Radeon 780M 1.55 s → 0.85 s; an Intel HD 530 stays on the CPU. The model process gets only the chosen GPU's device. Version 0.92.24. |
 | 2026-12-04 | Releases leave the beta stage: from now on regular releases without a stage suffix, with the same Flatpak, native packages and SHA256SUMS as before; the package versions sort after the earlier betas. Version 0.92.23. |
