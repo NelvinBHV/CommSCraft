@@ -5975,3 +5975,213 @@ a=rtcp:51633\r\na=recvonly\r\na=rtpmap:122 X-H264UC/90000\r\na=fmtp:122 packetiz
     );
     assert!(sends(&out).is_empty(), "already presenting");
 }
+
+fn tcp_media_local(port: u16, key_byte: u8) -> commscraft_sdp::Local {
+    let mut local = media_local(port, key_byte);
+    if let Some(ice) = local.ice.as_mut() {
+        for c in &mut ice.candidates {
+            c.transport = commscraft_sdp::Transport::TcpPassive;
+        }
+    }
+    local
+}
+
+/// A file offer as the Windows sender writes it (shape observed in the owner's lab; addresses,
+/// keys and the file ID replaced): `multipart/mixed` with the SDP and the quoted-printable
+/// `publishFile` request.
+fn file_invite() -> Message {
+    let mut m = Message::request("INVITE", "sip:alice@contoso.com;opaque=user:epid:x;gruu");
+    m.push_header("Via", "SIP/2.0/TLS 192.0.2.10:5061;branch=z9hG4bKft");
+    m.push_header("From", "<sip:bob@contoso.com>;tag=bobft");
+    m.push_header("To", "<sip:alice@contoso.com>");
+    m.push_header("Call-ID", "ft1");
+    m.push_header("CSeq", "1 INVITE");
+    m.push_header("Contact", "<sip:bob@contoso.com;opaque=user:epid:y;gruu>");
+    m.push_header(
+        "Content-Type",
+        "multipart/mixed;boundary=\"----=_NextPart_000_0001\"",
+    );
+    m.body = "------=_NextPart_000_0001\r\nContent-Type: application/sdp\r\nContent-Transfer-Encoding: 7bit\r\nContent-ID: <0f05@contoso.com>\r\nContent-Disposition: session; handling=optional; ms-proxy-2007fallback\r\n\r\n\
+v=0\r\no=- 0 0 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+m=data 17424 TCP/RTP/SAVP 127\r\na=ice-ufrag:aaaa\r\na=ice-pwd:bbbbbbbbbbbbbbbbbbbbbbbb\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.20 17424 typ host\r\n\
+a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=setup:passive\r\na=connection:new\r\na=rtcp:17424\r\na=mid:1\r\na=sendonly\r\na=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n\r\n\
+------=_NextPart_000_0001\r\nContent-Type: application/ms-filetransfer+xml\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Disposition: render; handling=optional\r\n\r\n\
+<request xmlns=3D\"http://schemas.microsoft.com/rtc/2009/05/filetransfer\" =\r\nrequestId=3D\"1\">\r\n<publishFile>\r\n<fileInfo embedded=3D\"false\">\r\n<id>{00000000-1111-4222-8333-444444444444}</id>\r\n<name>ft-test.bin</name>\r\n<size>100000</size>\r\n</fileInfo>\r\n</publishFile>\r\n</request>\r\n\
+------=_NextPart_000_0001--\r\n"
+        .as_bytes()
+        .to_vec();
+    m
+}
+
+/// Receiving a file: the offer is reported with the file, the data stream answered at once
+/// (recvonly), the sender's final offer answered again, the control messages in INFO go both
+/// ways and BYE ends the call.
+#[test]
+fn receiving_a_file() {
+    let (mut e, mut server, _) = signed_in();
+    let out = e.on_message(&server.sign(file_invite()), NOW);
+    let file = ft::FileInfo {
+        id: "{00000000-1111-4222-8333-444444444444}".into(),
+        name: "ft-test.bin".into(),
+        size: 100_000,
+    };
+    assert!(events(&out).contains(&Event::IncomingFile {
+        call: 1,
+        from: "sip:bob@contoso.com".into(),
+        file: file.clone(),
+        request: 1,
+    }));
+    assert!(!events(&out).iter().any(|ev| matches!(
+        ev,
+        Event::IncomingCall { .. } | Event::IncomingScreenShare { .. }
+    )));
+    assert_eq!(e.file_transfer(1), Some((&file, false)));
+    let out = e.command(
+        Command::AnswerFile {
+            call: 1,
+            local: Box::new(tcp_media_local(40000, 4)),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    let ok = sends(&out).pop().unwrap();
+    assert_eq!(ok.status_code(), Some(200));
+    let body = String::from_utf8_lossy(&ok.body).to_string();
+    assert!(body.contains("m=data 40000 TCP/RTP/SAVP 127") && body.contains("a=recvonly"));
+    assert!(events(&out).iter().any(|ev| matches!(ev,
+        Event::FileData { call: 1, data, controlling: false } if data.remote_rtp.1 == 17424)));
+    // The final offer (re-INVITE in the dialog).
+    let mut re = file_invite();
+    re.headers
+        .retain(|h| !h.name.eq_ignore_ascii_case("To") && !h.name.eq_ignore_ascii_case("CSeq"));
+    let tag = ok
+        .single("To")
+        .ok()
+        .flatten()
+        .and_then(|t| t.split("tag=").nth(1).map(str::to_string))
+        .unwrap();
+    re.push_header("To", &format!("<sip:alice@contoso.com>;tag={tag}"));
+    re.push_header("CSeq", "2 INVITE");
+    let out = e.on_message(&server.sign(re), NOW);
+    assert_eq!(sends(&out).pop().unwrap().status_code(), Some(200));
+    assert!(events(&out).iter().any(|ev| matches!(
+        ev,
+        Event::FileData {
+            call: 1,
+            controlling: false,
+            ..
+        }
+    )));
+    // The user accepts: our INFO messages.
+    let out = e.command(
+        Command::SendFileControl {
+            call: 1,
+            message: ft::Message::Response {
+                request: 1,
+                code: ft::Code::Success,
+                reason: None,
+            },
+        },
+        NOW,
+    );
+    let info = find(&out, "INFO");
+    assert_eq!(
+        info.single("Content-Type").ok().flatten(),
+        Some(ft::CONTENT_TYPE)
+    );
+    assert!(String::from_utf8_lossy(&info.body).contains("code=\"success\""));
+    // The sender's answer to our download request.
+    let mut i = Message::request("INFO", "sip:alice@contoso.com;opaque=user:epid:x;gruu");
+    i.push_header("Via", "SIP/2.0/TLS 192.0.2.10:5061;branch=z9hG4bKft3");
+    i.push_header("From", "<sip:bob@contoso.com>;tag=bobft");
+    i.push_header("To", &format!("<sip:alice@contoso.com>;tag={tag}"));
+    i.push_header("Call-ID", "ft1");
+    i.push_header("CSeq", "3 INFO");
+    i.push_header("Content-Type", ft::CONTENT_TYPE);
+    i.body = ft::response(2, ft::Code::Pending, None).into_bytes();
+    let out = e.on_message(&server.sign(i), NOW);
+    assert_eq!(sends(&out).pop().unwrap().status_code(), Some(200));
+    assert!(events(&out).contains(&Event::FileControl {
+        call: 1,
+        message: ft::Message::Response {
+            request: 2,
+            code: ft::Code::Pending,
+            reason: None
+        }
+    }));
+}
+
+/// Sending a file: the INVITE carries the data stream offer and the file's `publishFile`
+/// request in `multipart/mixed`; the receiver's answer starts the data stream with us
+/// controlling; the final offer is the sender offer with remote candidates.
+#[test]
+fn sending_a_file() {
+    let (mut e, mut server, _) = signed_in();
+    let file = ft::FileInfo {
+        id: ft::file_id([3; 16]),
+        name: "Plan.pdf".into(),
+        size: 4321,
+    };
+    let out = e.command(
+        Command::SendFile {
+            to: "sip:bob@contoso.com".into(),
+            local: Box::new(tcp_media_local(40000, 4)),
+            file: file.clone(),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    let invite = find(&out, "INVITE");
+    let ct = invite
+        .single("Content-Type")
+        .ok()
+        .flatten()
+        .unwrap()
+        .to_string();
+    assert!(ct.starts_with("multipart/mixed"));
+    // Our own offer reads back as a file offer.
+    let (offer, offered, request) = super::file::incoming(&invite).unwrap();
+    assert_eq!(request, 1);
+    assert_eq!(offered, file);
+    let offer = String::from_utf8(offer).unwrap();
+    assert!(offer.contains("m=data 40000 TCP/RTP/SAVP 127") && offer.contains("a=sendonly"));
+    let body = String::from_utf8_lossy(&invite.body).to_string();
+    assert!(body.contains("Content-Disposition: render; handling=optional"));
+    assert!(body.contains("ms-proxy-2007fallback"));
+    let sdp_answer = "v=0\r\no=- 0 0 IN IP4 192.0.2.30\r\ns=session\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\n\
+m=data 50000 TCP/RTP/SAVP 127\r\na=ice-ufrag:cccc\r\na=ice-pwd:dddddddddddddddddddddddd\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.30 50000 typ host\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNk|2^31|1:1\r\n\
+a=setup:passive\r\na=connection:existing\r\na=mid:1\r\na=recvonly\r\na=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n";
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &invite,
+            200,
+            Some("application/sdp"),
+            sdp_answer,
+            &[],
+        ),
+        NOW,
+    );
+    assert!(events(&out).iter().any(|ev| matches!(ev,
+        Event::FileData { call: 1, data, controlling: true } if data.remote_rtp.1 == 50000)));
+    let mut fin = tcp_media_local(40000, 4);
+    fin.remote_candidates = vec![(1, "192.0.2.30:50000".parse().unwrap())];
+    let out = e.command(
+        Command::UpdateCall {
+            call: 1,
+            local: Box::new(fin),
+        },
+        NOW,
+    );
+    let re = find(&out, "INVITE");
+    let body = String::from_utf8_lossy(&re.body).to_string();
+    assert!(
+        body.contains("m=data") && body.contains("a=remote-candidates:"),
+        "{body}"
+    );
+    assert!(body.contains("a=setup:active"));
+}

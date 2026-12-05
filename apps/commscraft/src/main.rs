@@ -550,6 +550,14 @@ impl DesktopApp {
                 desktop::open_recordings();
                 return;
             }
+            UiIntent::OpenDownloads => {
+                desktop::open_downloads();
+                return;
+            }
+            UiIntent::SendFile { key } if !self.ui.demo => {
+                self.send_file(key);
+                return;
+            }
             UiIntent::Transcript { call, on } => {
                 if on {
                     self.transcript_ask(call);
@@ -752,6 +760,7 @@ impl DesktopApp {
                 self.share_screen(key, windows);
                 return;
             }
+            UiIntent::FileDecision { id, accept } => Some(ToWorker::FileDecision { id, accept }),
             UiIntent::ResetStatus => Some(ToWorker::ResetStatus),
             UiIntent::SetNote(n) => Some(ToWorker::SetNote(n)),
             UiIntent::StartConversation { key, peer } => {
@@ -968,6 +977,8 @@ impl DesktopApp {
             UiIntent::Quit
             | UiIntent::Minimize
             | UiIntent::OpenRecordings
+            | UiIntent::OpenDownloads
+            | UiIntent::SendFile { .. }
             | UiIntent::ChooseBackground
             | UiIntent::Transcript { .. }
             | UiIntent::InstallModels(_)
@@ -1026,6 +1037,32 @@ impl DesktopApp {
         if let Err(e) = prefs::save(&self.ui.prefs) {
             eprintln!("preferences not saved: {e}");
         }
+    }
+
+    /// Sending a file to the conversation's peer: the desktop's file chooser runs in a thread of
+    /// its own (it waits for the user), then the path goes to the worker.
+    fn send_file(&mut self, key: commscraft_ui::model::ConvKey) {
+        let Some(peer) = self.ui.state.conversation(key).and_then(|c| c.peer.clone()) else {
+            return;
+        };
+        let Some(tx) = self.worker.as_ref().map(|w| w.sender()) else {
+            return;
+        };
+        let notices = self.audio_test.0.clone();
+        let (title, failed) = (self.ui.t.file_choose, self.ui.t.file_not_sent);
+        let _ = std::thread::Builder::new()
+            .name("file-portal".into())
+            .spawn(move || {
+                if let Some(path) = commscraft_screen_capture::choose_file(title) {
+                    if let Err(e) = tx.try_send(ToWorker::SendFile { to: peer, path }) {
+                        let _ = notices.send(AppEvent::Notice(
+                            NoticeKind::Warning,
+                            format!("{failed}: {e}"),
+                            now(),
+                        ));
+                    }
+                }
+            });
     }
 
     /// Sharing the own screen with the conversation's peer: the desktop's dialog runs in a

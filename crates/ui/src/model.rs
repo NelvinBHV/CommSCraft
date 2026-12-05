@@ -435,6 +435,47 @@ pub enum ConfCommand {
     Record(bool),
 }
 
+/// How far a file transfer is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileState {
+    /// Offered to us: waiting for the user's decision.
+    Offered,
+    /// Offered by us, or accepted: waiting for the other side and the connection.
+    Waiting,
+    Running,
+    /// Received, under this path.
+    Saved(String),
+    Sent,
+    /// Declined or stopped (by either side).
+    Cancelled,
+    Failed(String),
+}
+
+/// A file sent or received in a 1:1 conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileTransfer {
+    pub id: u32,
+    pub peer: String,
+    pub name: String,
+    pub size: u64,
+    pub done: u64,
+    pub incoming: bool,
+    pub state: FileState,
+    pub at: u64,
+}
+
+impl FileTransfer {
+    pub fn finished(&self) -> bool {
+        matches!(
+            self.state,
+            FileState::Saved(_) | FileState::Sent | FileState::Cancelled | FileState::Failed(_)
+        )
+    }
+}
+
+/// File transfers kept for the conversations (the oldest finished ones go first).
+pub const MAX_FILES: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
     pub key: ConvKey,
@@ -923,6 +964,23 @@ pub enum AppEvent {
         incoming: bool,
         at: u64,
     },
+    /// A file offered to us or by us.
+    FileOffered {
+        id: u32,
+        peer: String,
+        name: String,
+        size: u64,
+        incoming: bool,
+        at: u64,
+    },
+    FileProgress {
+        id: u32,
+        done: u64,
+    },
+    FileState {
+        id: u32,
+        state: FileState,
+    },
     /// Show the conversation of this session (chosen in a desktop notification).
     OpenSession {
         session: u32,
@@ -1184,6 +1242,8 @@ pub struct AppState {
     pub known_names: BTreeMap<String, String>,
     pub conversations: Vec<Conversation>,
     pub calls: Vec<Call>,
+    /// Files sent and received (newest last).
+    pub files: VecDeque<FileTransfer>,
     /// The running calls' latest figures by call ID (MCE-03).
     pub call_quality: BTreeMap<u32, CallQuality>,
     /// The local models of this release (setup assistant).
@@ -1240,6 +1300,7 @@ impl Default for AppState {
             last_active: BTreeMap::new(),
             known_names: BTreeMap::new(),
             conversations: Vec::new(),
+            files: VecDeque::new(),
             calls: Vec::new(),
             call_quality: BTreeMap::new(),
             captions: BTreeMap::new(),
@@ -1753,6 +1814,77 @@ impl AppState {
                 }
                 let title = self.name_of(&peer);
                 self.new_conversation(None, Some(peer), title, Some(session));
+            }
+            AppEvent::FileOffered {
+                id,
+                peer,
+                name,
+                size,
+                incoming,
+                at,
+            } => {
+                let peer = label(&peer);
+                if self.files.len() >= MAX_FILES {
+                    let old = self
+                        .files
+                        .iter()
+                        .position(FileTransfer::finished)
+                        .unwrap_or(0);
+                    self.files.remove(old);
+                }
+                // As in the Windows client the offer shows in the conversation with the sender:
+                // one is opened for it when there is none.
+                let known = self
+                    .conversations
+                    .iter()
+                    .any(|c| c.peer.as_deref() == Some(peer.as_str()) && c.room.is_none());
+                if !known {
+                    let title = self.name_of(&peer);
+                    let key = self.new_conversation(None, Some(peer.clone()), title, None);
+                    if let Some(c) = self.conversation_mut(key) {
+                        c.state = ConvState::Ended;
+                    }
+                }
+                if incoming {
+                    if let Some(c) = self
+                        .conversations
+                        .iter_mut()
+                        .find(|c| c.peer.as_deref() == Some(peer.as_str()) && c.room.is_none())
+                    {
+                        c.unread += 1;
+                        c.last_activity = at;
+                    }
+                }
+                self.files.push_back(FileTransfer {
+                    id,
+                    peer,
+                    name,
+                    size,
+                    done: 0,
+                    incoming,
+                    state: if incoming {
+                        FileState::Offered
+                    } else {
+                        FileState::Waiting
+                    },
+                    at,
+                });
+            }
+            AppEvent::FileProgress { id, done } => {
+                if let Some(f) = self.files.iter_mut().find(|f| f.id == id) {
+                    f.done = done.min(f.size);
+                    if !f.finished() && done > 0 {
+                        f.state = FileState::Running;
+                    }
+                }
+            }
+            AppEvent::FileState { id, state } => {
+                if let Some(f) = self.files.iter_mut().find(|f| f.id == id) {
+                    // A finished transfer keeps its result.
+                    if !f.finished() {
+                        f.state = state;
+                    }
+                }
             }
             AppEvent::GroupStarted { session, title } => {
                 if let Some(c) = self.by_session(session) {

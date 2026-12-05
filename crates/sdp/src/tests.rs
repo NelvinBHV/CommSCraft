@@ -957,3 +957,111 @@ fn redundant_audio_negotiation() {
     assert_eq!(n(ans(97)), Some(97));
     assert_eq!(n(ans(99)), None);
 }
+
+/// A file transfer's offer as the Windows sender writes it (observed in the owner's lab;
+/// addresses and keys replaced).
+const FILE_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 192.0.2.40\r\ns=session\r\nc=IN IP4 192.0.2.40\r\nb=CT:99980\r\nt=0 0\r\n\
+m=data 54757 TCP/RTP/SAVP 127\r\na=ice-ufrag:aaaa\r\na=ice-pwd:bbbbbbbbbbbbbbbbbbbbbbbb\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.20 17424 typ host\r\na=candidate:1 2 TCP-PASS 2120613374 192.0.2.20 17424 typ host\r\n\
+a=candidate:2 1 TCP-ACT 2121006591 192.0.2.20 20549 typ host\r\na=candidate:2 2 TCP-ACT 2121006078 192.0.2.20 20549 typ host\r\n\
+a=candidate:3 1 TCP-PASS 174455807 192.0.2.40 54757 typ relay raddr 192.0.2.20 rport 21838\r\n\
+a=cryptoscale:1 client AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=crypto:3 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31\r\n\
+a=setup:passive\r\na=connection:new\r\na=rtcp:54757\r\na=mid:1\r\na=sendonly\r\na=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n\
+a=extmap:1 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\n\
+a=extmap:3 http:\\\\skype.com\\experiments\\rtp-hdrext\\fast_bandwidth_feedback\r\n\
+a=x-bwealgorithm:packetpair\r\n";
+
+fn tcp_local() -> Local {
+    let mut local = local();
+    local.rtp_port = 40000;
+    if let Some(ice) = local.ice.as_mut() {
+        ice.candidates[0].transport = Transport::TcpPassive;
+        let mut act = ice.candidates[0].clone();
+        act.transport = Transport::TcpActive;
+        act.port = 9;
+        ice.candidates.push(act);
+        let mut rtcp = ice.candidates[0].clone();
+        rtcp.component = 2;
+        ice.candidates.push(rtcp);
+    }
+    local
+}
+
+/// The receiver answers a file offer as the Windows receiver does: recvonly, our key for the
+/// offered tag, component 1 only, the passive candidate, the extensions taken over.
+#[test]
+fn file_receiver_answer() {
+    assert!(file::offered(FILE_OFFER.as_bytes()));
+    assert!(!screen::offered_rdp_sharer(FILE_OFFER.as_bytes()));
+    let (a, n) = file::answer(
+        FILE_OFFER.as_bytes(),
+        &tcp_local(),
+        Key::new(1, [5; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(a.contains("m=data 40000 TCP/RTP/SAVP 127\r\n"), "{a}");
+    assert!(a.contains("a=recvonly\r\n") && a.contains("a=rtcp-mux\r\n"));
+    assert!(a.contains("a=setup:passive\r\na=connection:existing\r\na=mid:1\r\n"));
+    // As the Windows receiver: the key for the first `a=crypto` (tag 2; `a=cryptoscale` is not taken).
+    assert!(a.contains("a=crypto:2 "), "{a}");
+    assert!(a.contains("TCP-PASS") && !a.contains("TCP-ACT"));
+    assert!(!a.contains("a=rtcp:"));
+    assert!(a.contains("a=x-bwealgorithm:packetpair\r\n"));
+    parse(a.as_bytes()).unwrap();
+    assert_eq!(n.remote_key.unwrap().tag, 2);
+    assert_eq!(n.abs_send_time, Some(1));
+    assert_eq!(n.remote_rtp.1, 54757);
+    // Without a key under "required": refused.
+    let plain: String = FILE_OFFER
+        .lines()
+        .filter(|l| !l.starts_with("a=crypto") && !l.starts_with("a=cryptoscale"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert!(file::answer(
+        plain.as_bytes(),
+        &tcp_local(),
+        Key::new(1, [5; 30]),
+        Encryption::Required
+    )
+    .is_err());
+}
+
+/// The sender's offer and its final offer; the receiver's answer read back.
+#[test]
+fn file_sender_offer_and_answer() {
+    let o = file::sender_offer(&tcp_local(), Encryption::Required).unwrap();
+    assert!(o.contains("m=data 40000 TCP/RTP/SAVP 127\r\n"), "{o}");
+    assert!(o.contains("a=setup:passive\r\na=connection:new\r\na=mid:1\r\na=sendonly\r\n"));
+    assert!(o.contains("a=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n"));
+    assert!(o.contains("abs-send-time"));
+    assert!(file::offered(o.as_bytes()));
+    let mut fin = tcp_local();
+    fin.remote_candidates = vec![(1, "192.0.2.40:58819".parse().unwrap())];
+    let f = file::sender_offer(&fin, Encryption::Required).unwrap();
+    assert!(
+        f.contains("a=remote-candidates:")
+            && f.contains("a=setup:active\r\na=connection:existing\r\n")
+    );
+    // The receiver's answer (our offer answered by our receiver code).
+    let (a, _) = file::answer(
+        o.as_bytes(),
+        &local(),
+        Key::new(2, [9; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    let n = file::answer_to_offer(a.as_bytes(), tcp_local().key.as_ref(), Encryption::Required)
+        .unwrap();
+    assert_eq!(n.remote_key, Some(Key::new(1, [9; 30])));
+    // Our own key echoed back by the receiver: refused (its answer code already refuses it).
+    assert!(file::answer(
+        o.as_bytes(),
+        &local(),
+        Key::new(2, [7; 30]),
+        Encryption::Required
+    )
+    .is_err());
+}

@@ -1000,6 +1000,25 @@ impl CallMedia {
         self.rtp_path().is_some()
     }
 
+    /// The octets waiting in our TCP send buffers (a file transfer sends more only while this
+    /// is small: a full buffer drops packets, and the data stream ends at a loss).
+    pub fn tcp_backlog(&self) -> usize {
+        self.sockets
+            .iter()
+            .map(|s| match s {
+                Socket::TcpHost(h) => h.conns.iter().map(|c| c.out.len()).max().unwrap_or(0),
+                Socket::Tcp(t) => t.out.len(),
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Writes what the TCP send buffers hold, as far as the connections take it.
+    pub fn flush(&mut self) {
+        self.flush_tcp();
+    }
+
     /// Application sharing: whether a lasting hole ended the received stream.
     pub fn data_broken(&self) -> bool {
         self.data.as_ref().is_some_and(media::data::Data::broken)

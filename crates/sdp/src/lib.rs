@@ -903,6 +903,7 @@ fn answer_audio(
     ))
 }
 
+pub mod file;
 pub mod screen;
 pub mod video;
 

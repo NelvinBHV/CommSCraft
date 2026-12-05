@@ -343,7 +343,7 @@ texts! {
     opt_hide_my_picture: "Mein Bild nicht zeigen", "Do not show my picture";
     opt_picture_body: "Das Bild selbst kommt aus dem Verzeichnis oder aus Exchange; hier wird nur festgelegt, ob andere es sehen.", "The picture itself comes from the directory or Exchange; this only sets whether others see it.";
     opt_block_strangers_body: "Unterhaltungen von Personen außerhalb der eigenen Domäne, die nicht in der Kontaktliste stehen, werden abgelehnt.", "Conversations from people outside the own domain who are not in the contact list are declined.";
-    opt_files_body: "Dateiübertragung bietet CommSCraft nicht an: Dafür gibt es keine öffentliche Spezifikation.", "CommSCraft offers no file transfer: there is no public specification for it.";
+    opt_files_body: "Empfangene Dateien speichert CommSCraft im Download-Ordner, im Unterordner „CommSCraft“. Eine vorhandene Datei wird nie überschrieben: Die neue bekommt einen freien Namen.", "CommSCraft saves received files in the download folder, in the subfolder “CommSCraft”. An existing file is never overwritten: the new one gets a free name.";
     opt_recording_body: "Aufzeichnungen von Besprechungen werden im Ordner „Videos/CommSCraft“ gespeichert.", "Meeting recordings are saved in the folder “Videos/CommSCraft”.";
     opt_meeting_audio_ask: "Fragen, wie ich beitreten möchte", "Ask me how to join";
     opt_show_pictures: "Bilder von Kontakten zeigen", "Show pictures of contacts";
@@ -372,6 +372,19 @@ texts! {
     send_im: "Chatnachricht senden", "Send a message";
     share_desktop: "Bildschirm freigeben", "Share my screen";
     share_window: "Fenster freigeben", "Share a window";
+    file_send: "Datei senden …", "Send a file …";
+    file_choose: "Datei zum Senden wählen", "Choose a file to send";
+    file_offered: "möchte Ihnen eine Datei senden", "wants to send you a file";
+    file_accept: "Annehmen", "Accept";
+    file_decline: "Ablehnen", "Decline";
+    file_cancel: "Abbrechen", "Cancel";
+    file_waiting: "Warten auf die Gegenseite …", "Waiting for the other side …";
+    file_saved: "Gespeichert", "Saved";
+    file_sent: "Gesendet", "Sent";
+    file_cancelled: "Abgebrochen", "Cancelled";
+    file_failed: "Fehler bei der Übertragung", "Transfer failed";
+    file_open_folder: "Ordner öffnen", "Open folder";
+    file_not_sent: "Datei nicht gesendet", "File not sent";
     status_away: "Abwesend", "Away";
     status_away_offline: "Abwesend und offline", "Away and offline";
     status_busy: "Beschäftigt", "Busy";

@@ -165,7 +165,7 @@ pub struct NegotiatedRdp {
 const ABS_SEND_TIME: &str = "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time";
 
 /// The offered `a=extmap` of `abs-send-time`: its ID (1 … 14, the one-byte form) and the line.
-fn abs_send_time_of(m: &Media) -> Option<(u8, String)> {
+pub(crate) fn abs_send_time_of(m: &Media) -> Option<(u8, String)> {
     m.attrs("extmap").find_map(|v| {
         let (id, uri) = v.trim().split_once(' ')?;
         let id: u8 = id.trim().parse().ok().filter(|i| (1..=14).contains(i))?;
@@ -340,7 +340,7 @@ pub fn offered_rdp_sharer(offer: &[u8]) -> bool {
 }
 
 /// The `abs-send-time` element we offer, in the form the Windows clients write (`tested-in-lab`).
-const ABS_SEND_TIME_OFFER: &str =
+pub(crate) const ABS_SEND_TIME_OFFER: &str =
     "a=extmap:1 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\n";
 
 /// Our offer as RDP viewer to the application sharing MCU of a meeting, for a shared window

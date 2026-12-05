@@ -276,6 +276,23 @@ pub fn open_recordings() {
         .spawn();
 }
 
+/// Opens the folder of the received files (`$XDG_DOWNLOAD_DIR/CommSCraft`, created if
+/// missing) in the desktop's file manager.
+pub fn open_downloads() {
+    let Some(dir) = commscraft_client::file_call::download_folder() else {
+        return;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let _ = std::process::Command::new("xdg-open")
+        .arg(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 fn valid_mail(a: &str) -> bool {
     let Some((user, host)) = a.split_once('@') else {
         return false;

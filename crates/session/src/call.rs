@@ -81,6 +81,9 @@ pub(crate) struct Extras<'a> {
     /// Sharing the own screen (function 43): with `screen`, the offer is
     /// `sdp::screen::sharer_offer` of `video`.
     pub share: bool,
+    /// Sending a file: the offer is `sdp::file::sender_offer` of the call's local description,
+    /// in a `multipart/mixed` body with the file's `publishFile` request.
+    pub file: Option<&'a commscraft_ft::FileInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +204,13 @@ pub(crate) enum Incoming {
     Screen,
     /// RDP-based sharing only.
     Rdp,
+    /// A file offered (`file::incoming`).
+    File,
+}
+
+/// The (last) SDP part of a message body that `wanted` accepts.
+pub(crate) fn sdp_part_of(m: &Message, wanted: &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    sdp_part(m, wanted).map(|(b, _)| b)
 }
 
 /// The (last, i.e. preferred) SDP part of an INVITE body that `wanted` accepts, with its
@@ -307,6 +317,13 @@ impl<R: Random> Engine<R> {
             return None;
         }
         let offer = match extras.video {
+            _ if extras.file.is_some() => match sdp::file::sender_offer(&local, policy) {
+                Ok(o) => o,
+                Err(_) => {
+                    out.push(Output::Event(Event::Notice("unusable data stream".into())));
+                    return None;
+                }
+            },
             _ if extras.rdp => match sdp::screen::rdp_viewer_offer(&local, policy) {
                 Ok(o) => o,
                 Err(_) => {
@@ -355,11 +372,17 @@ impl<R: Random> Engine<R> {
         let alternative = format!(
             "--{BOUNDARY}\r\nContent-Type: application/sdp\r\nContent-Transfer-Encoding: 7bit\r\nContent-ID: <audio-ice19@commscraft>\r\nContent-Disposition: session; handling=optional\r\n\r\n{offer}\r\n--{BOUNDARY}--\r\n"
         );
-        m.push_header(
-            "Content-Type",
-            &format!("multipart/alternative;boundary=\"{BOUNDARY}\""),
-        );
-        m.body = alternative.into_bytes();
+        if let Some(file) = extras.file {
+            let (ct, body) = Self::file_offer_body(&offer, file);
+            m.push_header("Content-Type", &ct);
+            m.body = body.into_bytes();
+        } else {
+            m.push_header(
+                "Content-Type",
+                &format!("multipart/alternative;boundary=\"{BOUNDARY}\""),
+            );
+            m.body = alternative.into_bytes();
+        }
         let id = self.next_call;
         self.next_call = self.next_call.wrapping_add(1).max(1);
         self.calls.insert(
@@ -643,6 +666,10 @@ impl<R: Random> Engine<R> {
                     status: 487,
                 },
             );
+            return;
+        }
+        if self.file_calls.contains_key(&id) {
+            self.on_file_answer(id, d, resp, now, out);
             return;
         }
         if self.rdp_calls.contains(&id) {
@@ -1104,7 +1131,16 @@ impl<R: Random> Engine<R> {
         let hold = local.direction != sdp::Direction::SendRecv;
         // Viewing a window over RDP (function 43): the final offer is the RDP viewer offer with
         // the selected candidates and the remote candidates (IC-07).
-        let rdp_body = if self.rdp_calls.contains(&id) {
+        let rdp_body = if self.file_calls.contains_key(&id) {
+            // Sending a file: the final offer is the sender offer with the chosen pair.
+            match sdp::file::sender_offer(&local, c.policy) {
+                Ok(b) => Some(b),
+                Err(_) => {
+                    c.dialog = Some(d);
+                    return;
+                }
+            }
+        } else if self.rdp_calls.contains(&id) {
             match sdp::screen::rdp_viewer_offer(&local, c.policy) {
                 Ok(b) => Some(b),
                 Err(_) => {
@@ -1169,8 +1205,9 @@ impl<R: Random> Engine<R> {
         let mut ack = im::ack_for_2xx(&d, cseq);
         self.complete(&mut ack);
         self.send_plain(ack, now, out);
-        // A viewing call (function 43) has no audio: its answer keeps the screen stream.
-        if self.screen_calls.contains(&id) {
+        // A viewing call (function 43) has no audio: its answer keeps the screen stream; a
+        // file transfer's data stream continues as it is.
+        if self.screen_calls.contains(&id) || self.file_calls.contains_key(&id) {
             return;
         }
         let answer = audio_sdp(resp);
@@ -1252,7 +1289,7 @@ impl<R: Random> Engine<R> {
         }
     }
 
-    fn answer_call_request(
+    pub(crate) fn answer_call_request(
         &mut self,
         invite: &Message,
         code: u16,
@@ -1273,11 +1310,11 @@ impl<R: Random> Engine<R> {
         kind: Incoming,
         now: u64,
         out: &mut Vec<Output>,
-    ) {
+    ) -> Option<CallId> {
         if self.calls.len() >= MAX_CALLS {
             let r = response_to(req, 486, "Busy Here");
             self.send_plain(r, now, out);
-            return;
+            return None;
         }
         // PS-05: a loop call (Ms-Call-Source) while another call rings here is refused.
         if req.single("Ms-Call-Source").ok().flatten().is_some()
@@ -1288,25 +1325,26 @@ impl<R: Random> Engine<R> {
         {
             let r = response_to(req, 605, "Rejected");
             self.send_plain(r, now, out);
-            return;
+            return None;
         }
         let content_id = match kind {
             Incoming::Screen => screen_sdp_part(req),
             Incoming::Rdp => rdp_sdp_part(req),
             Incoming::Audio => audio_sdp_part(req),
+            Incoming::File => sdp_part(req, &sdp::file::offered),
         }
         .and_then(|(_, id)| id);
         // RFC 3891 §3: Replaces must name one of our established calls, else 481.
         let Ok(replaces) = self.replaced_call(req) else {
             let r = response_to(req, 481, "Call/Transaction Does Not Exist");
             self.send_plain(r, now, out);
-            return;
+            return None;
         };
         let tag = self.hex(5);
         let Ok(dialog) = Dialog::from_request(req, &tag) else {
             let r = response_to(req, 400, "Bad Request");
             self.send_plain(r, now, out);
-            return;
+            return None;
         };
         let mut invite = req.clone();
         // Our To tag goes into every response of this transaction.
@@ -1346,6 +1384,9 @@ impl<R: Random> Engine<R> {
                 video: None,
             },
         );
+        if kind == Incoming::File {
+            return Some(id);
+        }
         if kind != Incoming::Audio {
             self.screen_calls.insert(id);
             let rdp = kind == Incoming::Rdp;
@@ -1363,6 +1404,7 @@ impl<R: Random> Engine<R> {
         } else {
             Self::call_event(out, Event::IncomingCall { call: id, from });
         }
+        Some(id)
     }
 
     /// `ShareScreen` (function 43): share the own screen with `to` – a call with our sharer
@@ -1784,6 +1826,16 @@ impl<R: Random> Engine<R> {
                         status: 0,
                     },
                 );
+            }
+            "INVITE" if self.file_calls.contains_key(&id) => {
+                self.on_file_reinvite(id, req, now, out)
+            }
+            "INFO"
+                if self.file_calls.contains_key(&id)
+                    && header_token(req, "Content-Type").as_deref()
+                        == Some(commscraft_ft::CONTENT_TYPE) =>
+            {
+                self.on_file_info(id, req, now, out)
             }
             "INVITE" if self.rdp_calls.contains(&id) => self.on_rdp_reinvite(id, req, now, out),
             "INVITE" if self.screen_calls.contains(&id) => {

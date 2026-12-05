@@ -20,6 +20,7 @@ commscraft-avedgea = { path = "../avedgea" }
 commscraft-sdp = { path = "../sdp" }
 commscraft-xml = { path = "../xml" }
 commscraft-ocer = { path = "../ocer" }
+commscraft-ft = { path = "../ft" }
 
 [dev-dependencies]
 commscraft-register = { path = "../register", features = ["testing"] }

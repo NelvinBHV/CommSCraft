@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (IPv6 relays, sharing in meetings)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (file transfer 1:1 done)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is
@@ -85,6 +85,5 @@ Windows-client behaviour that only a capture can show. These are the owner test 
 | RTVideo | VC-1 standard is paid; frame-caching patent active (until ~2027 per Google Patents) |
 | G.722.1 / Siren | Only under Polycom's licence terms (personal, not transferable, no sublicences, trademark display); not compatible with an openly redistributable client; the ITU reference code is © Polycom |
 | SILK | Reference code excludes patent licences |
-| File transfer 1:1 | No public specification; only secondary sources |
 | Telephony with phone numbers | Not a goal (owner): dialling numbers, emergency calls with location, voicemail, call park, response group agent, phone dial-in/dial-out of meetings |
 | PowerPoint slides in meetings | Not a goal (owner): shown through the Office Online Server, whose support ends on 2026-12-31 |

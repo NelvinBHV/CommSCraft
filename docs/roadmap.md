@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (captions on the GPU)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (file transfer 1:1)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -26,7 +26,7 @@ details are not published.
 
 | GUI | phases 1–4 done, window structure of the Windows client with an own look (tested-offline, tested-in-lab) | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge, video and screen viewing inside meetings, drawing slides and whiteboard ink |
 
-Next steps in order: all milestones from M1 to M7 are closed apart from the owner's verification; the graphical interface (egui) has its four phases done; the functions still missing in it are listed in gaps row 9; the optional M3 points (some need captures) stay open.
+Next steps in order: all milestones from M1 to M7 are closed apart from the owner's verification; the graphical interface (egui) has its four phases done; file transfer 1:1 is done in the CLI and in the desktop client (`tested-in-lab` both ways); the functions still missing in it are listed in gaps row 9; the optional M3 points (some need captures) stay open.
 
 **Beyond Windows parity (Modern Client Extensions):** a separate track of local-only features
 that are not counted in the parity figures. Done: the connection quality of a running audio call

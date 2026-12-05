@@ -24,6 +24,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use commscraft_avedgea as avedgea;
 use commscraft_conf as conf;
+/// The file transfer messages (for the adapter).
+pub use commscraft_ft as ft;
 use commscraft_im as im;
 use commscraft_presence as pres;
 use commscraft_provisioning as prov;
@@ -407,6 +409,26 @@ pub enum Command {
         local: Box<sdp::Local>,
         policy: sdp::Encryption,
     },
+    /// Send a file: an INVITE offering `file` with our data stream (`local`); the call gets the
+    /// next call ID (`next_call_id`).
+    SendFile {
+        to: String,
+        local: Box<sdp::Local>,
+        file: ft::FileInfo,
+        policy: sdp::Encryption,
+    },
+    /// An offered file: answer the data stream (the 200 OK; the user decides afterwards with
+    /// [`Command::SendFileControl`]).
+    AnswerFile {
+        call: CallId,
+        local: Box<sdp::Local>,
+        policy: sdp::Encryption,
+    },
+    /// A file transfer control message as INFO in the call's dialog.
+    SendFileControl {
+        call: CallId,
+        message: ft::Message,
+    },
     /// Function 43: share the own screen with someone (video-based screen sharing, send only):
     /// `video` from the media adapter. The call gets the next call ID (`next_call_id`).
     ShareScreen {
@@ -623,6 +645,26 @@ pub enum Event {
         from: String,
         /// Only RDP is offered (window sharing): view it with [`Command::AcceptRdpShare`].
         rdp: bool,
+    },
+    /// Someone offers a file: answer the data stream with [`Command::AnswerFile`].
+    IncomingFile {
+        call: CallId,
+        from: String,
+        file: ft::FileInfo,
+        /// The ID of the sender's `publishFile` request (the acceptance answers it).
+        request: u32,
+    },
+    /// A file transfer's data stream is answered (again, after the final offer): start it with
+    /// this, as the ICE controlling side when we send.
+    FileData {
+        call: CallId,
+        data: Box<sdp::screen::NegotiatedRdp>,
+        controlling: bool,
+    },
+    /// A control message of the peer in a file transfer call.
+    FileControl {
+        call: CallId,
+        message: ft::Message,
     },
     /// An RDP sharing call is answered (function 43): start the data stream with this, as the
     /// ICE controlling side when we made the call (a meeting's application sharing MCU).
@@ -864,6 +906,8 @@ pub struct Engine<R: Random> {
     /// Incoming calls answered early in a reliable 183 (SD-51), until accepted or ended.
     early_answers: std::collections::BTreeMap<CallId, call::EarlyAnswer>,
     rdp_calls: std::collections::BTreeSet<CallId>,
+    /// File transfer calls (sent or received) and their file.
+    file_calls: std::collections::BTreeMap<CallId, file::FileCall>,
     /// The routing rules the user published last.
     routing_rules: pres::Forwarding,
     /// The rules above were published by this session (only then they are restored).
@@ -997,6 +1041,7 @@ impl<R: Random> Engine<R> {
             share_calls: std::collections::BTreeSet::new(),
             early_answers: std::collections::BTreeMap::new(),
             rdp_calls: std::collections::BTreeSet::new(),
+            file_calls: std::collections::BTreeMap::new(),
             routing_rules: pres::Forwarding::default(),
             routing_known: false,
             recording_policy: None,
@@ -2051,16 +2096,20 @@ impl<R: Random> Engine<R> {
             self.on_invitation(req, now, out);
             return;
         }
+        if let Some((offer, file, request)) = file::incoming(req) {
+            self.on_incoming_file(req, offer, file, request, now, out);
+            return;
+        }
         if let Some((offer, _)) = call::screen_sdp_part(req) {
-            self.on_incoming_call(req, offer, call::Incoming::Screen, now, out);
+            let _ = self.on_incoming_call(req, offer, call::Incoming::Screen, now, out);
             return;
         }
         if let Some(offer) = call::audio_sdp(req) {
-            self.on_incoming_call(req, offer, call::Incoming::Audio, now, out);
+            let _ = self.on_incoming_call(req, offer, call::Incoming::Audio, now, out);
             return;
         }
         if let Some((offer, _)) = call::rdp_sdp_part(req) {
-            self.on_incoming_call(req, offer, call::Incoming::Rdp, now, out);
+            let _ = self.on_incoming_call(req, offer, call::Incoming::Rdp, now, out);
             return;
         }
         let is_sdp = header_token(req, "Content-Type").as_deref() == Some("application/sdp");
@@ -2444,6 +2493,22 @@ impl<R: Random> Engine<R> {
                 local,
                 policy,
             } => self.view_conference_rdp(conversation, *local, policy, now, &mut out),
+            Command::SendFile {
+                to,
+                local,
+                file,
+                policy,
+            } => {
+                let _ = self.send_file(&to, *local, file, policy, now, &mut out);
+            }
+            Command::AnswerFile {
+                call,
+                local,
+                policy,
+            } => self.answer_file(call, *local, policy, now, &mut out),
+            Command::SendFileControl { call, message } => {
+                self.send_file_control(call, &message, now, &mut out)
+            }
             Command::AcceptRdpShare {
                 call,
                 local,
@@ -2478,6 +2543,7 @@ impl<R: Random> Engine<R> {
                             screen: false,
                             rdp: false,
                             share: false,
+                            file: None,
                         },
                         now,
                         &mut out,
@@ -3483,6 +3549,7 @@ impl<R: Random> Engine<R> {
 
 mod call;
 mod contacts;
+mod file;
 mod group;
 pub mod media_control;
 mod privacy;
