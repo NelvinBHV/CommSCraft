@@ -21,6 +21,7 @@ pub mod widgets;
 pub use app::{CommsUi, GlobalKey, UiIntent};
 /// Installs the Lucide icon font into font definitions (see `views::icons`).
 pub use views::icons::install as install_icons;
+pub use views::main_window::MAX_PINNED;
 
 /// `name@domain` or `sip:name@domain` → `sip:name@domain` (the check of the sign-in form).
 pub fn normalise_address(text: &str) -> Option<String> {

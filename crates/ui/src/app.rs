@@ -356,6 +356,9 @@ pub struct Prefs {
     /// option); `reopen` holds their peers (addresses only, no content).
     pub reopen_conversations: bool,
     pub reopen: Vec<String>,
+    /// Conversations pinned to the top of the list (MCE-06, kept on this device only): the
+    /// peer's address, the meeting's focus or the room's address.
+    pub pinned_chats: BTreeSet<String>,
     /// Ask how to join a meeting's audio (the Join Meeting Audio dialog).
     pub meeting_audio_ask: bool,
     /// Without asking: join a meeting's audio with the computer's devices (else no audio).
@@ -371,6 +374,11 @@ pub struct Prefs {
     pub auto_gain: bool,
     /// Push-to-talk (MCE-06): a call stays muted and speaks only while the key is held.
     pub push_to_talk: bool,
+    /// The data saver for weak connections (MCE-03): smaller, slower video both ways.
+    pub data_saver: bool,
+    /// Camera improvements on the device (MCE-05): automatic framing, light correction.
+    pub auto_framing: bool,
+    pub light_fix: bool,
     /// The desktop's global shortcuts (portal) for mute and push-to-talk, also outside the
     /// window (MCE-06; off until chosen: the desktop asks the user to confirm them).
     pub global_shortcuts: bool,
@@ -466,6 +474,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             favorites: BTreeSet::new(),
+            pinned_chats: BTreeSet::new(),
             collapsed: BTreeSet::new(),
             group_order: Vec::new(),
             contact_order: BTreeMap::new(),
@@ -478,6 +487,9 @@ impl Default for Prefs {
             noise_suppression: 0,
             auto_gain: false,
             push_to_talk: false,
+            data_saver: false,
+            auto_framing: false,
+            light_fix: false,
             global_shortcuts: false,
             video_effect: 0,
             video_background: String::new(),
@@ -640,6 +652,8 @@ pub struct CommsUi {
     pub(crate) drafts: BTreeMap<ConvKey, String>,
     pub(crate) focus_composer: bool,
     pub(crate) new_chat: Option<NewChat>,
+    /// The command palette while open (MCE-06): the text typed and the chosen entry.
+    pub(crate) command_palette: Option<(String, usize)>,
     pub(crate) sign_in: SignIn,
     pub(crate) typing_since: BTreeMap<ConvKey, u64>,
     pub(crate) last_search: String,
@@ -774,6 +788,7 @@ impl CommsUi {
             drafts: BTreeMap::new(),
             focus_composer: false,
             new_chat: None,
+            command_palette: None,
             sign_in: SignIn::default(),
             typing_since: BTreeMap::new(),
             last_search: String::new(),
@@ -1360,14 +1375,14 @@ impl CommsUi {
     }
 
     /// Mutes or unmutes the running call.
-    fn toggle_mute(&mut self) {
+    pub(crate) fn toggle_mute(&mut self) {
         if let Some((id, muted)) = self.connected_call() {
             self.emit(UiIntent::Mute { id, muted: !muted });
         }
     }
 
     /// The running, connected call: its id and whether it is muted.
-    fn connected_call(&self) -> Option<(u32, bool)> {
+    pub(crate) fn connected_call(&self) -> Option<(u32, bool)> {
         self.state
             .active_call()
             .filter(|c| matches!(c.state, CallState::Connected { .. }) && !c.held)
@@ -1425,6 +1440,14 @@ impl CommsUi {
         if ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::K))) {
             self.focus_search = true;
         }
+        // The command palette (MCE-06): Ctrl+Shift+P, as in many desktop programs.
+        let palette = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+        if ctx.input_mut(|i| i.consume_shortcut(&palette)) {
+            self.command_palette = match self.command_palette {
+                Some(_) => None,
+                None => Some((String::new(), 0)),
+            };
+        }
         if self.state.capabilities.chat.usable()
             && ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::N)))
         {
@@ -1441,7 +1464,9 @@ impl CommsUi {
                 self.set_view(v);
             }
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if self.command_palette.is_none()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
             if self.new_chat.is_some() {
                 self.new_chat = None;
             } else if !self.search.is_empty() {
@@ -1501,6 +1526,7 @@ impl CommsUi {
             self.follow_calls();
             views::main_window::show(self, ui, &pal);
             views::chats::new_chat_dialog(self, ctx, &pal);
+            views::palette::show(self, ctx, &pal);
             views::main_window::group_dialog(self, ctx);
             views::meetings::meeting_dialog(self, ctx);
             views::main_window::history_reader(self, ctx);

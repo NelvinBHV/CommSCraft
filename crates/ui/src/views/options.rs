@@ -299,6 +299,17 @@ fn video_background(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         }
         note(ui, pal, t.opt_background_body);
     });
+    // Framing and light (MCE-05, local).
+    group(ui, pal, t.opt_improve, |ui| {
+        ui.checkbox(&mut p.auto_framing, t.opt_framing);
+        ui.checkbox(&mut p.light_fix, t.opt_light);
+        note(ui, pal, t.opt_improve_body);
+    });
+    // The data saver (MCE-03, local).
+    group(ui, pal, t.cmd_data_saver, |ui| {
+        ui.checkbox(&mut p.data_saver, t.opt_data_saver);
+        note(ui, pal, t.opt_data_saver_body);
+    });
     if choose {
         app.emit(UiIntent::ChooseBackground);
     }

@@ -27,6 +27,14 @@ fn valid_favorite(v: &str) -> bool {
             || v.starts_with("room:ma-chan://"))
 }
 
+/// A pinned conversation: a SIP address (peer or meeting focus) or a room address, printable.
+fn valid_pin(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 300
+        && !v.chars().any(|c| c.is_control() || c.is_whitespace())
+        && (v.starts_with("sip:") || v.starts_with("ma-chan://"))
+}
+
 /// A sound device name as the audio adapter accepts it (empty: none chosen).
 fn valid_device(name: &str) -> bool {
     !name.is_empty()
@@ -65,6 +73,9 @@ pub fn parse(text: &str) -> Prefs {
         match k.trim() {
             "favorite" if valid_favorite(v) && p.favorites.len() < MAX_FAVORITES => {
                 p.favorites.insert(v.to_string());
+            }
+            "pinned_chat" if valid_pin(v) && p.pinned_chats.len() < commscraft_ui::MAX_PINNED => {
+                p.pinned_chats.insert(v.to_string());
             }
             "high_contrast" => p.high_contrast = v == "true",
             "lang" => p.lang = commscraft_ui::text::Lang::from_locale(v),
@@ -132,6 +143,9 @@ pub fn parse(text: &str) -> Prefs {
             }
             "auto_gain" => p.auto_gain = v == "true",
             "push_to_talk" => p.push_to_talk = v == "true",
+            "data_saver" => p.data_saver = v == "true",
+            "auto_framing" => p.auto_framing = v == "true",
+            "light_fix" => p.light_fix = v == "true",
             "global_shortcuts" => p.global_shortcuts = v == "true",
             "captions" => p.captions = v == "true",
             "captions_translate" => {
@@ -301,6 +315,9 @@ pub fn format(p: &Prefs) -> String {
         ("echo_cancellation", p.echo_cancellation),
         ("auto_gain", p.auto_gain),
         ("push_to_talk", p.push_to_talk),
+        ("data_saver", p.data_saver),
+        ("auto_framing", p.auto_framing),
+        ("light_fix", p.light_fix),
         ("global_shortcuts", p.global_shortcuts),
         ("captions", p.captions),
         ("block_strangers", p.block_strangers),
@@ -374,6 +391,14 @@ pub fn format(p: &Prefs) -> String {
         .take(MAX_FAVORITES)
     {
         out.push_str(&format!("favorite={f}\n"));
+    }
+    for c in p
+        .pinned_chats
+        .iter()
+        .filter(|c| valid_pin(c))
+        .take(commscraft_ui::MAX_PINNED)
+    {
+        out.push_str(&format!("pinned_chat={c}\n"));
     }
     for r in p
         .reopen
@@ -521,6 +546,9 @@ mod tests {
         p.noise_suppression = 2;
         p.auto_gain = true;
         p.push_to_talk = true;
+        p.data_saver = true;
+        p.auto_framing = true;
+        p.light_fix = true;
         p.global_shortcuts = true;
         p.video_effect = 2;
         p.avatar = [4, 3, 2, 1, 0];
@@ -529,6 +557,9 @@ mod tests {
         p.captions_translate = 1;
         p.video_background = "/home/mara/Bilder/Büro hell.jpg".into();
         p.favorites.insert("group:Projekt Nord".into());
+        p.pinned_chats.insert("sip:anna@beispiel.invalid".into());
+        p.pinned_chats
+            .insert("ma-chan://chat.beispiel.invalid/raum".into());
         let back = parse(&format(&p));
         assert_eq!(back, p);
         let odd = parse(

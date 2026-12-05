@@ -378,7 +378,7 @@ pub(crate) struct DesktopApp {
     /// The camera's live picture while the options' video page is open: (device, stream).
     preview: Option<(String, commscraft_client::video_call::Preview)>,
     /// The effect and picture the preview was last given from the open options (I-14).
-    preview_effect: Option<(u8, String, [u8; 5])>,
+    preview_effect: Option<PreviewKey>,
     /// In the background: something wants the window back (the icon, a notification, a call).
     wants_window: bool,
     /// Quit chosen in the icon's menu.
@@ -400,11 +400,18 @@ impl DesktopApp {
     fn preview_tick(&mut self, ctx: &egui::Context) {
         // The preview shows the effect being chosen at once, before OK (I-14); calls follow
         // only the confirmed preferences.
-        let draft = self
-            .ui
-            .prefs_draft()
-            .map(|d| (d.video_effect, d.video_background.clone(), d.avatar));
+        let draft = self.ui.prefs_draft().map(|d| {
+            (
+                d.video_effect,
+                d.video_background.clone(),
+                d.avatar,
+                (d.auto_framing, d.light_fix),
+            )
+        });
         if draft != self.preview_effect {
+            commscraft_video_effects::improve::set_preview_improvements(
+                draft.as_ref().map(|d| d.3),
+            );
             commscraft_video_effects::set_preview_effect(self.ui.prefs_draft().map(effect_of));
             self.preview_effect = draft;
         }
@@ -2275,6 +2282,8 @@ fn install_models(
 /// A picture that cannot be read falls back to blurring – the background stays hidden.
 fn apply_video_effect(p: &commscraft_ui::app::Prefs) {
     commscraft_video_effects::set_effect(effect_of(p));
+    commscraft_client::video_call::set_data_saver(p.data_saver);
+    commscraft_video_effects::improve::set_improvements(p.auto_framing, p.light_fix);
 }
 
 /// The camera effect the preferences ask for.
@@ -2318,6 +2327,10 @@ fn apply_voice(p: &commscraft_ui::app::Prefs) {
         gain_control: p.auto_gain,
     });
 }
+
+/// What the camera preview shows from the open options: effect, background picture, avatar,
+/// (framing, light).
+type PreviewKey = (u8, String, [u8; 5], (bool, bool));
 
 /// A chosen sound device while the desktop offers it, else the default (empty); an empty list
 /// (not known) keeps the choice.

@@ -2456,3 +2456,106 @@ fn the_avatar_is_chosen_in_the_options() {
     assert_eq!(p.video_effect, 3);
     assert_eq!(p.avatar, [4, 1, 2, 2, 0]);
 }
+
+/// MCE-06: a conversation pinned from its menu goes to the top of the list and is kept in the
+/// preferences.
+#[test]
+fn a_pinned_conversation_stays_on_top() {
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    button(&h, "Unterhaltungen").click();
+    h.run();
+    let rows = |h: &Harness<'static, State>| -> Vec<(f32, String)> {
+        let mut v: Vec<(f32, String)> = h
+            .get_all_by_role(egui::accesskit::Role::Button)
+            .filter_map(|n| {
+                let l = n.accesskit_node().label()?;
+                l.contains("ungelesen").then(|| (n.rect().min.y, l))
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    };
+    let before = rows(&h);
+    assert!(before.len() >= 2, "{before:?}");
+    // The lowest conversation that can be pinned (a group without an address cannot).
+    let mut last = String::new();
+    for (_, label) in before.iter().skip(1).rev() {
+        h.get_by_label(label).click_secondary();
+        h.run();
+        h.run();
+        if h.query_by_label("Oben anheften").is_some() {
+            last = label.clone();
+            break;
+        }
+        h.key_press(egui::Key::Escape);
+        h.run();
+    }
+    assert!(!last.is_empty(), "nothing to pin: {before:?}");
+    let title = last.split(',').next().unwrap_or_default().to_string();
+    h.get_by_label("Oben anheften").click();
+    h.run();
+    h.run();
+    let after = rows(&h);
+    assert!(
+        after[0].1.starts_with(&format!("{title}, Angeheftet")),
+        "{after:?}"
+    );
+    assert_eq!(h.state().ui.prefs.pinned_chats.len(), 1);
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::PrefsChanged)));
+}
+
+/// MCE-06: the command palette finds commands and people; Enter runs the chosen entry.
+#[test]
+fn the_command_palette_runs_what_is_typed() {
+    use commscraft_ui::model::Presence;
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::P,
+    );
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Mein Status: Beschäftigt").is_some());
+    palette_field(&h).type_text("beschäf");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::SetPresence(Presence::Busy))));
+    assert!(
+        h.query_by_label("Mein Status: Beschäftigt").is_none(),
+        "closed"
+    );
+    // A person: chat with them.
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::P,
+    );
+    h.run();
+    h.run();
+    palette_field(&h).type_text("lena");
+    h.run();
+    assert!(h.query_by_label("Chat mit: Lena Vogt").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Chat mit: Lena Vogt").is_none(),
+        "Esc closes"
+    );
+}
+
+/// The command palette's field (it has the focus).
+fn palette_field<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
+    h.get_all_by_role(egui::accesskit::Role::TextInput)
+        .find(|n| n.is_focused())
+        .expect("the palette's field has the focus")
+}

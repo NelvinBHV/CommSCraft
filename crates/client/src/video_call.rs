@@ -278,7 +278,14 @@ fn retarget(
     if !sending {
         return;
     }
-    let t = plan(request, path_bps, layers);
+    let saver = data_saver();
+    let (path_bps, layers) = saver_limits(path_bps, layers, saver);
+    let mut t = plan(request, path_bps, layers);
+    if saver {
+        for x in &mut t {
+            x.fps = x.fps.min(SAVER_FPS);
+        }
+    }
     if t.is_empty() || targets.lock().map_or(true, |cur| *cur == t) {
         return;
     }
@@ -313,6 +320,32 @@ fn retarget(
             if t.len() > 1 { " (simulcast)" } else { "" }
         ),
     ));
+}
+
+/// The data saver for weak connections (MCE-03, local): our video at most [`SAVER_BPS`] and
+/// [`SAVER_FPS`] in one stream, and a smaller picture asked of the others; only settings we
+/// control ourselves, within what the request allows.
+static DATA_SAVER: AtomicBool = AtomicBool::new(false);
+/// The data saver's limits (design: a small picture that stays fluent on a weak line).
+const SAVER_BPS: u32 = 250_000;
+const SAVER_FPS: u32 = 15;
+const SAVER_RECEIVE: (u32, u32) = (320, 240);
+
+pub fn set_data_saver(on: bool) {
+    DATA_SAVER.store(on, Ordering::Relaxed);
+}
+
+fn data_saver() -> bool {
+    DATA_SAVER.load(Ordering::Relaxed)
+}
+
+/// The path and the number of streams with the data saver's limits when it is on.
+fn saver_limits(path_bps: Option<u32>, layers: usize, saver: bool) -> (Option<u32>, usize) {
+    if saver {
+        (Some(path_bps.map_or(SAVER_BPS, |p| p.min(SAVER_BPS))), 1)
+    } else {
+        (path_bps, layers)
+    }
 }
 
 /// The stream layout of our streams: stream i has priority ID i (PL-03; §2.2.5, pp. 11–12).
@@ -359,7 +392,27 @@ fn receive_size() -> (u32, u32) {
 }
 
 fn wanted() -> feedback::VsrEntry {
-    let (width, height) = receive_size();
+    wanted_for(data_saver())
+}
+
+/// What we ask for, with the data saver (`saver`) or without.
+fn wanted_for(saver: bool) -> feedback::VsrEntry {
+    if saver {
+        // A smaller picture at 15 fps, 200 … 300 kbit/s (element i = 2, [MS-RTP] §2.2.12.2).
+        let (width, height) = SAVER_RECEIVE;
+        return feedback::VsrEntry {
+            max_width: width as u16,
+            max_height: height as u16,
+            bitrate_histogram: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            frame_rates: feedback::FPS_15,
+            max_pixels: width * height,
+            ..wanted_full(receive_size())
+        };
+    }
+    wanted_full(receive_size())
+}
+
+fn wanted_full((width, height): (u32, u32)) -> feedback::VsrEntry {
     feedback::VsrEntry {
         payload_type: sdp::video::H264UC_PT,
         ucconfig_mode: 1,
@@ -602,6 +655,7 @@ fn run(
     let mut parameter_sets_seen = false;
     let mut last_key_request = 0u64;
     let mut layers = max_layers(&simulcast_ok);
+    let mut saver_was = data_saver();
     loop {
         let now = now_ms();
         match rx.try_recv() {
@@ -653,9 +707,10 @@ fn run(
             stall_reported = true;
             let _ = events.send(FromVideo::Stalled(id));
         }
-        // A further encoder failed: one stream again.
-        if max_layers(&simulcast_ok) != layers {
+        // A further encoder failed: one stream again; the data saver switched (MCE-03).
+        if max_layers(&simulcast_ok) != layers || data_saver() != saver_was {
             layers = max_layers(&simulcast_ok);
+            saver_was = data_saver();
             retarget(
                 &mut media,
                 &targets,
@@ -1527,6 +1582,27 @@ mod tests {
         assert_eq!((w.payload_type, w.ucconfig_mode), (122, 1));
         assert!(w.flags & feedback::FLAG_CONSTRAINED_BASELINE != 0);
         assert!(w.frame_rates & feedback::FPS_30 != 0);
+    }
+
+    /// MCE-03: the data saver asks for a small picture at 15 fps and caps what we send to one
+    /// stream on at most 250 kbit/s.
+    #[test]
+    fn the_data_saver_limits_both_ways() {
+        let w = wanted_for(true);
+        assert_eq!((w.max_width, w.max_height), (320, 240));
+        assert_eq!(w.frame_rates, feedback::FPS_15);
+        assert_eq!(w.payload_type, wanted_for(false).payload_type);
+        assert_eq!(saver_limits(None, 3, true), (Some(SAVER_BPS), 1));
+        assert_eq!(saver_limits(Some(100_000), 3, true), (Some(100_000), 1));
+        assert_eq!(
+            saver_limits(Some(2_000_000), 3, false),
+            (Some(2_000_000), 3)
+        );
+        let full = [wanted_for(false)];
+        let (path, layers) = saver_limits(None, 3, true);
+        let t = plan(&full, path, layers);
+        assert_eq!(t.len(), 1);
+        assert!(t.iter().all(|t| t.bitrate <= SAVER_BPS), "{t:?}");
     }
 
     fn size(t: Option<Target>) -> Option<(u32, u32, u32, u32)> {

@@ -298,3 +298,57 @@ fn the_avatar_replaces_the_picture_and_talks() {
         img.save(path).unwrap();
     }
 }
+
+/// MCE-05: the framing finds the person and keeps the picture's aspect, zooms in at most 1.6
+/// times and eases towards it; the light brightens a dark picture, never a bright one.
+#[test]
+fn framing_and_light_improve_the_picture() {
+    use crate::improve::{apply_crop, brighten, crop_for, ease, gain_for, FULL};
+    // No person: the whole picture.
+    assert_eq!(crop_for(&vec![0.0; MASK_W * MASK_H]), FULL);
+    // A person at the left: a crop around them, square in fractions (the aspect kept).
+    let mut mask = vec![0.0f32; MASK_W * MASK_H];
+    for y in 30..MASK_H {
+        for x in 20..80 {
+            mask[y * MASK_W + x] = 1.0;
+        }
+    }
+    let c = crop_for(&mask);
+    assert!((c[2] - c[0] - (c[3] - c[1])).abs() < 1e-4, "{c:?}");
+    assert!(c[2] - c[0] >= 1.0 / 1.6 - 1e-4, "at most 1.6 times: {c:?}");
+    assert!(c[0] < 0.2 && c[2] > 80.0 / MASK_W as f32, "{c:?}");
+    let step = ease(FULL, c);
+    assert!(step[2] < 1.0 && step[2] > c[2], "eased: {step:?}");
+    // The crop scales up: a picture dark at the left and bright at the right shows more of the
+    // left when cropped there.
+    let (w, h) = (64u32, 48u32);
+    let mut pic: Vec<u8> = (0..h)
+        .flat_map(|_| (0..w).map(|x| if x < w / 2 { 40 } else { 200 }))
+        .collect();
+    pic.extend(std::iter::repeat_n(
+        128u8,
+        (w as usize / 2) * (h as usize / 2) * 2,
+    ));
+    let mut cropped = pic.clone();
+    apply_crop(w, h, &mut cropped, [0.0, 0.0, 0.625, 0.625]);
+    let dark = |p: &[u8]| {
+        p.iter()
+            .take((w * h) as usize)
+            .filter(|v| **v < 100)
+            .count()
+    };
+    assert!(dark(&cropped) > dark(&pic));
+    // Light: a dark picture is brightened (bounded), a bright one is not.
+    let mut dim = vec![50u8; (w * h) as usize];
+    dim.extend(std::iter::repeat_n(
+        128u8,
+        (w as usize / 2) * (h as usize / 2) * 2,
+    ));
+    let g = gain_for(w, h, &dim, None);
+    assert!(g > 1.5 && g <= 1.7, "{g}");
+    brighten(w, h, &mut dim, g);
+    assert!(dim[0] > 70 && dim[0] <= 235);
+    assert_eq!(dim[(w * h) as usize], 128, "colour unchanged");
+    let bright = vec![150u8; (w * h) as usize];
+    assert_eq!(gain_for(w, h, &bright, None), 1.0);
+}
