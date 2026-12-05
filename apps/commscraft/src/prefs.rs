@@ -79,6 +79,7 @@ pub fn parse(text: &str) -> Prefs {
             "close_to_tray" => p.close_to_tray = v != "false",
             "auto_sign_in" => p.auto_sign_in = v != "false",
             "window_size" => p.window_size = window_size(v),
+            "window_maximized" => p.window_maximized = v == "true",
             "show_location" => p.show_location = v != "false",
             // The location and the last ones used (printable, bounded).
             "location" if valid_location(v) => p.location = v.to_string(),
@@ -240,6 +241,7 @@ pub fn format(p: &Prefs) -> String {
     if let Some([w, h]) = p.window_size {
         out.push_str(&format!("window_size={}x{}\n", w.round(), h.round()));
     }
+    out.push_str(&format!("window_maximized={}\n", p.window_maximized));
     out.push_str(&format!("high_contrast={}\n", p.high_contrast));
     out.push_str(&format!("context_open={}\n", p.context_open));
     out.push_str(&format!("scale={}\n", p.scale));
@@ -435,6 +437,10 @@ mod tests {
         let p = parse("window_size=900x700\n");
         assert_eq!(p.window_size, Some([900.0, 700.0]));
         assert_eq!(parse(&format(&p)).window_size, Some([900.0, 700.0]));
+        assert!(!p.window_maximized);
+        let mut m = p.clone();
+        m.window_maximized = true;
+        assert!(parse(&format(&m)).window_maximized);
         for bad in ["10x10", "99999x700", "900", "axb", "900x-1", "NaNx700"] {
             assert_eq!(window_size(bad), None, "{bad}");
         }

@@ -413,6 +413,8 @@ pub struct Prefs {
     pub auto_sign_in: bool,
     /// The main window's size when it was last changed (points), restored at the start.
     pub window_size: Option<[f32; 2]>,
+    /// The main window was maximised when it was last changed (restored at the start).
+    pub window_maximized: bool,
     /// The look of our messages (sent formatted where the other side accepts it).
     pub im_bold: bool,
     pub im_italic: bool,
@@ -493,6 +495,7 @@ impl Default for Prefs {
             close_to_tray: true,
             auto_sign_in: true,
             window_size: None,
+            window_maximized: false,
             im_bold: false,
             im_italic: false,
             im_underline: false,
