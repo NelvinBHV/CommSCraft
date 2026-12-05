@@ -392,6 +392,7 @@ impl Client {
             "XDG_DATA_HOME",
             "COMMSCRAFT_WHISPER_DIR",
             "COMMSCRAFT_VIDEO_UNCONFINED",
+            "COMMSCRAFT_SECCOMP_LEARN",
             "COMMSCRAFT_VERBOSE",
             "COMMSCRAFT_MODELS_GPU",
         ] {

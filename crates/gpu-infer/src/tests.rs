@@ -237,6 +237,7 @@ fn im2col_layouts() {
 #[test]
 #[ignore]
 fn encoder_matches_tract() {
+    learn_syscalls();
     use tract_onnx::prelude::*;
     let dir = std::env::var_os("COMMSCRAFT_WHISPER_DIR")
         .map(std::path::PathBuf::from)
@@ -348,6 +349,7 @@ fn matmul_speed() {
 #[test]
 #[ignore]
 fn decoder_matches_tract() {
+    learn_syscalls();
     use tract_onnx::prelude::*;
     let dir = std::env::var_os("COMMSCRAFT_WHISPER_DIR")
         .map(std::path::PathBuf::from)
@@ -429,4 +431,19 @@ fn decoder_matches_tract() {
         worst = worst.max(diff);
     }
     assert!(worst < 2e-2, "{worst}");
+}
+
+/// Issue #315: with `COMMSCRAFT_SECCOMP_LEARN=1` the GPU tests run under the model helper's
+/// system call filter in its learning mode, so the kernel log names every call of this GPU's
+/// driver outside the allow list (measuring NVIDIA and Intel without the whole client); with
+/// `COMMSCRAFT_SECCOMP_STRICT=1` under the filter itself, which must not change their results.
+fn learn_syscalls() {
+    let on = |name: &str| std::env::var(name).is_ok_and(|v| v.trim() == "1");
+    if on(commscraft_seccomp::LEARN) {
+        commscraft_seccomp::apply(commscraft_seccomp::Calls::Gpu).unwrap();
+    } else if on("COMMSCRAFT_SECCOMP_STRICT") {
+        for p in commscraft_seccomp::programs(commscraft_seccomp::Calls::Gpu, false).unwrap() {
+            commscraft_seccomp::apply_program(&p).unwrap();
+        }
+    }
 }

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/helper-ipc",
     "crates/gpu-select",
+    "crates/seccomp",
     "crates/gpu-infer",
     "crates/ucwa",
     "crates/ntlm",
@@ -63,7 +64,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.93.1"
+version = "0.93.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"

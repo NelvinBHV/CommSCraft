@@ -333,17 +333,39 @@ fn model_input(width: u32, height: u32, data: &[u8]) -> Tensor {
         })
 }
 
-/// The mask value at a point of a plane of `pw` × `ph` (bilinear).
-fn mask_at(mask: &[f32], x: usize, y: usize, pw: usize, ph: usize) -> f32 {
-    let fx = ((x as f32 + 0.5) * MASK_W as f32 / pw as f32 - 0.5).clamp(0.0, (MASK_W - 1) as f32);
-    let fy = ((y as f32 + 0.5) * MASK_H as f32 / ph as f32 - 0.5).clamp(0.0, (MASK_H - 1) as f32);
-    let (x0, y0) = (fx as usize, fy as usize);
-    let (x1, y1) = ((x0 + 1).min(MASK_W - 1), (y0 + 1).min(MASK_H - 1));
-    let (ax, ay) = (fx - x0 as f32, fy - y0 as f32);
-    let g = |x: usize, y: usize| mask.get(y * MASK_W + x).copied().unwrap_or(0.0);
-    let top = g(x0, y0) * (1.0 - ax) + g(x1, y0) * ax;
-    let bottom = g(x0, y1) * (1.0 - ax) + g(x1, y1) * ax;
-    top * (1.0 - ay) + bottom * ay
+/// Per output position: the two source indices and the weight of the second.
+type Axis = Vec<(usize, usize, f32)>;
+
+/// A value as a byte, rounded to nearest: the same as `v.round().clamp(0.0, 255.0) as u8` for
+/// every value (`as` saturates and maps NaN to 0), without a library call per pixel where the
+/// processor has no rounding instruction in the baseline instruction set.
+fn to_byte(v: f32) -> u8 {
+    (v + 0.5) as u8
+}
+
+/// Bilinear sampling along one axis, worked out once per plane instead of per pixel: for each
+/// of `n` output positions the two source indices and the weight of the second. `at` gives the
+/// source position (clamped to `0..=last`) of an output index.
+fn axis(n: usize, last: usize, at: impl Fn(usize) -> f32) -> Axis {
+    (0..n)
+        .map(|i| {
+            let f = at(i).clamp(0.0, last as f32);
+            let i0 = f as usize;
+            (i0, (i0 + 1).min(last), f - i0 as f32)
+        })
+        .collect()
+}
+
+/// Where the mask is sampled for a plane of `pw` × `ph`: columns and rows.
+fn mask_axes(pw: usize, ph: usize) -> (Axis, Axis) {
+    (
+        axis(pw, MASK_W - 1, |x| {
+            (x as f32 + 0.5) * MASK_W as f32 / pw as f32 - 0.5
+        }),
+        axis(ph, MASK_H - 1, |y| {
+            (y as f32 + 0.5) * MASK_H as f32 / ph as f32 - 0.5
+        }),
+    )
 }
 
 /// The three planes of an I420 picture: (offset, width, height).
@@ -358,15 +380,17 @@ fn blurred_plane(src: &[u8], pw: usize, ph: usize, f: usize) -> Vec<u8> {
     // Shrink: the mean of each f × f block.
     let mut small = vec![0f32; sw * sh];
     let mut count = vec![0f32; sw * sh];
-    for y in 0..ph {
-        for x in 0..pw {
-            let i = (y / f) * sw + x / f;
-            if let (Some(s), Some(c), Some(v)) =
-                (small.get_mut(i), count.get_mut(i), src.get(y * pw + x))
-            {
-                *s += f32::from(*v);
-                *c += 1.0;
-            }
+    for (y, line) in src.chunks_exact(pw).take(ph).enumerate() {
+        let base = (y / f) * sw;
+        let (Some(sums), Some(counts)) = (
+            small.get_mut(base..base + sw),
+            count.get_mut(base..base + sw),
+        ) else {
+            continue;
+        };
+        for (block, (s, c)) in line.chunks(f).zip(sums.iter_mut().zip(counts.iter_mut())) {
+            *s += block.iter().map(|&v| f32::from(v)).sum::<f32>();
+            *c += block.len() as f32;
         }
     }
     for (s, c) in small.iter_mut().zip(&count) {
@@ -395,22 +419,22 @@ fn blurred_plane(src: &[u8], pw: usize, ph: usize, f: usize) -> Vec<u8> {
             }
         }
     }
-    // Grow back.
+    // Grow back (bilinear), the sampling worked out once per column and row.
     let mut out = vec![0u8; pw * ph];
-    for y in 0..ph {
-        let fy = ((y as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
-        let (y0, ay) = (fy as usize, fy - fy.floor());
-        let y1 = (y0 + 1).min(sh - 1);
-        for x in 0..pw {
-            let fx = ((x as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
-            let (x0, ax) = (fx as usize, fx - fx.floor());
-            let x1 = (x0 + 1).min(sw - 1);
-            let g = |x: usize, y: usize| small.get(y * sw + x).copied().unwrap_or(0.0);
-            let v = (g(x0, y0) * (1.0 - ax) + g(x1, y0) * ax) * (1.0 - ay)
-                + (g(x0, y1) * (1.0 - ax) + g(x1, y1) * ax) * ay;
-            if let Some(o) = out.get_mut(y * pw + x) {
-                *o = v.round().clamp(0.0, 255.0) as u8;
-            }
+    let cols = axis(pw, sw - 1, |x| (x as f32 + 0.5) / f as f32 - 0.5);
+    let rows = axis(ph, sh - 1, |y| (y as f32 + 0.5) / f as f32 - 0.5);
+    for (line, &(y0, y1, ay)) in out.chunks_exact_mut(pw).zip(&rows) {
+        let (Some(r0), Some(r1)) = (
+            small.get(y0 * sw..(y0 + 1) * sw),
+            small.get(y1 * sw..(y1 + 1) * sw),
+        ) else {
+            continue;
+        };
+        for (o, &(x0, x1, ax)) in line.iter_mut().zip(&cols) {
+            let g = |r: &[f32], x: usize| r.get(x).copied().unwrap_or(0.0);
+            let v = (g(r0, x0) * (1.0 - ax) + g(r0, x1) * ax) * (1.0 - ay)
+                + (g(r1, x0) * (1.0 - ax) + g(r1, x1) * ax) * ay;
+            *o = to_byte(v);
         }
     }
     out
@@ -436,16 +460,31 @@ fn blur_background(width: u32, height: u32, data: &mut [u8], mask: &[f32]) {
 fn blend(width: u32, height: u32, data: &mut [u8], back: &[u8], mask: &[f32]) {
     let (w, h) = (width as usize, height as usize);
     for (off, pw, ph) in planes(w, h) {
-        for y in 0..ph {
-            for x in 0..pw {
-                let i = off + y * pw + x;
-                let m = mask_at(mask, x, y, pw, ph);
-                if let (Some(d), Some(b)) = (data.get(i).copied(), back.get(i).copied()) {
-                    let v = f32::from(d) * m + f32::from(b) * (1.0 - m);
-                    if let Some(slot) = data.get_mut(i) {
-                        *slot = v.round().clamp(0.0, 255.0) as u8;
-                    }
-                }
+        let (Some(plane), Some(from)) = (
+            data.get_mut(off..off + pw * ph),
+            back.get(off..off + pw * ph),
+        ) else {
+            continue;
+        };
+        let (cols, rows) = mask_axes(pw, ph);
+        for ((line, behind), &(y0, y1, ay)) in plane
+            .chunks_exact_mut(pw)
+            .zip(from.chunks_exact(pw))
+            .zip(&rows)
+        {
+            let (Some(m0), Some(m1)) = (
+                mask.get(y0 * MASK_W..(y0 + 1) * MASK_W),
+                mask.get(y1 * MASK_W..(y1 + 1) * MASK_W),
+            ) else {
+                continue;
+            };
+            for ((d, b), &(x0, x1, ax)) in line.iter_mut().zip(behind).zip(&cols) {
+                let g = |r: &[f32], x: usize| r.get(x).copied().unwrap_or(0.0);
+                let top = g(m0, x0) * (1.0 - ax) + g(m0, x1) * ax;
+                let bottom = g(m1, x0) * (1.0 - ax) + g(m1, x1) * ax;
+                let m = top * (1.0 - ay) + bottom * ay;
+                let v = f32::from(*d) * m + f32::from(*b) * (1.0 - m);
+                *d = to_byte(v);
             }
         }
     }
@@ -487,7 +526,7 @@ pub fn i420_cover(bg: &Background, width: u32, height: u32) -> Vec<u8> {
                 *o = u.round().clamp(0.0, 255.0) as u8;
             }
             if let Some(o) = out.get_mut(w * h + cw * ch + y * cw + x) {
-                *o = v.round().clamp(0.0, 255.0) as u8;
+                *o = to_byte(v);
             }
         }
     }

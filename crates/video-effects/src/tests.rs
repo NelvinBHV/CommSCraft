@@ -150,3 +150,62 @@ fn the_preview_shows_the_draft_and_calls_do_not() {
     set_preview_effect(None);
     assert_eq!(preview.apply(64, 48, &mut p), Ok(false));
 }
+
+/// Time per camera picture with blur (segmentation and blending) on the CPU, for deciding
+/// whether the GPU would pay (I-22). Run with `--ignored --nocapture` in a release build.
+#[test]
+#[ignore]
+fn segmentation_speed() {
+    for (w, h) in [(640u32, 480u32), (1280, 720)] {
+        let mut e = Effects::with(Effect::Blur);
+        let orig = picture(w as usize, h as usize);
+        let mut p = orig.clone();
+        assert_eq!(e.apply(w, h, &mut p), Ok(true));
+        let n = 60;
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            p.copy_from_slice(&orig);
+            e.apply(w, h, &mut p).unwrap();
+        }
+        let per = start.elapsed() / n;
+        let seg = std::time::Instant::now();
+        for _ in 0..n {
+            e.segment(w, h, &orig).unwrap();
+        }
+        eprintln!(
+            "{w}×{h} blur: {per:?} per picture, segmentation alone {:?}",
+            seg.elapsed() / n
+        );
+    }
+}
+
+/// The fast rounding gives the same bytes as rounding and clamping, also at the edges.
+#[test]
+fn bytes_round_as_before() {
+    for v in [
+        -3.0f32,
+        -0.6,
+        -0.5,
+        -0.4,
+        0.0,
+        0.49,
+        0.5,
+        0.51,
+        1.5,
+        2.5,
+        127.5,
+        254.5,
+        254.6,
+        255.0,
+        255.4,
+        255.5,
+        300.0,
+        f32::NAN,
+    ] {
+        assert_eq!(to_byte(v), v.round().clamp(0.0, 255.0) as u8, "{v}");
+    }
+    for i in 0..=2_600_000u32 {
+        let v = i as f32 / 10_000.0 - 1.0;
+        assert_eq!(to_byte(v), v.round().clamp(0.0, 255.0) as u8, "{v}");
+    }
+}

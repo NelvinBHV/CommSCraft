@@ -15,3 +15,7 @@ wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "w
 pollster = "=0.4.0"
 # Reads the ONNX file's weights (the same protobuf tract parses for the CPU path).
 tract-onnx = "=0.23.10"
+
+[dev-dependencies]
+# The model helper's system call filter, for measuring a GPU driver's calls (issue #315).
+commscraft-seccomp = { path = "../seccomp" }
