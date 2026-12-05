@@ -1,6 +1,6 @@
 # CommSCraft architecture (planned)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (crate ft)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (crate seccomp)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
@@ -62,6 +62,7 @@ Rules for working in the code are in
 | `commscraft-wayland-activation` | L4 (adapter) | Brings the main window to the front with a desktop notification's activation token over Wayland's xdg-activation-v1 (winit 0.30 cannot activate an existing window); the second place with `unsafe` code (taking over eframe's display and surface pointers) | – |
 | `commscraft-video-wayland` | L4 (adapter) | Video window on Wayland: GPU pictures go to the compositor as DMA-BUF without a copy; a title bar from the compositor (`xdg-decoration`) or its own (move, maximize, close); the picture scaled to the window (`wp_viewporter`), a resize corner. Rust implementation of the protocol, no C library, no `unsafe` |
 | `commscraft-helper-ipc` | L4 (adapter) | Channel between CommSCraft and its sandboxed helper processes: `SOCK_SEQPACKET` socket pairs, fixed binary messages (video units, pictures, picture releases, audio streams and their end, settings, text) read against bounds, file descriptors (DMA-BUF, sealed memfd) by `SCM_RIGHTS` through `rustix`; no `unsafe` |
+| `commscraft-seccomp` | L4 (adapter) | The system call filters of the helper processes: seccomp-BPF allow lists per kind of helper (files and CPU, GPU, window), measured on AMD, NVIDIA and Intel; the learning mode that logs other calls instead of refusing them | issue #315 |
 | `commscraft-gpu-select` | L4 (adapter) | The GPUs of the machine (render nodes, PCI vendor, kernel driver from `/sys/class/drm`) and one choice for video and the local models; the device files a sandboxed helper gets |
 | `commscraft-gpu-infer` | L4 (adapter) | The local models on the GPU: own WGSL compute shaders (matrix products, matrix-vector product, layer norm, softmax, GELU, im2col) on wgpu over Vulkan, the Whisper encoder and decoder built from them with the weights of the installed ONNX files; no `unsafe`, wgpu errors are returned; tract on the CPU stays the fallback |
 

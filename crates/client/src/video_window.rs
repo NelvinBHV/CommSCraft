@@ -11,14 +11,15 @@
 //! gets no credentials and only the environment a window needs. Before it reads any video it puts
 //! itself into a Landlock sandbox ([`sandbox`]): it may read the system's files and use the GPU, but
 //! not read the user's files, write files, open TCP connections or gain privileges. A system call
-//! filter ([`syscall_filter`]) then takes away what a taken-over decoder could still use: starting
-//! programs, network sockets, debugging other processes, kernel interfaces. What it reports is
-//! treated as untrusted: bounded, printable, limited in number.
+//! filter ([`syscall_filter`]) then allows only the calls its profile needs (an allow list,
+//! issue #315): no sockets, no programs started, no debugging of other processes, no kernel
+//! interfaces it does not use. What it reports is treated as untrusted: bounded, printable,
+//! limited in number.
 //!
-//! Fail closed (issue #144): without the system call filter or without Landlock the helper
-//! decodes nothing ([`confinement`]); a Landlock the kernel knows only in part is reported and
-//! taken. `COMMSCRAFT_VIDEO_UNCONFINED=1` in the client's environment allows decoding without
-//! them anyway, by the user's explicit choice.
+//! Fail closed (issue #144): without the system call filter or without the full Landlock (Linux
+//! 6.12 or newer) the helper decodes nothing ([`confinement`]). `COMMSCRAFT_VIDEO_UNCONFINED=1`
+//! in the client's environment allows decoding without them anyway, by the user's explicit
+//! choice.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -348,6 +349,16 @@ pub enum Profile {
 }
 
 impl Profile {
+    /// The system calls this profile may make (issue #315).
+    fn calls(self) -> commscraft_seccomp::Calls {
+        use commscraft_seccomp::Calls;
+        match self {
+            Profile::Embedded => Calls::Files,
+            Profile::Decode | Profile::Infer => Calls::Gpu,
+            Profile::Present => Calls::Window,
+        }
+    }
+
     /// The profile for the helper's mode argument.
     pub fn of_mode(mode: Option<&str>) -> Profile {
         match mode {
@@ -445,91 +456,27 @@ pub fn sandbox(
     })
 }
 
-/// System calls the video window never needs and a taken-over decoder could misuse: starting
-/// programs, reading or changing other processes, kernel modules, namespaces and mounts, BPF and
-/// performance counters, kernel key rings, io_uring (its operations are not seen by seccomp),
-/// file handles that bypass path checks, the clock, swap, reboot.
-const DENIED_SYSCALLS: &[libc::c_long] = &[
-    libc::SYS_execve,
-    libc::SYS_execveat,
-    libc::SYS_ptrace,
-    libc::SYS_process_vm_readv,
-    libc::SYS_process_vm_writev,
-    libc::SYS_process_madvise,
-    libc::SYS_pidfd_getfd,
-    libc::SYS_kcmp,
-    libc::SYS_init_module,
-    libc::SYS_finit_module,
-    libc::SYS_delete_module,
-    libc::SYS_kexec_load,
-    libc::SYS_kexec_file_load,
-    libc::SYS_mount,
-    libc::SYS_umount2,
-    libc::SYS_pivot_root,
-    libc::SYS_chroot,
-    libc::SYS_unshare,
-    libc::SYS_setns,
-    libc::SYS_fsopen,
-    libc::SYS_fsmount,
-    libc::SYS_move_mount,
-    libc::SYS_open_tree,
-    libc::SYS_bpf,
-    libc::SYS_perf_event_open,
-    libc::SYS_userfaultfd,
-    libc::SYS_keyctl,
-    libc::SYS_add_key,
-    libc::SYS_request_key,
-    libc::SYS_io_uring_setup,
-    libc::SYS_io_uring_enter,
-    libc::SYS_io_uring_register,
-    libc::SYS_open_by_handle_at,
-    libc::SYS_name_to_handle_at,
-    libc::SYS_fanotify_init,
-    libc::SYS_personality,
-    libc::SYS_swapon,
-    libc::SYS_swapoff,
-    libc::SYS_reboot,
-    libc::SYS_settimeofday,
-    libc::SYS_clock_settime,
-    libc::SYS_acct,
-    libc::SYS_quotactl,
-];
-/// The system call filter of the helper (seccomp-BPF): the calls of [`DENIED_SYSCALLS`] and
-/// opening or connecting any socket fail with EPERM, everything else is allowed. A deny list on
-/// top of Landlock (design: the GPU drivers' system calls differ by driver and version, an allow
-/// list would break video on some systems).
-// `c_long` is `i64` on the 64-bit targets seccompiler knows; the conversion keeps other widths
-// compiling.
-#[allow(clippy::useless_conversion)]
-fn syscall_program(profile: Profile) -> Result<seccompiler::BpfProgram, String> {
-    use seccompiler::{SeccompAction, SeccompFilter, SeccompRule, TargetArch};
-    let arch = TargetArch::try_from(std::env::consts::ARCH).map_err(|e| e.to_string())?;
-    let mut rules: std::collections::BTreeMap<i64, Vec<SeccompRule>> = DENIED_SYSCALLS
-        .iter()
-        .map(|&n| (i64::from(n), Vec::new()))
-        .collect();
-    // Every profile: no new socket and no connecting (the window's connection to the
-    // compositor and the channels exist before the filter; issue #315).
-    let _ = profile;
-    rules.insert(i64::from(libc::SYS_socket), Vec::new());
-    rules.insert(i64::from(libc::SYS_socketpair), Vec::new());
-    rules.insert(i64::from(libc::SYS_connect), Vec::new());
-    let filter = SeccompFilter::new(
-        rules,
-        SeccompAction::Allow,
-        SeccompAction::Errno(libc::EPERM as u32),
-        arch,
-    )
-    .map_err(|e| e.to_string())?;
-    filter
-        .try_into()
-        .map_err(|e: seccompiler::BackendError| e.to_string())
+/// The helper's filter program(s) for its profile ([`commscraft_seccomp`], issue #315).
+fn syscall_programs(profile: Profile, learn: bool) -> Result<Vec<seccompiler::BpfProgram>, String> {
+    commscraft_seccomp::programs(profile.calls(), learn)
 }
 
-/// Applies [`syscall_program`] to every thread of this process, for good.
+/// The variable for the learning mode of the system call filter.
+const LEARN: &str = commscraft_seccomp::LEARN;
+
+/// Applies [`syscall_programs`] to every thread of this process, for good; the learning mode
+/// when the client's environment asked for it ([`LEARN`]).
 pub fn syscall_filter(profile: Profile) -> Result<(), String> {
-    let program = syscall_program(profile)?;
-    seccompiler::apply_filter_all_threads(&program).map_err(|e| e.to_string())
+    let learn = std::env::var(LEARN).is_ok_and(|v| v.trim() == "1");
+    if learn {
+        eprintln!(
+            "system call filter: learning mode ({LEARN}), other calls are logged by the kernel"
+        );
+    }
+    for program in syscall_programs(profile, learn)? {
+        seccompiler::apply_filter_all_threads(&program).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Whether the helper may decode with the confinement it got (issue #144): the messages to
@@ -687,7 +634,7 @@ fn start_with(
         .stdout(stdout)
         .stderr(stderr);
     let names: &[&str] = if display { &ENVIRONMENT } else { &[] };
-    for name in names.iter().chain(std::iter::once(&UNCONFINED)) {
+    for name in names.iter().chain([&UNCONFINED, &LEARN]) {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
@@ -1088,10 +1035,12 @@ mod tests {
     /// refused (the decoder has its channels already); other threads are not affected.
     #[test]
     fn syscall_filter_refuses_what_the_decoder_never_needs() {
-        let program = syscall_program(Profile::Decode).unwrap();
-        assert!(!program.is_empty());
+        let programs = syscall_programs(Profile::Decode, false).unwrap();
+        assert_eq!(programs.len(), 1);
         let filtered = std::thread::spawn(move || {
-            seccompiler::apply_filter(&program).unwrap();
+            programs
+                .iter()
+                .for_each(|p| seccompiler::apply_filter(p).unwrap());
             let exec = std::process::Command::new("/bin/true").status();
             let udp = std::net::UdpSocket::bind("127.0.0.1:0");
             let tcp = std::net::TcpListener::bind("127.0.0.1:0");
@@ -1109,7 +1058,7 @@ mod tests {
     /// open a new socket nor connect one it holds (no D-Bus, no other service).
     #[test]
     fn the_window_opens_and_connects_no_socket() {
-        let program = syscall_program(Profile::Present).unwrap();
+        let programs = syscall_programs(Profile::Present, false).unwrap();
         let dir = std::env::temp_dir().join(format!("cc-surfaces-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1119,7 +1068,9 @@ mod tests {
         let held = std::os::unix::net::UnixDatagram::unbound().unwrap();
         let path = service.clone();
         let filtered = std::thread::spawn(move || {
-            seccompiler::apply_filter(&program).unwrap();
+            programs
+                .iter()
+                .for_each(|p| seccompiler::apply_filter(p).unwrap());
             let new = std::os::unix::net::UnixStream::connect(&path);
             let pair = std::os::unix::net::UnixStream::pair();
             let reconnect = held.connect(&path);
@@ -1139,12 +1090,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Issue #315: an allow list – a call no profile lists fails with ENOSYS (creating a
+    /// directory here), and the window, which opens no file, cannot open one.
+    #[test]
+    fn calls_outside_the_allow_list_fail() {
+        let dir = std::env::temp_dir().join(format!("cc-allow-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("cc-allow-{}.txt", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let decode = syscall_programs(Profile::Decode, false).unwrap();
+        let (d, f) = (dir.clone(), file.clone());
+        let created = std::thread::spawn(move || {
+            decode
+                .iter()
+                .for_each(|p| seccompiler::apply_filter(p).unwrap());
+            (
+                std::fs::create_dir(&d).map_err(|e| e.raw_os_error()),
+                std::fs::read(&f).is_ok(),
+            )
+        })
+        .join()
+        .unwrap();
+        assert_eq!(created, (Err(Some(libc::ENOSYS)), true));
+        let present = syscall_programs(Profile::Present, false).unwrap();
+        let f = file.clone();
+        let opened = std::thread::spawn(move || {
+            present
+                .iter()
+                .for_each(|p| seccompiler::apply_filter(p).unwrap());
+            std::fs::read(&f).is_err()
+        })
+        .join()
+        .unwrap();
+        assert!(opened);
+        // The learning mode keeps refusing sockets and programs.
+        let learn = syscall_programs(Profile::Present, true).unwrap();
+        assert_eq!(learn.len(), 2);
+        let refused = std::thread::spawn(move || {
+            learn
+                .iter()
+                .for_each(|p| seccompiler::apply_filter(p).unwrap());
+            (
+                std::os::unix::net::UnixDatagram::unbound().is_err(),
+                std::process::Command::new("/bin/true").status().is_err(),
+            )
+        })
+        .join()
+        .unwrap();
+        assert_eq!(refused, (true, true));
+        let _ = std::fs::remove_file(&file);
+        assert!(!dir.exists());
+    }
+
     /// Issue #207: the embedded helper may open no socket at all, not even a Unix socket.
     #[test]
     fn embedded_helper_gets_no_socket() {
-        let program = syscall_program(Profile::Embedded).unwrap();
+        let programs = syscall_programs(Profile::Embedded, false).unwrap();
         let filtered = std::thread::spawn(move || {
-            seccompiler::apply_filter(&program).unwrap();
+            programs
+                .iter()
+                .for_each(|p| seccompiler::apply_filter(p).unwrap());
             let unix = std::os::unix::net::UnixDatagram::unbound();
             let pair = std::os::unix::net::UnixStream::pair();
             let udp = std::net::UdpSocket::bind("127.0.0.1:0");
