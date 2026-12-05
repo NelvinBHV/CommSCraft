@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-03 · **Change:** minor (captions and translation in a sandboxed model process)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-05 · **Change:** minor (captions on the GPU)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-05 | Live captions on the GPU (new crate `gpu-infer`): the Whisper encoder and decoder as own WGSL compute shaders on wgpu over Vulkan – one path for AMD, Intel and NVIDIA, pure Rust, no `unsafe` –, checked against tract (same tokens; logits within 5·10⁻⁵). The matrix product picks its tile size per GPU by a short timing. With the automatic choice (now the default) the first utterances are timed on the GPU and on the CPU and the encoder and the decoder each keep the faster side. Measured for 7–8 s of speech: an NVIDIA T400 3.4 s → 1.3 s, an AMD Radeon 780M 1.55 s → 0.85 s; an Intel HD 530 stays on the CPU. The model process gets only the chosen GPU's device. Version 0.92.24. |
 | 2026-12-04 | Releases leave the beta stage: from now on regular releases without a stage suffix, with the same Flatpak, native packages and SHA256SUMS as before; the package versions sort after the earlier betas. Version 0.92.23. |
 | 2026-12-03 | Live captions and their translation run in a sandboxed model process of their own (`client::infer`): the model files are parsed there, not in the client with the credentials and the network; read access only to the system, `/sys` and the models, no socket, no program, ends with the client. Audio goes there as numbered streams over `commscraft-helper-ipc` (new: stream end, settings, sending without waiting), text comes back. `tested-in-lab`: German speech captioned and translated through the model process. Version 0.92.22-beta. |
 | 2026-12-03 | Received video in two sandboxed processes (issue #315): a decoder with the one GPU chosen for video but no window and no socket, and a window with only its Wayland connection but no GPU and no decoder; pictures go between them as file descriptors (DMA-BUF without copying, sealed memfd for CPU pictures) over the new `commscraft-helper-ipc` channel, GPU pictures come back when the compositor is done. New `commscraft-gpu-select` (render nodes, vendor, one choice for video and later the local models). Wayland only: the X11 video path (FFmpeg `xv`) and the desktop client's X11 backend are gone. `tested-in-lab`: 558 pictures on the GPU path, none lost. Version 0.92.21-beta. |
