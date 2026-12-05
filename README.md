@@ -11,7 +11,7 @@ application, a ranked work list, and nothing copied from Microsoft products.
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
 > blocks that pass offline tests and whose main flows also ran in the owner's private lab (58 crates,
-> 901 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> 907 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -66,7 +66,11 @@ conversations and the loaded Exchange history, without fetching or storing anyth
 (`tested-offline`); the camera's background blurred or replaced by a picture, with an on-device
 person segmentation (MediaPipe Selfie Segmentation through tract, bundled), shown in the
 preview, switchable during a call, and no camera picture is sent if the effect fails (options:
-video device; CLI `/background`; `tested-in-lab` with the Windows client); live captions of the
+video device; CLI `/background`; `tested-in-lab` with the Windows client); an **avatar instead
+of the camera** – a drawn head and shoulders with skin tone, hair colour and style, top and
+background to choose, whose mouth moves with the own voice (never while muted), sent as ordinary
+video without opening the camera, marked "Avatar" at the own picture in a call (options: video
+device; CLI `/background avatar`; `tested-offline`); live captions of the
 other side, written out on the device with OpenAI's Whisper run by tract (call window: More →
 Live captions; CLI `/captions on|off [de|en|auto]`; `tested-in-lab`). Where a GPU helps, Whisper
 runs on it (own compute shaders over Vulkan, AMD, Intel and NVIDIA): the first utterances are
@@ -88,7 +92,13 @@ asks in the call's chat – in a meeting with a poll –, writes only while ever
 agreed (someone joining later pauses it), a "no" or "stopp"/"stop" from anyone ends it and
 discards the file; the
 captions of all speakers (the others and your own microphone) go with time and speaker to
-`Documents/CommSCraft` (call window More → Save a transcript; `tested-in-lab`).
+`Documents/CommSCraft` (call window More → Save a transcript; `tested-in-lab`). Ctrl+M mutes
+or unmutes the call; **push-to-talk** keeps a call muted and speaks only while the space bar is
+held; both also as the desktop's global shortcuts through the GlobalShortcuts portal, confirmed in
+the desktop's own dialog (options: audio device; `tested-offline`). Speaker and microphone can be
+**switched during a call** (the devices open again, the call goes on), also from the footer;
+a chosen device that is unplugged leaves the call on the default device until it is back
+(`tested-offline`).
 
 ## Building and running
 
@@ -137,7 +147,7 @@ bundled Lucide subset. Screens and the capability gates are described in
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Stage, headline numbers, progress log |
 | [`docs/roadmap.md`](docs/roadmap.md) | Milestones, current focus, alpha gate |
-| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 93 %, version 0.93.5), Flatpak bundle and how to install it |
+| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 93 %, version 0.93.6), Flatpak bundle and how to install it |
 | [`docs/gaps.md`](docs/gaps.md) | Ranked list of everything missing or unresolved |
 | [`docs/interop-tests.md`](docs/interop-tests.md) | Test cases only the owner runs against a real server, each with a default |
 | [`docs/security.md`](docs/security.md) | Security by design: threat model and the rules every crate follows |

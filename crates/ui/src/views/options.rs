@@ -213,6 +213,63 @@ fn note(ui: &mut Ui, pal: &Palette, text: &str) {
     );
 }
 
+/// The avatar's look (#249): colour swatches for skin, hair, top and background, and the hair
+/// style.
+fn avatar_look(t: &Texts, ui: &mut Ui, pal: &Palette, look: &mut [u8; 5]) {
+    use crate::theme::avatar;
+    let swatches = |ui: &mut Ui, label: &str, colours: &[u32], value: &mut u8| {
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            ui.add_sized([110.0, 20.0], egui::Label::new(label));
+            for (i, c) in (0u8..).zip(colours) {
+                let chosen = *value == i;
+                let (r, resp) =
+                    ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                ui.painter()
+                    .circle_filled(r.center(), 10.0, avatar::colour(*c));
+                ui.painter().circle_stroke(
+                    r.center(),
+                    11.5,
+                    egui::Stroke::new(
+                        if chosen { 2.5 } else { 1.0 },
+                        if chosen { pal.primary } else { pal.border },
+                    ),
+                );
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::RadioButton,
+                        true,
+                        chosen,
+                        format!("{label} {}", i + 1),
+                    )
+                });
+                if resp.clicked() {
+                    *value = i;
+                }
+            }
+        });
+    };
+    let [skin, hair, style, shirt, backdrop] = look;
+    swatches(ui, t.opt_avatar_skin, &avatar::SKIN, skin);
+    swatches(ui, t.opt_avatar_hair, &avatar::HAIR, hair);
+    ui.horizontal(|ui| {
+        ui.add_space(24.0);
+        ui.add_sized([110.0, 20.0], egui::Label::new(t.opt_avatar_style));
+        let names = [
+            t.opt_avatar_short,
+            t.opt_avatar_long,
+            t.opt_avatar_bun,
+            t.opt_avatar_bald,
+        ];
+        for (i, name) in (0u8..).zip(names) {
+            ui.radio_value(style, i, name);
+        }
+    });
+    swatches(ui, t.opt_avatar_shirt, &avatar::SHIRT, shirt);
+    swatches(ui, t.opt_avatar_backdrop, &avatar::BACKDROP, backdrop);
+    note(ui, pal, t.opt_avatar_body);
+}
+
 /// The camera's background (#249, local): as it is, blurred, or replaced by a picture.
 fn video_background(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
@@ -224,6 +281,10 @@ fn video_background(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         ui.radio_value(&mut p.video_effect, 0, t.opt_background_off);
         ui.radio_value(&mut p.video_effect, 1, t.opt_background_blur);
         ui.radio_value(&mut p.video_effect, 2, t.opt_background_replace);
+        ui.radio_value(&mut p.video_effect, 3, t.opt_avatar);
+        if p.video_effect == 3 {
+            avatar_look(t, ui, pal, &mut p.avatar);
+        }
         if p.video_effect == 2 {
             ui.horizontal(|ui| {
                 ui.add_space(24.0);
@@ -271,6 +332,11 @@ fn voice_options(t: &Texts, ui: &mut Ui, pal: &Palette, p: &mut crate::app::Pref
         });
         ui.checkbox(&mut p.auto_gain, t.opt_gain);
         note(ui, pal, t.opt_voice_body);
+    });
+    group(ui, pal, t.opt_keys, |ui| {
+        ui.checkbox(&mut p.push_to_talk, t.opt_push_to_talk);
+        ui.checkbox(&mut p.global_shortcuts, t.opt_global_shortcuts);
+        note(ui, pal, t.opt_keys_body);
     });
 }
 
@@ -518,7 +584,7 @@ fn page_ui(
                 })
                 .response
                 .labelled_by(name.id);
-            if cameras.is_empty() {
+            if cameras.is_empty() && p.video_effect != 3 {
                 note(ui, pal, t.camera_none);
             } else if let Some(tex) = preview {
                 // The live picture below the choice, as on the Windows client's video page.

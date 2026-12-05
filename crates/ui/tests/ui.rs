@@ -2349,3 +2349,110 @@ fn the_group_view_follows_the_windows_client() {
     assert!(y("VL MITTE") < y("ALPHA"));
     assert!(y("ALPHA") < y("LEER"));
 }
+
+/// MCE-06: Ctrl+M mutes the running call; with push-to-talk a call starts muted, the held
+/// space bar (or the desktop's global shortcut) unmutes it, released it is muted again.
+#[test]
+fn ctrl_m_mutes_and_push_to_talk_speaks_while_held() {
+    use commscraft_ui::GlobalKey;
+    let mutes = |h: &mut Harness<'static, State>| -> Vec<bool> {
+        let v = h
+            .state()
+            .intents
+            .iter()
+            .filter_map(|i| match i {
+                UiIntent::Mute { id: 7, muted } => Some(*muted),
+                _ => None,
+            })
+            .collect();
+        h.state_mut().intents.clear();
+        v
+    };
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 7,
+        peer: "sip:anna@b.de".into(),
+        incoming: false,
+        at: NOW - 60,
+    });
+    ui.state.apply(AppEvent::CallConnected {
+        id: 7,
+        at: NOW - 50,
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::M);
+    h.run();
+    assert_eq!(mutes(&mut h), vec![true]);
+    h.state_mut().ui.state.apply(AppEvent::CallMuted {
+        id: 7,
+        muted: false,
+    });
+    // Push-to-talk on: the running call is muted once.
+    h.state_mut().ui.prefs.push_to_talk = true;
+    h.run();
+    assert_eq!(mutes(&mut h), vec![true]);
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::CallMuted { id: 7, muted: true });
+    h.run();
+    assert!(mutes(&mut h).is_empty());
+    // Space held: speaks; released: muted again.
+    h.key_down(egui::Key::Space);
+    h.run();
+    assert_eq!(mutes(&mut h), vec![false]);
+    h.state_mut().ui.state.apply(AppEvent::CallMuted {
+        id: 7,
+        muted: false,
+    });
+    h.key_up(egui::Key::Space);
+    h.run();
+    assert_eq!(mutes(&mut h), vec![true]);
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::CallMuted { id: 7, muted: true });
+    // The desktop's global shortcut the same way, not undone by the window's own check.
+    h.state_mut().ui.global_key(GlobalKey::TalkDown);
+    h.run();
+    h.run();
+    assert_eq!(mutes(&mut h), vec![false]);
+    h.state_mut().ui.state.apply(AppEvent::CallMuted {
+        id: 7,
+        muted: false,
+    });
+    h.state_mut().ui.global_key(GlobalKey::TalkUp);
+    h.run();
+    assert_eq!(mutes(&mut h), vec![true]);
+}
+
+/// #249 phase 2: the avatar is chosen in the options with its look; the self view in a call
+/// says that the avatar goes out.
+#[test]
+fn the_avatar_is_chosen_in_the_options() {
+    let mut h = harness(demo_ui(Lang::De), BIG);
+    h.run();
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    h.get_by_label("Videogerät").click();
+    h.run();
+    let avatar = "Avatar statt Kamera (die Kamera bleibt aus)";
+    h.get_by_label(avatar).scroll_to_me();
+    h.run();
+    h.get_by_label(avatar).click();
+    h.run();
+    h.get_by_label("Hautton 5").scroll_to_me();
+    h.run();
+    h.get_by_label("Hautton 5").click();
+    h.get_by_label("Dutt").click();
+    h.run();
+    h.get_by_label("Oberteil 3").click();
+    h.run();
+    button(&h, "OK").click();
+    h.run();
+    let p = &h.state().ui.prefs;
+    assert_eq!(p.video_effect, 3);
+    assert_eq!(p.avatar, [4, 1, 2, 2, 0]);
+}

@@ -67,6 +67,9 @@ oo7 = { version = "=0.7.1", default-features = false, features = ["async-std", "
 # The session's idle time over D-Bus (status automation): the zbus 6 that oo7 already brings.
 zbus = { version = "=6.3.0", default-features = false }
 futures-lite = "2"
+# The desktop's global shortcuts (portal) for mute and push-to-talk: the ashpd the screen
+# capture already uses.
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
 
 [lints]
 workspace = true

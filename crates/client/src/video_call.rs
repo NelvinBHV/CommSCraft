@@ -498,9 +498,11 @@ fn run(
     // our video to watch and wait for it in vain.
     // An empty camera name: receive only by intent (a shared screen, function 43).
     let sharing = share.is_some();
-    let screen = camera.is_empty() && !sharing;
+    // The avatar needs no camera (#249).
+    let avatar = commscraft_video_effects::effect().is_avatar();
+    let screen = camera.is_empty() && !sharing && !avatar;
     let want = if screen { wanted_screen() } else { wanted() };
-    let camera_works = !screen && !sharing && camera_available(&camera);
+    let camera_works = !screen && !sharing && (avatar || camera_available(&camera));
     if !camera_works && !camera.is_empty() {
         let _ = events.send(FromVideo::Notice(
             id,
@@ -885,17 +887,16 @@ pub fn start_preview(device: &str) -> Preview {
                 let _ = fail_tx.send(format!("{e:?}"));
                 return;
             }
-            let mut camera = match CameraSource::open(&device) {
-                Ok(c) => c,
-                Err(e) => {
+            // The preview shows what would be sent: with the background effect (#249), the one
+            // being chosen in the options already before it is confirmed (I-14); the avatar
+            // without opening the camera.
+            let mut effects = commscraft_video_effects::Effects::for_preview();
+            let mut camera = CameraSource::Avatar;
+            while !stop1.load(Ordering::Relaxed) {
+                if let Err(e) = follow_avatar(&mut camera, &mut effects, &device) {
                     let _ = fail_tx.send(e);
                     return;
                 }
-            };
-            // The preview shows what would be sent: with the background effect (#249), the one
-            // being chosen in the options already before it is confirmed (I-14).
-            let mut effects = commscraft_video_effects::Effects::for_preview();
-            while !stop1.load(Ordering::Relaxed) {
                 let Ok(mut picture) = camera.next_picture() else {
                     continue;
                 };
@@ -932,6 +933,27 @@ enum CameraSource {
     Portal(commscraft_screen_capture::Capture, vf::RgbConverter),
     /// The diagnostic still picture (`COMMSCRAFT_TEST_CAMERA`), 30 times a second.
     Still(vf::Picture),
+    /// No camera: the avatar is drawn over an empty picture (#249), [`AVATAR_FPS`] a second.
+    Avatar,
+}
+
+/// Pictures a second of the avatar (design: enough for the mouth, light on the CPU).
+const AVATAR_FPS: u64 = 15;
+
+/// Switches between camera and avatar as the effect asks (#249): with the avatar the camera is
+/// closed (not used at all), without it the camera opens again.
+fn follow_avatar(
+    cam: &mut CameraSource,
+    effects: &mut commscraft_video_effects::Effects,
+    device: &str,
+) -> Result<(), String> {
+    let avatar = effects.current().is_avatar();
+    match (avatar, matches!(cam, CameraSource::Avatar)) {
+        (true, false) => *cam = CameraSource::Avatar,
+        (false, true) => *cam = CameraSource::open(device)?,
+        _ => {}
+    }
+    Ok(())
 }
 
 impl CameraSource {
@@ -971,6 +993,10 @@ impl CameraSource {
                 })
             }
             CameraSource::V4l2(c) => c.next_picture().map_err(|e| format!("{e:?}")),
+            CameraSource::Avatar => {
+                std::thread::sleep(Duration::from_millis(1000 / AVATAR_FPS));
+                Ok(vf::Picture::filled(WIDTH, HEIGHT, 16, 128, 128))
+            }
             CameraSource::Portal(c, conv) => {
                 let f = c
                     .frames
@@ -994,6 +1020,7 @@ impl CameraSource {
             CameraSource::V4l2(_) => "V4L2",
             CameraSource::Still(_) => "test picture",
             CameraSource::Portal(..) => "camera portal",
+            CameraSource::Avatar => "avatar, no camera",
         }
     }
 }
@@ -1050,8 +1077,16 @@ fn spawn_camera(
             }
             t
         };
+        // Background blur or replacement, or the avatar instead of the camera (#249, local); a
+        // failure is said once.
+        let mut effects = commscraft_video_effects::Effects::new();
+        let avatar = effects.current().is_avatar();
         let setup = vf::init().map_err(|e| format!("{e:?}")).and_then(|()| {
-            let cam = CameraSource::open(&device)?;
+            let cam = if avatar {
+                CameraSource::Avatar
+            } else {
+                CameraSource::open(&device)?
+            };
             // What is asked for already (a request may come before the camera is open).
             let first = wanted_now().first().copied().unwrap_or(START);
             let enc = encoder_for(first, hardware_allowed()).map_err(|e| format!("{e:?}"))?;
@@ -1078,8 +1113,6 @@ fn spawn_camera(
         let mut hardware = enc.backend() == vf::Backend::Vaapi;
         let mut layers = vec![LayerEncoder::new(first, enc)];
         let mut camera_errors = 0u32;
-        // Background blur or replacement (#249, local); a failure is said once.
-        let mut effects = commscraft_video_effects::Effects::new();
         let mut effect_failed = false;
         // The self view: about five pictures a second, only when video is embedded.
         let mut self_view_due = 0u64;
@@ -1129,6 +1162,10 @@ fn spawn_camera(
                 }
             }
             if layers.is_empty() {
+                return;
+            }
+            if let Err(e) = follow_avatar(&mut cam, &mut effects, &device) {
+                let _ = events.send(FromVideo::Notice(id, format!("camera stopped: {e}")));
                 return;
             }
             let picture = match cam.next_picture() {

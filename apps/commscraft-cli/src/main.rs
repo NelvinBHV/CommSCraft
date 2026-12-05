@@ -59,7 +59,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
           /follow N | /decline N (a transfer to another domain)
-          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|PICTURE (camera background)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
+          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|avatar [S,H,ST,SH,BG]|PICTURE (camera background, or an avatar without camera)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
@@ -3993,6 +3993,13 @@ fn interactive(
                     let e = match arg.trim() {
                         "off" => Some(Effect::Off),
                         "blur" => Some(Effect::Blur),
+                        // The avatar instead of the camera (#249), optionally with its look
+                        // (skin,hair,style,shirt,background).
+                        a if a == "avatar" || a.starts_with("avatar ") => Some(Effect::Avatar(
+                            commscraft_video_effects::avatar::Look::from_text(
+                                a.trim_start_matches("avatar").trim(),
+                            ),
+                        )),
                         "" => None,
                         path => match load_background(std::path::Path::new(path)) {
                             Ok(b) => Some(Effect::Replace(std::sync::Arc::new(b))),
@@ -4008,11 +4015,14 @@ fn interactive(
                                 Effect::Off => "as it is",
                                 Effect::Blur => "blurred",
                                 Effect::Replace(_) => "replaced",
+                                Effect::Avatar(_) => "an avatar instead of the camera",
                             };
                             set_effect(e);
                             println!("* camera background: {what} (local, also in running calls)");
                         }
-                        None => println!("* /background off|blur|PICTURE.png|PICTURE.jpg"),
+                        None => println!(
+                            "* /background off|blur|avatar [S,H,ST,SH,BG]|PICTURE.png|PICTURE.jpg"
+                        ),
                     }
                     None
                 }
