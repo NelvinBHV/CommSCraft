@@ -345,6 +345,9 @@ fn forwarding(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         ui.label(t.fwd_applies);
         ui.radio_value(&mut f.work_hours, false, t.fwd_always);
         ui.radio_value(&mut f.work_hours, true, t.fwd_work_hours);
+        if f.work_hours && app.state.working_hours_known == Some(false) {
+            note(ui, pal, t.fwd_no_work_hours);
+        }
         ui.add_space(6.0);
         note(ui, pal, t.fwd_contacts_only);
     });

@@ -1196,6 +1196,8 @@ pub enum AppEvent {
         appointments: Option<Vec<Appointment>>,
         out_of_office: Option<String>,
     },
+    /// Whether the calendar named the own working hours.
+    WorkingHoursKnown(bool),
     /// The appointments could not be loaded (Exchange not reached); they are asked for again.
     CalendarUnavailable,
     /// A contact's photo (side × side RGBA).
@@ -1359,6 +1361,9 @@ pub struct AppState {
     /// The own static meeting ("my meeting room", [MS-CONFPRO] static conferences): one per
     /// user, the same link every time; `None` while none is known.
     pub static_meeting: Option<Meeting>,
+    /// Whether Exchange names the own working hours (`None`: calendar not read yet). Without
+    /// them the server cannot apply "only during working hours" ([MS-SIPRE] §3.9.5.2.2 step 7).
+    pub working_hours_known: Option<bool>,
     pub invitations: Vec<Invitation>,
     pub notices: VecDeque<Notice>,
     /// A trust question waiting for the user's answer.
@@ -1431,6 +1436,7 @@ impl Default for AppState {
             call_history: VecDeque::new(),
             meetings: Vec::new(),
             static_meeting: None,
+            working_hours_known: None,
             invitations: Vec::new(),
             notices: VecDeque::new(),
             trust_question: None,
@@ -2757,6 +2763,7 @@ impl AppState {
                     }
                 }
             }
+            AppEvent::WorkingHoursKnown(k) => self.working_hours_known = Some(k),
             AppEvent::Calendar {
                 appointments,
                 out_of_office,

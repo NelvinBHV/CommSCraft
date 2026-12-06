@@ -430,6 +430,7 @@ texts! {
     fwd_applies: "Diese Einstellungen gelten", "These settings apply";
     fwd_always: "Immer", "All the time";
     fwd_work_hours: "Nur während meiner Arbeitszeit (Exchange-Kalender)", "Only during my working hours (Exchange calendar)";
+    fwd_no_work_hours: "Ihr Exchange-Kalender nennt keine Arbeitszeiten – so gilt die Weiterleitung immer. Arbeitszeiten in Outlook oder Outlook im Web festlegen.", "Your Exchange calendar names no working hours – so forwarding applies at all times. Set working hours in Outlook or Outlook on the web.";
     fwd_contacts_only: "Weitergeleitet wird nur an Skype for Business-Kontakte, nicht an Rufnummern.", "Calls are forwarded to Skype for Business contacts only, not to phone numbers.";
     phone_label: "Telefon", "Phone";
     poll_new: "Umfrage erstellen", "Create a poll";

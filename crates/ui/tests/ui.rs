@@ -1848,6 +1848,34 @@ fn the_team_call_group_and_delegates_are_kept_in_the_options() {
 
 /// Options › Call forwarding: unknown before the server told it; then forwarding at once to a
 /// contact (contacts only), only during the working hours, sent with OK.
+/// "Only during my working hours" says so when the Exchange calendar names none: the server then
+/// forwards at all times ([MS-SIPRE] §3.9.5.2.2 step 7).
+#[test]
+fn forwarding_by_working_hours_warns_without_working_hours() {
+    use commscraft_ui::model::CallForwarding;
+    let mut ui = online();
+    ui.state.apply(AppEvent::Forwarding(CallForwarding {
+        forward_to: Some("sip:bert@beispiel.invalid".into()),
+        work_hours: true,
+        ..CallForwarding::default()
+    }));
+    ui.state.apply(AppEvent::WorkingHoursKnown(true));
+    ui.open_options(10);
+    let mut h = harness(ui, (1280.0, 800.0));
+    h.run();
+    assert!(h
+        .query_by_label_contains("nennt keine Arbeitszeiten")
+        .is_none());
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::WorkingHoursKnown(false));
+    h.run();
+    assert!(h
+        .query_by_label_contains("nennt keine Arbeitszeiten")
+        .is_some());
+}
+
 #[test]
 fn call_forwarding_goes_to_contacts_only() {
     use commscraft_ui::model::{CallForwarding, Contact, Source};
