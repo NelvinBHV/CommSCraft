@@ -210,14 +210,57 @@ fn password_field(
 
 /// The trust question of discovery: a server outside the SIP domain, named over verified
 /// HTTPS. Only an explicit yes trusts it (and remembers the domain); closing means no.
+/// A window of its own (the owner's rule: approvals are real windows, not overlays of the main
+/// window), in front with the focus; one window per question.
 pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     let Some(q) = app.state.trust_question.clone() else {
         return;
     };
     let t = app.t;
     let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("trust")).show(ctx, |ui| {
-        ui.set_width(480.0);
+    let title = if q.password_grant {
+        t.grant_title
+    } else {
+        t.trust_title
+    };
+    let id = egui::ViewportId::from_hash_of(("trust", &q.host, q.password_grant));
+    let builder = egui::ViewportBuilder::default()
+        .with_title(format!("{title} – CommSCraft"))
+        .with_inner_size([520.0, 260.0])
+        .with_min_inner_size([400.0, 200.0])
+        .with_resizable(true)
+        .with_active(true)
+        .with_app_id("commscraft");
+    let closed = crate::views::conv_window::window(
+        ctx,
+        id,
+        builder,
+        title,
+        [520.0, 260.0],
+        [120.0, 120.0],
+        |ui| {
+            theme::apply(ui.ctx(), pal);
+            egui::CentralPanel::default().show(ui, |ui| trust_body(ui, &q, t, pal, &mut answer));
+        },
+    );
+    if closed && answer.is_none() {
+        answer = Some(false);
+    }
+    if let Some(a) = answer {
+        app.state.trust_question = None;
+        app.emit(UiIntent::AnswerTrust(a));
+    }
+}
+
+/// The question's text and the two answers.
+fn trust_body(
+    ui: &mut egui::Ui,
+    q: &crate::model::TrustQuestion,
+    t: &'static crate::text::Texts,
+    pal: &Palette,
+    answer: &mut Option<bool>,
+) {
+    {
         ui.label(
             RichText::new(if q.password_grant {
                 t.grant_title
@@ -233,6 +276,8 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
             egui::Label::new(
                 RichText::new(if q.password_grant {
                     t.grant_body(&q.host)
+                } else if q.from_provisioning {
+                    t.trust_body_provisioning(&q.host, &q.user_domain, t.trust_service_address_book)
                 } else if q.from_presence {
                     t.trust_body_presence(&q.host, &q.user_domain, &q.domain)
                 } else {
@@ -250,7 +295,7 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                 t.trust_no
             };
             if widgets::secondary(ui, no, true, pal).clicked() {
-                answer = Some(false);
+                *answer = Some(false);
             }
             let yes = if q.password_grant {
                 t.grant_yes.to_string()
@@ -258,15 +303,8 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                 t.trust_yes(&q.domain)
             };
             if widgets::primary(ui, &yes, true, pal).clicked() {
-                answer = Some(true);
+                *answer = Some(true);
             }
         });
-    });
-    if modal.should_close() && answer.is_none() {
-        answer = Some(false);
-    }
-    if let Some(a) = answer {
-        app.state.trust_question = None;
-        app.emit(UiIntent::AnswerTrust(a));
     }
 }

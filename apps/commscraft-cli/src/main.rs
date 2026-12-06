@@ -1870,7 +1870,9 @@ fn interactive(
                             let _ = h.tx.send(calls::ToMedia::Update(media));
                         }
                     }
-                    E::TransferRequested { call, to } if !auto_follow(&to, engine.own_aor()) => {
+                    E::TransferRequested { call, to }
+                        if !commscraft_client::transfer::auto_follow(&to, engine.own_aor()) =>
+                    {
                         // Issue #67: a phone number or another domain may cost money or reach
                         // someone unexpected – the user decides.
                         println!("* call {call}: the other side transfers you to {to} – /follow {call} or /decline {call}");
@@ -4971,14 +4973,9 @@ fn exchange_calendar(
     verbose: bool,
 ) -> Result<commscraft_presence::calendar::Calendar, String> {
     use commscraft_ews::calendar as cal;
-    use commscraft_presence::calendar::{free_busy_value, Calendar, Meeting};
     let mailbox = engine.aor().trim_start_matches("sip:").to_ascii_lowercase();
     let t = now();
     let (start, end) = cal::window(t);
-    let mut c = Calendar {
-        mailbox: mailbox.clone(),
-        ..Calendar::default()
-    };
     let availability = if policy.disable_calendar {
         None
     } else {
@@ -5017,42 +5014,40 @@ fn exchange_calendar(
     if let (Some(Err(a)), Some(Err(o))) = (&availability, &oof) {
         return Err(format!("{a}; {o}"));
     }
-    match availability {
-        None => {}
-        Some(Ok(a)) => {
-            if !a.slots.is_empty() && !policy.disable_free_busy {
-                let codes: Vec<u8> = a.slots.iter().map(|s| s.code()).collect();
-                c.free_busy = Some((
-                    a.start,
-                    commscraft_sipae::base64::encode(&free_busy_value(&codes)),
-                ));
-            }
-            let details = !policy.disable_meeting_details;
-            c.meeting = a.current_meeting(t).map(|m| Meeting {
-                start: m.start,
-                subject: m.subject.clone().filter(|_| details),
-                location: m.location.clone().filter(|_| details),
-            });
-            c.working_hours = a.working_hours.as_ref().map(|w| w.to_xml());
-            if verbose {
-                println!(
-                    "  calendar: {} blocks, {} events{}",
-                    a.slots.len(),
-                    a.events.len(),
-                    if c.meeting.is_some() {
-                        ", in a meeting now"
-                    } else {
-                        ""
-                    }
-                );
-            }
+    let availability = match availability {
+        Some(Err(e)) => {
+            println!("* free/busy not read from Exchange: {e}");
+            None
         }
-        Some(Err(e)) => println!("* free/busy not read from Exchange: {e}"),
-    }
-    match oof {
-        None => {}
-        Some(Ok(o)) => c.out_of_office = o.active(t).then_some(o.message),
-        Some(Err(e)) => println!("* automatic replies not read from Exchange: {e}"),
+        a => a.and_then(Result::ok),
+    };
+    let oof = match oof {
+        Some(Err(e)) => {
+            println!("* automatic replies not read from Exchange: {e}");
+            None
+        }
+        o => o.and_then(Result::ok),
+    };
+    let c = commscraft_client::exchange::presence_calendar(
+        &mailbox,
+        availability.as_ref(),
+        oof.as_ref(),
+        policy,
+        t,
+    );
+    if verbose {
+        if let Some(a) = &availability {
+            println!(
+                "  calendar: {} blocks, {} events{}",
+                a.slots.len(),
+                a.events.len(),
+                if c.meeting.is_some() {
+                    ", in a meeting now"
+                } else {
+                    ""
+                }
+            );
+        }
     }
     Ok(c)
 }
@@ -5251,32 +5246,6 @@ fn posix_language(v: &str) -> Option<String> {
     }
     let tag = base.replace('_', "-");
     commscraft_conf::valid_language_tag(&tag).then_some(tag)
-}
-
-/// Issue #67: a transfer is followed without asking only to a SIP address (no phone number) in
-/// the user's own SIP domain. Issue #70: the user part must contain a letter – a numeric user
-/// (`sip:900123@…`) may be a phone number in the server's dial plan.
-fn auto_follow(target: &str, own_aor: &str) -> bool {
-    let domain = |u: &str| {
-        u.split_once('@').map(|(_, d)| {
-            d.split([';', '?', '>', ':'])
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase()
-        })
-    };
-    let lower = target.to_ascii_lowercase();
-    let user = lower
-        .trim_start_matches("sip:")
-        .split('@')
-        .next()
-        .unwrap_or("");
-    lower.starts_with("sip:")
-        && user.chars().any(|c| c.is_ascii_alphabetic())
-        && !lower.contains(";user=phone")
-        && !lower.trim_start_matches("sip:").starts_with('+')
-        && domain(target).is_some()
-        && domain(target) == domain(own_aor)
 }
 
 const MEETING_OPTIONS: &str = "OPTIONS: open|closed|anonymous, promote none|company|everyone, locked, presenter sip:URI, attendee sip:URI";
@@ -5606,25 +5575,5 @@ mod tests {
         assert_eq!(posix_language("C.UTF-8"), None);
         assert_eq!(posix_language("POSIX"), None);
         assert_eq!(posix_language("x;q=1"), None);
-    }
-
-    /// Issue #67: only own-domain SIP targets are followed without asking.
-    #[test]
-    fn transfer_auto_follow() {
-        let me = "sip:alice@contoso.com";
-        assert!(auto_follow("sip:bob@contoso.com", me));
-        assert!(auto_follow(
-            "sip:bob@CONTOSO.com;opaque=user:epid:x;gruu",
-            me
-        ));
-        assert!(!auto_follow("sip:+4940123456@contoso.com;user=phone", me));
-        assert!(!auto_follow("sip:+4940123456@contoso.com", me));
-        assert!(!auto_follow("sip:eve@fabrikam.com", me));
-        assert!(!auto_follow("sip:eve@contoso.com.evil.example", me));
-        assert!(!auto_follow("tel:+4940123456", me));
-        // Issue #70: numeric users may be dial-plan numbers.
-        assert!(!auto_follow("sip:900123@contoso.com", me));
-        assert!(!auto_follow("sip:0049-40-123@contoso.com", me));
-        assert!(auto_follow("sip:room42@contoso.com", me));
     }
 }

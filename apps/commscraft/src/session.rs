@@ -738,6 +738,11 @@ struct Session {
     /// The own phone state last asked for (I-17).
     phone_state: Option<pres::PhoneActivity>,
     pending_in: BTreeMap<u32, u32>,
+    /// A transfer we follow (media ID → the transferred call and the target).
+    pending_transfer: BTreeMap<u32, (u32, String)>,
+    /// Media of ended calls whose figures are still to come (media ID → call), for the quality
+    /// report (QE-01); bounded.
+    ended_media: BTreeMap<u32, u32>,
     /// SD-51: media prepared while a call rings (media ID → call) and the early answer of a
     /// call (call → media ID, local), sent again in the 200.
     early_in: BTreeMap<u32, u32>,
@@ -807,9 +812,13 @@ struct Session {
     trust_asked: Vec<String>,
     /// EWS endpoints from colleagues' contact cards waiting for the user's yes, by domain.
     trust_pending: Vec<(String, String)>,
-    /// The domain of the question on screen, and the questions after it (domain, host).
+    /// The domain of the question on screen, and the questions after it (domain, host, named
+    /// by the own server's provisioning).
     trust_asking: Option<String>,
-    trust_queue: Vec<(String, String)>,
+    trust_queue: Vec<(String, String, bool)>,
+    /// Hosts of provisioned web services the user was asked about (the question on screen is
+    /// one of them when its domain is listed here).
+    trust_provisioned: Vec<String>,
     /// Token services the user agreed to send the password to (UCWA password grant, #350).
     grant_consent: setup::GrantConsent,
     /// Password grants waiting for the user's answer (token service host, reply), the host of
@@ -1284,6 +1293,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                         user_domain: user_domain.clone(),
                         named_by: named_by.to_string(),
                         from_presence: false,
+                        from_provisioning: false,
                         password_grant: false,
                     },
                 ));
@@ -1440,6 +1450,8 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         conf_call: BTreeMap::new(),
         phone_state: None,
         pending_in: BTreeMap::new(),
+        pending_transfer: BTreeMap::new(),
+        ended_media: BTreeMap::new(),
         early_in: BTreeMap::new(),
         early_ready: BTreeMap::new(),
         outgoing: BTreeSet::new(),
@@ -1485,6 +1497,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         trust_pending: Vec::new(),
         trust_asking: None,
         trust_queue: Vec::new(),
+        trust_provisioned: Vec::new(),
         grant_consent: setup::GrantConsent::load(&aor),
         grant_waiting: Vec::new(),
         grant_asking: None,
@@ -1601,10 +1614,27 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                     side: t.side,
                     rgba: t.rgba,
                 }),
-                crate::photos::Done::Calendar(Ok((events, oof))) => {
+                crate::photos::Done::Calendar(Ok((availability, oof))) => {
                     s.calendar_failures = 0;
                     s.calendar_ok = true;
                     let t = now();
+                    // Function 16: the own calendar state for the others (the session sends only
+                    // what changed since the last publication).
+                    let policy = s
+                        .services
+                        .as_deref()
+                        .map(|c| c.calendar.clone())
+                        .unwrap_or_default();
+                    let aor = s.engine.aor().to_string();
+                    let own = commscraft_client::exchange::presence_calendar(
+                        &aor,
+                        availability.as_ref(),
+                        oof.as_ref(),
+                        &policy,
+                        t,
+                    );
+                    outputs.extend(s.engine.command(C::PublishCalendar(Box::new(own)), t));
+                    let events = availability.map(|a| a.events);
                     trace_line(&format!(
                         "calendar: {} appointments, automatic replies {}",
                         events.as_ref().map_or(0, Vec::len),
@@ -2684,7 +2714,7 @@ impl Session {
             .unwrap_or_default()
             .to_string();
         if !self.trust_queue.is_empty() {
-            let (domain, host) = self.trust_queue.remove(0);
+            let (domain, host, provisioned) = self.trust_queue.remove(0);
             self.trust_asking = Some(domain.clone());
             out.event(AppEvent::TrustQuestion(
                 commscraft_ui::model::TrustQuestion {
@@ -2692,7 +2722,8 @@ impl Session {
                     domain,
                     user_domain,
                     named_by: String::new(),
-                    from_presence: true,
+                    from_presence: !provisioned,
+                    from_provisioning: provisioned,
                     password_grant: false,
                 },
             ));
@@ -2706,10 +2737,44 @@ impl Session {
                     user_domain,
                     named_by: String::new(),
                     from_presence: false,
+                    from_provisioning: false,
                     password_grant: true,
                 },
             ));
         }
+    }
+
+    /// The web services the own sign-in server named in its provisioning (address book files,
+    /// its search and the distribution lists: [MS-SIPREGE] §2.2.2.5) on a host outside the SIP
+    /// domain that the user did not agree to yet: the user is asked once per run and host, with
+    /// exactly that host; until then the service stays off (the trust rule of issue #349).
+    fn ask_provisioned_hosts(
+        &mut self,
+        c: &commscraft_provisioning::ServerConfiguration,
+        out: &Out,
+    ) {
+        let urls = [
+            &c.abs_internal,
+            &c.abs_external,
+            &c.dlx_internal,
+            &c.dlx_external,
+            &c.abwq_internal,
+            &c.abwq_external,
+        ];
+        for s in urls.into_iter().flatten() {
+            if s.in_user_domain || self.trust.trusts(&s.host) {
+                continue;
+            }
+            let Some(host) = commscraft_url::dns_host(&s.host) else {
+                continue;
+            };
+            if self.trust_provisioned.contains(&host) || self.trust_provisioned.len() >= 4 {
+                continue;
+            }
+            self.trust_provisioned.push(host.clone());
+            self.trust_queue.push((host.clone(), host, true));
+        }
+        self.ask_trust(out);
     }
 
     /// The password grant's body from the sign-in's credentials.
@@ -2765,6 +2830,13 @@ impl Session {
                     self.trust.remember(&domain);
                     if let Some(photos) = &self.photos {
                         photos.trust_domain(&domain);
+                        // A provisioned address book service: its files are fetched now (the
+                        // search and the distribution lists use it from the next request on).
+                        if self.trust_provisioned.contains(&domain) {
+                            if let Some(c) = self.services.as_deref() {
+                                photos.address_book(c);
+                            }
+                        }
                         for url in waiting {
                             if self.ews_hints.len() < 8 && !self.ews_hints.contains(&url) {
                                 photos.ews_hint(&url);
@@ -3283,7 +3355,18 @@ impl Session {
             ToWorker::Mute { id, muted } => {
                 self.to_media(id, calls::ToMedia::Mute(muted));
                 out.event(AppEvent::CallMuted { id, muted });
-                Vec::new()
+                // In a meeting the A/V MCU is told too, so the roster shows us muted as in the
+                // Windows client (modifyEndpointMedia, [MS-CONFAV]; CA-20).
+                match self.conf_call.iter().find(|(_, c)| **c == id) {
+                    Some((&conversation, _)) => self.engine.command(
+                        C::ConferenceMute {
+                            conversation,
+                            mute: muted,
+                        },
+                        t,
+                    ),
+                    None => Vec::new(),
+                }
             }
             ToWorker::LoadHistory => {
                 match &self.photos {
@@ -3628,6 +3711,25 @@ impl Session {
                         at: t,
                     });
                     self.engine.command(C::Call { to, local, policy }, t)
+                } else if let Some((old, to)) = self.pending_transfer.remove(&id) {
+                    // The call the transfer asked for (Referred-By, Replaces: the engine).
+                    let call = self.engine.next_call_id();
+                    self.media_of_call.insert(call, id);
+                    self.outgoing.insert(call);
+                    out.event(AppEvent::CallStarted {
+                        id: call,
+                        peer: to,
+                        incoming: false,
+                        at: t,
+                    });
+                    self.engine.command(
+                        C::FollowTransfer {
+                            call: old,
+                            local,
+                            policy,
+                        },
+                        t,
+                    )
                 } else if let Some(conversation) = self.pending_conf.remove(&id) {
                     // The meeting audio: an ordinary call to the A/V MCU (CA-02).
                     let call = self.engine.next_call_id();
@@ -3703,6 +3805,10 @@ impl Session {
                 match self.media_of_call.iter().find(|(_, m)| **m == id) {
                     Some((&call, _)) => self.engine.command(C::Hangup { call }, t),
                     None => {
+                        // A transfer we could not follow: the REFER gets its failure.
+                        if let Some((old, _)) = self.pending_transfer.remove(&id) {
+                            return self.engine.command(C::DeclineTransfer { call: old }, t);
+                        }
                         self.pending_out.remove(&id);
                         self.pending_in.remove(&id);
                         self.early_in.remove(&id);
@@ -3762,9 +3868,20 @@ impl Session {
                 }
                 Vec::new()
             }
-            calls::FromMedia::Quality(id, _) => {
+            calls::FromMedia::Quality(id, q) => {
                 self.live_received.remove(&id);
-                Vec::new()
+                // QE-01: the quality report after every call with media, as the Windows client
+                // sends it (the server's monitoring uses it).
+                match self.ended_media.remove(&id) {
+                    Some(call) => self.engine.command(
+                        C::ReportQuality {
+                            call,
+                            audio: Box::new(calls::audio_line(&q)),
+                        },
+                        t,
+                    ),
+                    None => Vec::new(),
+                }
             }
             calls::FromMedia::PeerBye(_) | calls::FromMedia::Dtmf(..) => Vec::new(),
         }
@@ -3968,6 +4085,7 @@ impl Session {
                         p.address_book(&c);
                     }
                 }
+                self.ask_provisioned_hosts(&c, out);
                 self.services = Some(c);
                 self.want_photos();
                 if self.signed_in {
@@ -4109,7 +4227,7 @@ impl Session {
                                 if !self.trust_asked.contains(&domain) && self.trust_asked.len() < 8
                                 {
                                     self.trust_asked.push(domain.clone());
-                                    self.trust_queue.push((domain, h.clone()));
+                                    self.trust_queue.push((domain, h.clone(), false));
                                     self.ask_trust(out);
                                 }
                             }
@@ -4769,6 +4887,11 @@ impl Session {
                 if let Some(id) = self.media_of_call.remove(&call) {
                     if let Some(h) = self.media.remove(&id) {
                         let _ = h.tx.send(calls::ToMedia::Stop);
+                        // The stopped media sends its figures once: the quality report then.
+                        if self.ended_media.len() >= 16 {
+                            self.ended_media.pop_first();
+                        }
+                        self.ended_media.insert(id, call);
                     }
                 }
                 self.outgoing.remove(&call);
@@ -4789,10 +4912,19 @@ impl Session {
                 }
                 let _ = call;
             }
-            E::TransferRequested { call, .. } => {
+            // Issue #67: a transfer to a person of the own SIP domain is followed as in the
+            // Windows client; a phone number or another domain is declined (no telephony, and
+            // nobody unexpected is called).
+            E::TransferRequested { call, to }
+                if commscraft_client::transfer::auto_follow(&to, self.engine.aor()) =>
+            {
+                let id = self.spawn_media(Some(&to), None);
+                self.pending_transfer.insert(id, (call, to));
+            }
+            E::TransferRequested { call, to } => {
                 out.notice(
                     NoticeKind::Info,
-                    "the other side wants to transfer the call; the desktop client declines (commscraft-cli can follow)",
+                    format!("the other side wanted to transfer the call to {to}; declined (only people of your own domain are connected)"),
                 );
                 more.extend(self.engine.command(C::DeclineTransfer { call }, t));
             }

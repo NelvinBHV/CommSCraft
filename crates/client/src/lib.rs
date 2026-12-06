@@ -24,6 +24,7 @@ pub mod recording;
 pub mod setup;
 pub mod tlsdsk;
 pub mod transcript;
+pub mod transfer;
 pub mod ucwa;
 pub mod video_call;
 pub mod video_split;

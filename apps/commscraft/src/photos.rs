@@ -158,7 +158,7 @@ pub enum Done {
     Calendar(
         Result<
             (
-                Option<Vec<commscraft_ews::calendar::CalendarEvent>>,
+                Option<commscraft_ews::calendar::Availability>,
                 Option<commscraft_ews::calendar::Oof>,
             ),
             String,

@@ -2,7 +2,7 @@
 
 **Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** major (version 1.0.0)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (desktop gaps closed, parity 97 %)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -16,11 +16,11 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | --- | --- | --- |
 | Client functions identified | **52** | measured (analysis) |
 | Evidence status | **B 24 · B\* 17 · T 9 · N 2** | measured (analysis, see legend) |
-| Implementation status of the 52 functions | **37** as a whole, **6** in parts, **0** not started, 9 not planned/not a goal/deferred (telephony with phone numbers is no goal); parity **93 %** | measured ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
+| Implementation status of the 52 functions | **41** as a whole, **2** in parts, **0** not started, 9 not planned/not a goal/deferred (telephony with phone numbers is no goal); parity **97 %** | measured ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **929 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **931 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-06 | The desktop client closes its gaps to the engine: it follows a transfer to a person of the own SIP domain (others are declined, as in the CLI), publishes the own calendar state, meeting and out-of-office note from Exchange (free/busy, the meeting going on now, working hours; the server's calendar policy applies), tells the A/V MCU when it mutes itself in a meeting, and sends the quality report after every call. A web service that the own sign-in server names in its provisioning (address book, search, distribution lists) on a host outside the SIP domain is no longer silently left off: the user is asked once with exactly that host, and after a yes the address book, the search and the expansion of distribution lists use it (the decision is remembered for the account). In the feature matrix hold and music on hold count as done (no telephony); the remaining parts of rows 21, 24 and 32 (multiplexed TURN, SSRTP sending, PSTN failover) are not implemented by the owner's choice – parity 97 %. |
 | 2026-12-06 | Version 1.0.0 (the owner's choice, at 93 % parity); from now on semantic versioning, the parity is still measured and named in the release notes. An incoming chat of the same person lands in the existing 1:1 conversation also when its old session never ended (the other client vanished); late messages of the old session still show there. The README lists the facts in tables, without prose. |
 | 2026-12-06 | A second, switchable interface, the **Modern layout** (Options → General → Interface; the window structure of the Windows client stays the default): one window with a top bar (search, own profile with note, status, location and main menu), a rail (Chats, Contacts, Calls, Meetings, Rooms, Options), the list of the chosen area, the conversation or call in the middle with tabs, and the other person's card beside a 1:1 conversation. Every function of the window structure is reachable in it; `--layout modern` for one run. |
 | 2026-12-06 | Security audit of 0.93.8 (issues #349 … #361): a server outside the SIP domain is trusted as that exact host, and the question names the host that answered after redirects; the UCWA password grant only after the user agreed (per account and token service); the UCWA token goes to its issuing host and the own domain only; received files are created exclusively and private, published without replacing a file, bounded by free space and 64 GiB, and their names lose invisible formatting characters; the sender sends exactly the offered size and a premature completion fails; credentials in HTTP requests are wiped; configuration and identity files are read without following links and bounded, certificate and key are replaced together; every checkout keeps no credentials; the system call filter's learning mode exists in debug builds only; release files carry build provenance attestations (`gh attestation verify`). |
