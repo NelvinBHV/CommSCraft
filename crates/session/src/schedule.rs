@@ -15,7 +15,10 @@ pub(crate) enum ScheduleOp {
     Add(Box<MeetingSpec>),
     /// The static meeting with this conference ID (PV-16).
     AddStatic(String),
-    List,
+    /// getConferences: the ordinary meetings, or the static one (PV-16).
+    List {
+        static_meetings: bool,
+    },
     Get,
     /// getConference before a change: the answer's version goes into modifyConference (PV-09).
     GetForChange(Box<MeetingSpec>),
@@ -119,7 +122,13 @@ impl<R: Random> Engine<R> {
         };
         let request_id = self.next_c3p();
         let body = sch::get_conferences(request_id, &self.cfg.aor, &factory, static_meetings);
-        self.send_factory(&factory, body, ScheduleOp::List, now, out);
+        self.send_factory(
+            &factory,
+            body,
+            ScheduleOp::List { static_meetings },
+            now,
+            out,
+        );
     }
 
     /// `ConferencingCapabilities`: getConferencingCapabilities ([MS-CONFPRO] §2.2.2.8).
@@ -277,7 +286,15 @@ impl<R: Random> Engine<R> {
                 };
                 out.push(Output::Event(Event::MeetingScheduled(Box::new(meeting))));
             }
-            ScheduleOp::List => out.push(Output::Event(Event::Meetings(meetings))),
+            ScheduleOp::List {
+                static_meetings: false,
+            } => out.push(Output::Event(Event::Meetings(meetings))),
+            // PV-16: one static meeting per user; none yet when the list is empty.
+            ScheduleOp::List {
+                static_meetings: true,
+            } => out.push(Output::Event(Event::StaticMeeting(
+                meetings.into_iter().next().map(Box::new),
+            ))),
             // Handled before the meetings are read.
             ScheduleOp::Capabilities => {}
             ScheduleOp::Get => {

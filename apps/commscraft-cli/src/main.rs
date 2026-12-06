@@ -2466,6 +2466,12 @@ fn interactive(
                             None => "(server)",
                         }
                     ),
+                    E::StaticMeeting(None) => println!("* no static meeting (/schedule static)"),
+                    E::StaticMeeting(Some(m)) => println!(
+                        "  {:<34} (static) {}",
+                        m.conference_id,
+                        m.join_url.as_deref().unwrap_or("")
+                    ),
                     E::Meetings(list) if list.is_empty() => println!("* no meetings"),
                     E::Meetings(list) => {
                         for m in list {

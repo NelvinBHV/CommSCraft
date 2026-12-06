@@ -563,6 +563,8 @@ pub enum Event {
     MeetingScheduled(Box<conf::schedule::Meeting>),
     /// The organizer's meetings.
     Meetings(Vec<conf::schedule::Meeting>),
+    /// The organizer's static meeting (`None`: none scheduled yet; PV-16).
+    StaticMeeting(Option<Box<conf::schedule::Meeting>>),
     /// Dial-in numbers and scheduling defaults of the conferencing service.
     ConferencingCapabilities(Box<conf::schedule::Capabilities>),
     /// One meeting's details (join URL, version, expiry).

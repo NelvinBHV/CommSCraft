@@ -839,6 +839,8 @@ impl DesktopApp {
             UiIntent::FileDecision { id, accept } => Some(ToWorker::FileDecision { id, accept }),
             UiIntent::ResetStatus => Some(ToWorker::ResetStatus),
             UiIntent::SetForwarding(f) => Some(ToWorker::SetForwarding(f)),
+            UiIntent::SetDelegate { uri, add } => Some(ToWorker::SetDelegate { uri, add }),
+            UiIntent::CallOnBehalf { peer, boss } => Some(ToWorker::CallOnBehalf { peer, boss }),
             UiIntent::SetNote(n) => Some(ToWorker::SetNote(n)),
             UiIntent::StartConversation { key, peer } => {
                 Some(ToWorker::StartConversation { key, peer })
@@ -951,6 +953,7 @@ impl DesktopApp {
                 None
             }
             UiIntent::RefreshMeetings => Some(ToWorker::RefreshMeetings),
+            UiIntent::CreateStaticMeeting => Some(ToWorker::CreateStaticMeeting),
             UiIntent::CallUser { peer } => Some(ToWorker::CallUser { peer }),
             UiIntent::Transfer { id, peer } => Some(ToWorker::Transfer { id, peer }),
             UiIntent::VideoCall { peer } => Some(ToWorker::VideoCall { peer }),

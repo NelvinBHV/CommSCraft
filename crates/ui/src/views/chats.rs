@@ -928,6 +928,9 @@ pub fn new_chat_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     let t = app.t;
     let purpose = dlg.purpose;
     let mut keep = true;
+    // AE-38: the person the delegate calls for, named in the title.
+    let boss = app.on_behalf_of.clone().unwrap_or_default();
+    let on_behalf_title = format!("{} {}", t.call_on_behalf, app.state.name_of(&boss));
     let modal = egui::Modal::new(egui::Id::unique("new-chat")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.label(
@@ -936,6 +939,7 @@ pub fn new_chat_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                 AddressFor::Invite(_) => t.invite_title,
                 AddressFor::Transfer(_) => t.transfer_title,
                 AddressFor::AddContact => t.add_contact,
+                AddressFor::OnBehalf => on_behalf_title.as_str(),
             })
             .size(theme::text::PANEL_TITLE)
             .family(crate::theme::bold())
@@ -987,6 +991,7 @@ pub fn new_chat_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                     AddressFor::Invite(_) => t.invite,
                     AddressFor::Transfer(_) => t.transfer,
                     AddressFor::AddContact => t.add,
+                    AddressFor::OnBehalf => t.call,
                 };
                 if (widgets::primary(ui, label, ok, pal).clicked() || (enter && ok)) && ok {
                     if let Some(a) = address.clone() {
@@ -1005,6 +1010,13 @@ pub fn new_chat_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                                 app.emit(UiIntent::Transfer { id, peer: a })
                             }
                             AddressFor::NewChat => app.chat_with(&a),
+                            AddressFor::OnBehalf if !boss.is_empty() => {
+                                app.emit(UiIntent::CallOnBehalf {
+                                    peer: a,
+                                    boss: boss.clone(),
+                                })
+                            }
+                            AddressFor::OnBehalf => {}
                             AddressFor::AddContact => {
                                 let name = app.state.known_name(&a);
                                 app.emit(UiIntent::AddContact {

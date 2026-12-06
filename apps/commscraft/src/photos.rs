@@ -432,7 +432,18 @@ fn run(
                         }
                     }
                 }
-                let found = commscraft_client::directory::expand(
+                // The members kept from the last time are shown at once; the current list
+                // follows (dl_cache).
+                let kept = commscraft_client::dl_cache::load(aor, &email)
+                    .and_then(|t| commscraft_dlx::parse_expand_response(&t).ok())
+                    .filter(|x| x.status == commscraft_dlx::ExpandStatus::Success);
+                let shown = kept.is_some();
+                if let Some(x) = kept {
+                    if done.send(Done::Expanded(email.clone(), Ok(x))).is_err() {
+                        return;
+                    }
+                }
+                let found = commscraft_client::directory::expand_with_answer(
                     tls,
                     trust,
                     services.as_deref(),
@@ -441,6 +452,22 @@ fn run(
                     &mut ntlm,
                     &mut log,
                 );
+                let found = match found {
+                    Ok((x, text)) => {
+                        if x.status == commscraft_dlx::ExpandStatus::Success {
+                            commscraft_client::dl_cache::store(aor, &email, &text);
+                        }
+                        Ok(x)
+                    }
+                    // Not reached now: the kept members stay on screen.
+                    Err(e) if shown => {
+                        log(&format!(
+                            "  distribution group {email}: {e} (kept list shown)"
+                        ));
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                };
                 if done.send(Done::Expanded(email, found)).is_err() {
                     return;
                 }

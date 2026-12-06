@@ -990,6 +990,49 @@ fn a_meeting_is_planned_joined_and_cancelled_from_the_meetings_tab() {
     ));
 }
 
+/// The own static meeting ("my meeting room"): created once, then joined with the same link.
+#[test]
+fn the_own_meeting_room_is_created_and_joined() {
+    use commscraft_ui::model::{AppEvent, Meeting};
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    button(&h, "Besprechungen").click();
+    h.run();
+    h.get_by_label("Besprechungsraum anlegen").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::CreateStaticMeeting)));
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::StaticMeeting(Some(Meeting {
+            subject: String::new(),
+            focus: "sip:mara@b.de;gruu;opaque=app:conf:focus:id:ROOM1".into(),
+            conference_id: "ROOM1".into(),
+            expires: None,
+            demo: false,
+            join_url: Some("https://meet.b.de/mara/ROOM1".into()),
+        })));
+    h.run();
+    assert!(h.query_by_label("Besprechungsraum anlegen").is_none());
+    h.get_by_label("Link kopieren").click();
+    h.run();
+    // The room's button (the one next to the link field stays off without a link).
+    h.query_all_by_label("Teilnehmen")
+        .find(|n| !n.accesskit_node().is_disabled())
+        .expect("join")
+        .click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::JoinMeeting { focus } if focus.ends_with("id:ROOM1"))));
+}
+
 #[test]
 fn the_meeting_audio_is_joined_from_a_group_conversation() {
     use commscraft_ui::model::ConvState;
@@ -1745,6 +1788,64 @@ fn camera_preview_only_on_the_video_page() {
     assert_eq!(h.state().ui.camera_preview_wanted(), None);
 }
 
+/// Options › Call forwarding: the team call group from the contacts rings after the chosen
+/// time (sent with OK); delegates are added on the server at once.
+#[test]
+fn the_team_call_group_and_delegates_are_kept_in_the_options() {
+    use commscraft_ui::model::{CallForwarding, Contact, Source};
+    let mut ui = online();
+    ui.state.apply(AppEvent::Contacts(vec![
+        Contact::new("sip:bert@beispiel.invalid", "Bert", Source::ContactList),
+        Contact::new("sip:anna@beispiel.invalid", "Anna", Source::ContactList),
+    ]));
+    ui.state
+        .apply(AppEvent::Forwarding(CallForwarding::default()));
+    // Options › Call forwarding (page 10).
+    ui.open_options(10);
+    let mut h = harness(ui, (1280.0, 1000.0));
+    h.run();
+    // The second "Add" is the delegates' (the menu's entry is drawn last).
+    // Below the window's buttons until it is scrolled into view.
+    h.query_all_by_label("Hinzufügen")
+        .nth(1)
+        .expect("delegates")
+        .scroll_to_me();
+    h.run();
+    h.query_all_by_label("Hinzufügen")
+        .nth(1)
+        .expect("delegates")
+        .click();
+    h.run();
+    h.run();
+    h.query_all_by_label("Anna").last().expect("menu").click();
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::SetDelegate {
+        uri: "sip:anna@beispiel.invalid".into(),
+        add: true,
+    }));
+    h.query_all_by_label("Hinzufügen")
+        .next()
+        .expect("team")
+        .click();
+    h.run();
+    h.run();
+    h.query_all_by_label("Bert").last().expect("menu").click();
+    h.run();
+    h.get_by_label("Team-Anrufgruppe klingelt mit").click();
+    h.run();
+    button(&h, "OK").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .contains(&UiIntent::SetForwarding(CallForwarding {
+            team: vec!["sip:bert@beispiel.invalid".into()],
+            team_ring: true,
+            user_seconds: Some(10),
+            ..CallForwarding::default()
+        })));
+}
+
 /// Options › Call forwarding: unknown before the server told it; then forwarding at once to a
 /// contact (contacts only), only during the working hours, sent with OK.
 #[test]
@@ -2339,9 +2440,10 @@ fn a_contact_listed_by_address_keeps_the_name_from_the_presence() {
     assert_eq!(ui.state.contacts[uri].display_name(), "Carol Xander");
 }
 
-/// I-26: the group view as the Windows client's – "other contacts" only for contacts in no group
-/// of their own and first, the groups in the server's order with a distribution group at its
-/// place, an empty group with a note, and the note on a line of its own.
+/// I-26: the group view – "other contacts" only for contacts in no group of their own and on
+/// top, the other groups alphabetically (the owner's rule, whatever order the server keeps) with
+/// a distribution group by its name among them, an empty group with a note, and the note on a
+/// line of its own.
 #[test]
 fn the_group_view_follows_the_windows_client() {
     use commscraft_ui::model::{AppEvent, Contact, Presence, Source};
@@ -2416,10 +2518,11 @@ fn the_group_view_follows_the_windows_client() {
             .map(|n| n.rect().min.y)
             .unwrap_or_else(|| panic!("{label}"))
     };
-    assert!(y("ANDERE KONTAKTE") < y("ZETA"));
-    assert!(y("ZETA") < y("VL MITTE"));
-    assert!(y("VL MITTE") < y("ALPHA"));
+    // Alphabetically after "other contacts", although the server keeps Zeta first.
+    assert!(y("ANDERE KONTAKTE") < y("ALPHA"));
     assert!(y("ALPHA") < y("LEER"));
+    assert!(y("LEER") < y("VL MITTE"));
+    assert!(y("VL MITTE") < y("ZETA"));
 }
 
 /// I-26: the people whose calls the user manages come first, with their presence; "Mobile" and
@@ -2482,6 +2585,70 @@ fn people_i_manage_calls_for_and_device_suffixes() {
         "mobile wins"
     );
     assert!(h.query_by_label_contains("– Videofähig").is_some());
+}
+
+/// AE-38: from the people whose calls the user manages, a call on their behalf: the address
+/// dialog names the boss, the call goes to the chosen contact as the boss's delegate.
+#[test]
+fn a_delegate_calls_on_behalf_of_the_boss() {
+    use commscraft_ui::model::{AppEvent, Contact, Presence, Source};
+    let mut ui = demo_quiet();
+    ui.state.contacts.clear();
+    let mut b = Contact::new(
+        "sip:bert@beispiel.invalid",
+        "Bert Bunt",
+        Source::ContactList,
+    );
+    b.presence = Presence::Available;
+    ui.state.apply(AppEvent::Contacts(vec![b]));
+    ui.state.apply(AppEvent::Delegators(vec![(
+        "sip:chef@beispiel.invalid".into(),
+        "Chefin Chor".into(),
+    )]));
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    h.query_all_by_label_contains("Chefin Chor")
+        .next()
+        .expect("the boss's row")
+        .click_secondary();
+    h.run();
+    h.get_by_label("Anrufen im Auftrag von Chefin Chor …")
+        .click();
+    h.run();
+    h.run();
+    h.event(egui::Event::Text("sip:bert@beispiel.invalid".into()));
+    h.run();
+    button(&h, "Anrufen").click();
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::CallOnBehalf {
+        peer: "sip:bert@beispiel.invalid".into(),
+        boss: "sip:chef@beispiel.invalid".into(),
+    }));
+}
+
+/// RE-72 / AE-38: an incoming call meant for the boss, or from a delegate calling for someone,
+/// says so in the notification.
+#[test]
+fn an_incoming_call_says_for_whom() {
+    use commscraft_ui::model::AppEvent;
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 7,
+        peer: "sip:kunde@beispiel.invalid".into(),
+        incoming: true,
+        at: 0,
+    });
+    ui.state.apply(AppEvent::CallFor {
+        id: 7,
+        meant_for: Some("sip:chef@beispiel.invalid".into()),
+        acting_for: None,
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    assert!(h
+        .query_by_label_contains("Anruf für chef@beispiel.invalid")
+        .is_some());
 }
 
 /// MCE-06: Ctrl+M mutes the running call; with push-to-talk a call starts muted, the held

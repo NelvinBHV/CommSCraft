@@ -348,6 +348,108 @@ fn forwarding(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         ui.add_space(6.0);
         note(ui, pal, t.fwd_contacts_only);
     });
+    let delegates = app.state.delegates.clone();
+    let mut delegate_change: Option<(String, bool)> = None;
+    let name_of = |uri: &str| {
+        contacts
+            .iter()
+            .find(|(u, _)| u.eq_ignore_ascii_case(uri))
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| uri.strip_prefix("sip:").unwrap_or(uri).to_string())
+    };
+    // RE-71: the team call group – members from the contacts, kept with OK.
+    group(ui, pal, t.fwd_team, |ui| {
+        let mut remove = None;
+        for (i, m) in f.team.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(name_of(m));
+                if ui.small_button(t.fwd_remove).clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            f.team.remove(i);
+        }
+        let candidates: Vec<(String, String)> = contacts
+            .iter()
+            .filter(|(u, _)| !f.team.iter().any(|m| m.eq_ignore_ascii_case(u)))
+            .cloned()
+            .collect();
+        if f.team.len() < crate::model::MAX_ROUTING_LIST && !candidates.is_empty() {
+            // Its own id: both lists have an "Add" menu.
+            ui.push_id("team-add", |ui| {
+                ui.menu_button(t.fwd_add, |ui| {
+                    for (uri, name) in &candidates {
+                        if ui.button(name).clicked() {
+                            f.team.push(uri.clone());
+                            ui.close();
+                        }
+                    }
+                })
+            });
+        }
+    });
+    // PR-21: the delegates – changed on the server at once, as the Windows client does.
+    group(ui, pal, t.fwd_delegates, |ui| {
+        for d in &delegates {
+            ui.horizontal(|ui| {
+                ui.label(name_of(d));
+                if ui.small_button(t.fwd_remove).clicked() {
+                    delegate_change = Some((d.clone(), false));
+                }
+            });
+        }
+        let candidates: Vec<(String, String)> = contacts
+            .iter()
+            .filter(|(u, _)| !delegates.iter().any(|d| d.eq_ignore_ascii_case(u)))
+            .cloned()
+            .collect();
+        if delegates.len() < crate::model::MAX_ROUTING_LIST && !candidates.is_empty() {
+            ui.push_id("delegates-add", |ui| {
+                ui.menu_button(t.fwd_add, |ui| {
+                    for (uri, name) in &candidates {
+                        if ui.button(name).clicked() {
+                            delegate_change = Some((uri.clone(), true));
+                            ui.close();
+                        }
+                    }
+                })
+            });
+        }
+        note(ui, pal, t.fwd_delegates_now);
+        // Who else rings (team or delegates, not both: [MS-SIPRE] §3.9.5.1.2, p. 59).
+        ui.add_space(6.0);
+        let mut who = if f.team_ring {
+            1u8
+        } else if f.delegate_ring {
+            2
+        } else {
+            0
+        };
+        ui.radio_value(&mut who, 0, t.fwd_none_ring);
+        ui.add_enabled_ui(!f.team.is_empty() || who == 1, |ui| {
+            ui.radio_value(&mut who, 1, t.fwd_team_ring)
+        });
+        ui.add_enabled_ui(!delegates.is_empty() || who == 2, |ui| {
+            ui.radio_value(&mut who, 2, t.fwd_delegate_ring)
+        });
+        f.team_ring = who == 1 && !f.team.is_empty();
+        f.delegate_ring = who == 2 && !delegates.is_empty();
+        if f.delegate_ring {
+            ui.checkbox(&mut f.skip_primary, t.fwd_only_delegates);
+        } else {
+            f.skip_primary = false;
+        }
+        if f.team_ring || f.delegate_ring {
+            let mut secs = f.user_seconds.unwrap_or(10).clamp(0, 60);
+            ui.add(egui::Slider::new(&mut secs, 0..=60).text(t.fwd_ring_after));
+            f.user_seconds = Some(secs);
+        }
+    });
+    if let Some((uri, add)) = delegate_change {
+        app.emit(UiIntent::SetDelegate { uri, add });
+    }
 }
 
 fn group(ui: &mut Ui, pal: &Palette, title: &str, add: impl FnOnce(&mut Ui)) {

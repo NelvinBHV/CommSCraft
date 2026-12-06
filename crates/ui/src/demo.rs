@@ -295,6 +295,8 @@ pub fn populate(state: &mut AppState, now: u64, lang: Lang) {
         video: crate::model::VideoState::None,
         conference: None,
         demo: true,
+        meant_for: None,
+        acting_for: None,
     });
     for (peer, direction, mins, secs, status) in [
         ("anna.weber", CallDirection::Incoming, 140, 312, 0),
