@@ -2350,6 +2350,68 @@ fn the_group_view_follows_the_windows_client() {
     assert!(y("ALPHA") < y("LEER"));
 }
 
+/// I-26: the people whose calls the user manages come first, with their presence; "Mobile" and
+/// "Video capable" follow the status of someone signed in.
+#[test]
+fn people_i_manage_calls_for_and_device_suffixes() {
+    use commscraft_ui::model::{AppEvent, Contact, Presence, Source};
+    let mut ui = demo_quiet();
+    ui.prefs.away_group = false;
+    ui.state.contacts.clear();
+    let mut a = Contact::new("sip:anna@beispiel.invalid", "Anna Alt", Source::ContactList);
+    a.presence = Presence::Available;
+    let mut b = Contact::new(
+        "sip:bert@beispiel.invalid",
+        "Bert Bunt",
+        Source::ContactList,
+    );
+    b.presence = Presence::Available;
+    ui.state.apply(AppEvent::Contacts(vec![a, b]));
+    ui.state.apply(AppEvent::Delegators(vec![(
+        "sip:chef@beispiel.invalid".into(),
+        "Chefin Chor".into(),
+    )]));
+    ui.state.apply(AppEvent::Presence {
+        uri: "sip:chef@beispiel.invalid".into(),
+        presence: Some(Presence::Busy),
+        note: String::new(),
+        name: None,
+    });
+    for (uri, mobile, video) in [
+        ("sip:anna@beispiel.invalid", Some(true), Some(true)),
+        ("sip:bert@beispiel.invalid", Some(false), Some(true)),
+    ] {
+        ui.state.apply(AppEvent::DeviceInfo {
+            uri: uri.into(),
+            mobile,
+            video,
+        });
+    }
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    assert!(h
+        .query_by_label("PERSONEN, FÜR DIE ICH ANRUFE VERWALTE (1)")
+        .is_some());
+    let boss = h
+        .query_by_label("Chefin Chor")
+        .map(|n| n.rect().min.y)
+        .expect("the boss is listed");
+    assert!(h.query_by_label("ANDERE KONTAKTE (2)").is_some());
+    let y = |label: &str| {
+        h.query_by_label_contains(label)
+            .map(|n| n.rect().min.y)
+            .unwrap_or_else(|| panic!("{label}"))
+    };
+    assert!(y("PERSONEN, FÜR DIE ICH") < y("FAVORITEN"));
+    assert!(boss < y("ANDERE KONTAKTE"));
+    assert!(
+        h.query_by_label_contains("– Mobil").is_some(),
+        "mobile wins"
+    );
+    assert!(h.query_by_label_contains("– Videofähig").is_some());
+}
+
 /// MCE-06: Ctrl+M mutes the running call; with push-to-talk a call starts muted, the held
 /// space bar (or the desktop's global shortcut) unmutes it, released it is muted again.
 #[test]

@@ -17,6 +17,8 @@ pub const MAX_TEXT: usize = 8 * 1024;
 pub const MAX_LABEL: usize = 256;
 /// Contacts kept.
 pub const MAX_CONTACTS: usize = 10_000;
+/// The most people whose calls the user manages that are kept.
+const MAX_DELEGATORS: usize = 100;
 /// Caption lines kept per call, and the longest line (characters).
 pub const CAPTION_LINES: usize = 3;
 const MAX_CAPTION: usize = 400;
@@ -907,6 +909,13 @@ pub enum AppEvent {
         uri: String,
         location: String,
     },
+    /// What the presence document said about the contact's device: reached on a mobile device,
+    /// able to take video (`None`: the document said nothing about it).
+    DeviceInfo {
+        uri: String,
+        mobile: Option<bool>,
+        video: Option<bool>,
+    },
     /// We opened a conversation; the session names it later.
     ConversationOpening {
         key: ConvKey,
@@ -1142,6 +1151,8 @@ pub enum AppEvent {
     },
     /// Someone added the user to their contact list.
     NewSubscriber(Subscriber),
+    /// The people whose calls the user manages, as (address, name); the whole list.
+    Delegators(Vec<(String, String)>),
     /// The users with a set privacy relationship (addresses as `user@domain`).
     Relationships(Vec<(Relation, Vec<String>)>),
     /// The members of a distribution group, or why there are none.
@@ -1300,6 +1311,10 @@ pub struct AppState {
     pub distribution: Vec<DistGroup>,
     /// The locations contacts set, by lower-case address.
     pub locations: BTreeMap<String, String>,
+    /// Contacts reached on a mobile device, and contacts able to take video (lower-case
+    /// addresses); shown after the status as in the Windows client (I-26).
+    pub mobile: std::collections::BTreeSet<String>,
+    pub video_capable: std::collections::BTreeSet<String>,
     /// The order of the groups on the server (`GroupOrder`).
     pub group_order: Vec<String>,
     /// Contacts (lowercase address) whose note is an out-of-office note.
@@ -1308,6 +1323,9 @@ pub struct AppState {
     pub groups: Vec<String>,
     /// People who added the user and were not acknowledged yet.
     pub subscribers: Vec<Subscriber>,
+    /// The people whose calls the user manages (the user is their delegate), with their
+    /// presence; shown as a group of its own like in the Windows client (I-26).
+    pub delegators: Vec<Contact>,
     /// The set privacy relationships by address (`user@domain`, lower case; bounded).
     pub relations: BTreeMap<String, Relation>,
     /// The user's appointments from Exchange (`None`: not loaded or switched off by the server).
@@ -1356,10 +1374,13 @@ impl Default for AppState {
             photos: BTreeMap::new(),
             distribution: Vec::new(),
             locations: BTreeMap::new(),
+            mobile: Default::default(),
+            video_capable: Default::default(),
             group_order: Vec::new(),
             oof_notes: Default::default(),
             groups: Vec::new(),
             subscribers: Vec::new(),
+            delegators: Vec::new(),
             relations: BTreeMap::new(),
             quality_rating: false,
             mic_level: None,
@@ -1731,6 +1752,16 @@ impl AppState {
                         }
                     }
                 }
+                for d in &mut self.delegators {
+                    if d.uri.eq_ignore_ascii_case(&uri) {
+                        if let Some(p) = presence {
+                            d.presence = p;
+                        } else if d.presence == Presence::Unknown {
+                            d.presence = Presence::Offline;
+                        }
+                        d.note = clean(&note, 1024, false);
+                    }
+                }
                 let key = if self.contacts.contains_key(&uri) {
                     Some(uri.clone())
                 } else {
@@ -1815,6 +1846,20 @@ impl AppState {
                     self.locations.remove(&key);
                 } else if self.locations.len() < 10_000 || self.locations.contains_key(&key) {
                     self.locations.insert(key, location);
+                }
+            }
+            AppEvent::DeviceInfo { uri, mobile, video } => {
+                let key = uri.to_ascii_lowercase();
+                for (set, v) in [(&mut self.mobile, mobile), (&mut self.video_capable, video)] {
+                    match v {
+                        Some(true) if set.len() < MAX_CONTACTS || set.contains(&key) => {
+                            set.insert(key.clone());
+                        }
+                        Some(_) => {
+                            set.remove(&key);
+                        }
+                        None => {}
+                    }
                 }
             }
             AppEvent::SearchResults(r) => {
@@ -2516,6 +2561,27 @@ impl AppState {
                             break;
                         }
                         self.relations.insert(relation_key(u), r);
+                    }
+                }
+            }
+            AppEvent::Delegators(list) => {
+                let old = std::mem::take(&mut self.delegators);
+                for (uri, name) in list.into_iter().take(MAX_DELEGATORS) {
+                    let uri = label(&uri);
+                    let mut c = old
+                        .iter()
+                        .find(|o| o.uri.eq_ignore_ascii_case(&uri))
+                        .cloned()
+                        .unwrap_or_else(|| Contact::new(&uri, &name, Source::Directory));
+                    if !name.trim().is_empty() {
+                        c.name = label(&name);
+                    }
+                    if !self
+                        .delegators
+                        .iter()
+                        .any(|d| d.uri.eq_ignore_ascii_case(&uri))
+                    {
+                        self.delegators.push(c);
                     }
                 }
             }

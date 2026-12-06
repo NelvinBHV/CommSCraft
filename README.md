@@ -11,7 +11,7 @@ application, a ranked work list, and nothing copied from Microsoft products.
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
 > address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
 > blocks that pass offline tests and whose main flows also ran in the owner's private lab (58 crates,
-> 911 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
+> 915 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
 > for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
@@ -46,7 +46,7 @@ functions, 37 are implemented and tested offline as a whole, 6 in parts, 0 not s
 | Area | In the code (tested offline) | Not yet |
 |---|---|---|
 | Sign-in | Autodiscover (HTTPS only), DNS SRV, TLS 1.2/1.3, NTLM, Kerberos and TLS-DSK with a user certificate, each with MS-SIPAE signing, registration with GRUU, home-pool redirect, keep-alive, in-band provisioning, sign-out | – |
-| Presence and contacts | own state, contacts' presence (live), contact list (read and edit, on the server or in Exchange), privacy relationships and blocking, address book search, distribution lists, offline address book, contact photos (directory and Exchange) | calendar and out-of-office state |
+| Presence and contacts | own state, contacts' presence (live), contact list (read and edit, on the server or in Exchange), privacy relationships and blocking, address book search, distribution lists, offline address book, contact photos (directory and Exchange), the people whose calls the user manages (listed first, as in the Windows client) and telling one's own delegates, "Mobile" and "Video capable" after a contact's status | calendar and out-of-office state |
 | Instant messaging | 1:1 with typing indicator, group conversations (ad-hoc conference, invitations, delivery reports), persistent chat rooms in the CLI and the desktop client (tested offline; Skype for Business Server 2019 has none) | rich text |
 | Audio calls | G.722 and G.711, SRTP, ICE, MS-TURN relay over UDP (IPv4 and IPv6) and over TCP 443 (pseudo-TLS), DTMF, mute, hold/resume, early media, call admission control, ALSA/PipeWire devices; ringing, notification sound and music on hold (the approved CommSCraft sound pack, or a WAV file of the user's; `off` and a volume per sound) | – |
 | Meetings | schedule, join by address or meeting link, lobby, roster, audio and video in the A/V MCU (SRTP/SSRTP), mute yourself; view what others share (screen or window); whiteboards (shown and drawn on: pen, highlighter, line, text, eraser), polls (created, with voting) and slides of the meeting (count and position); new whiteboards and polls; as presenter: admit, roles, lock, remove, mute others or the audience; share your own screen or a window (`tested-in-lab`) | — |
@@ -154,7 +154,7 @@ bundled Lucide subset. Screens and the capability gates are described in
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Stage, headline numbers, progress log |
 | [`docs/roadmap.md`](docs/roadmap.md) | Milestones, current focus, alpha gate |
-| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 93 %, version 0.93.7), Flatpak bundle and how to install it |
+| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 93 %, version 0.93.8), Flatpak bundle and how to install it |
 | [`docs/gaps.md`](docs/gaps.md) | Ranked list of everything missing or unresolved |
 | [`docs/interop-tests.md`](docs/interop-tests.md) | Test cases only the owner runs against a real server, each with a default |
 | [`docs/security.md`](docs/security.md) | Security by design: threat model and the rules every crate follows |

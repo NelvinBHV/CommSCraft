@@ -509,6 +509,9 @@ texts! {
     start_group_tip: "Eine Gruppenunterhaltung (Ad-hoc-Konferenz) öffnen und die Person einladen", "Open a group conversation (ad-hoc conference) and invite the person";
     contacts_sub: "Personen und Verfügbarkeit", "People and availability";
     other_contacts: "Andere Kontakte", "Other contacts";
+    delegators: "Personen, für die ich Anrufe verwalte", "People I manage calls for";
+    status_mobile: "Mobil", "Mobile";
+    status_video: "Videofähig", "Video capable";
     group_empty_hint: "Ziehen Sie Kontakte aus einer anderen Gruppe hierher oder fügen Sie sie über die Suche hinzu.", "Drag contacts here from another group or add them through the search.";
     no_contacts: "Die Kontaktliste ist leer.", "The contact list is empty.";
     contacts_offline: "Ohne Verbindung sind keine Kontakte verfügbar.", "Without a connection no contacts are available.";

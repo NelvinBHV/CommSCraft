@@ -159,6 +159,7 @@ fn batch_request_body() {
         &["sip:john@contoso.com".into(), "bob@contoso.com".into()],
         1177624,
         false,
+        &[],
     )
     .unwrap();
     let root = commscraft_xml::parse(&b, &Limits::default()).unwrap();
@@ -180,14 +181,14 @@ fn batch_request_body() {
         .collect();
     assert_eq!(cats, CATEGORIES);
     assert_eq!(
-        batch_body("sip:a@b.c", &["sip:x@y.z\"/><evil/>".into()], 1, false),
+        batch_body("sip:a@b.c", &["sip:x@y.z\"/><evil/>".into()], 1, false, &[]),
         Err(Error::UnsafeUri)
     );
     let too_many: Vec<String> = (0..=MAX_BATCH)
         .map(|i| format!("sip:u{i}@contoso.com"))
         .collect();
     assert_eq!(
-        batch_body("sip:a@b.c", &too_many, 1, false),
+        batch_body("sip:a@b.c", &too_many, 1, false, &[]),
         Err(Error::TooManyResources)
     );
     let mut m = Message::request("SUBSCRIBE", "sip:alice@contoso.com");
@@ -737,7 +738,7 @@ fn privacy_relationships() {
 /// PR-18, PR-19: the context in the subscription, the list of subscribers and the acknowledgement.
 #[test]
 fn new_subscribers() {
-    let b = batch_body("sip:a@b.c", &["sip:x@y.z".into()], 1, true).unwrap();
+    let b = batch_body("sip:a@b.c", &["sip:x@y.z".into()], 1, true, &[]).unwrap();
     assert!(b.contains(r#"<resource uri="sip:x@y.z"><context><subscriptionContext xmlns="http://schemas.microsoft.com/2008/09/sip/SubscriptionContext" majorVersion="1" minorVersion="0"><watcher><contactList/></watcher></subscriptionContext></context></resource>"#));
     let doc = r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><subscribers xmlns="http://schemas.microsoft.com/2006/09/sip/presence-subscribers"><subscriber user="bob@contoso.com" displayName="Bob&#10;* signed out" acknowledged="false" type="sameEnterprise"/><subscriber user="sip:c@contoso.com" displayName="C" acknowledged="true"/><subscriber user="tel:+49" displayName="X" acknowledged="false"/></subscribers></roamingData>"#;
     let l = parse_subscribers(doc).unwrap().unwrap();
@@ -1203,4 +1204,71 @@ fn last_active_of_the_aggregate_state() {
     let p = parse_categories(doc).unwrap();
     assert_eq!(p.availability, Some(18500));
     assert_eq!(p.last_active, Some(1_200_078_363));
+}
+
+/// PR-53: a delegate's subscription carries `delegation` (§2.2.2.4.1, p. 42), and a subscriber
+/// entry with it in its context marks a person whose calls the user manages (§2.2.2.6.1, p. 49).
+#[test]
+fn delegation_in_both_directions() {
+    let b = batch_body(
+        "sip:boss@contoso.com",
+        &["sip:dave@contoso.com".into(), "sip:x@contoso.com".into()],
+        1,
+        true,
+        &["SIP:Dave@contoso.com".into()],
+    )
+    .expect("body");
+    assert!(b.contains(r#"<resource uri="sip:dave@contoso.com"><context><subscriptionContext xmlns="http://schemas.microsoft.com/2008/09/sip/SubscriptionContext" majorVersion="1" minorVersion="0"><watcher><contactList/></watcher><delegation/></subscriptionContext></context></resource>"#));
+    assert!(b.contains(r#"<resource uri="sip:x@contoso.com"><context><subscriptionContext xmlns="http://schemas.microsoft.com/2008/09/sip/SubscriptionContext" majorVersion="1" minorVersion="0"><watcher><contactList/></watcher></subscriptionContext></context></resource>"#));
+    let doc = r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><subscribers xmlns="http://schemas.microsoft.com/2006/09/sip/presence-subscribers"><subscriber user="boss@contoso.com" displayName="Boss" acknowledged="false" type="sameEnterprise"><context><subscriptionContext xmlns="http://schemas.microsoft.com/2008/09/sip/SubscriptionContext" majorVersion="1" minorVersion="0"><watcher><contactList></contactList></watcher><delegation/></subscriptionContext></context></subscriber><subscriber user="a@contoso.com" displayName="A" acknowledged="true"><context><subscriptionContext xmlns="http://schemas.microsoft.com/2008/09/sip/SubscriptionContext" majorVersion="1" minorVersion="0"><watcher><contactList/></watcher></subscriptionContext></context></subscriber><subscriber user="f@contoso.com" displayName="F" acknowledged="true"><context><subscriptionContext xmlns="urn:other"><delegation/></subscriptionContext></context></subscriber></subscribers></roamingData>"#;
+    let l = parse_subscribers(doc).expect("parsed").expect("list");
+    let bosses: Vec<&str> = l
+        .iter()
+        .filter(|s| s.delegator)
+        .map(|s| s.uri.as_str())
+        .collect();
+    assert_eq!(
+        bosses,
+        ["sip:boss@contoso.com"],
+        "only the subscription context's own namespace"
+    );
+}
+
+/// PR-54 (I-26): the device of the aggregateState (§2.2.2.7.1, p. 54; §3.8.5.1.2.6, pp. 122–123) and
+/// the video capability of the services category (§2.2.2.7.3, pp. 55–57); a client without a
+/// camera publishes render and capture false (seen in the lab) – not video capable.
+#[test]
+fn device_and_video_capability() {
+    let doc = |state: &str, video: &str| {
+        format!(
+            r#"<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:carol@contoso.com"><category name="state" instance="0"><state xmlns="http://schemas.microsoft.com/2006/09/sip/state" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="aggregateState"><availability>3500</availability>{state}</state></category><category name="services" instance="0"><services xmlns="http://schemas.microsoft.com/2006/09/sip/service"><service uri="sip:carol@contoso.com"><capabilities><text render="true" capture="true"/>{video}</capabilities></service></services></category></categories>"#
+        )
+    };
+    let p = parse_categories(&doc(
+        "<device>Mobile</device>",
+        r#"<video render="true" capture="true"/>"#,
+    ))
+    .expect("parsed");
+    assert_eq!(p.device.as_deref(), Some("mobile"));
+    assert_eq!(p.video, Some(true));
+    let p = parse_categories(&doc(
+        "<device>toaster</device>",
+        r#"<video render="false" capture="false"/>"#,
+    ))
+    .expect("parsed");
+    assert_eq!(
+        p.device.as_deref(),
+        Some(""),
+        "only the documented device types"
+    );
+    assert_eq!(p.video, Some(false));
+    let p = parse_categories(&doc("", "")).expect("parsed");
+    assert_eq!((p.device.as_deref(), p.video), (Some(""), Some(false)));
+    let none = r#"<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:carol@contoso.com"/>"#;
+    let p = parse_categories(none).expect("parsed");
+    assert_eq!(
+        (p.device, p.video),
+        (None, None),
+        "nothing said, nothing changed"
+    );
 }

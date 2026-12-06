@@ -521,6 +521,9 @@ pub enum Event {
     Forwarding(pres::Forwarding),
     /// Our delegates as the server keeps them (PR-21).
     Delegates(Vec<String>),
+    /// The people whose calls the user manages, as (address, name): subscribers whose
+    /// subscription said the user is their delegate (PR-53). Sent whenever the list changes.
+    Delegators(Vec<(String, String)>),
     /// The own picture card (whether others see the picture), from the self subscription.
     OwnPictureCard(pres::SelfPictureCard),
     /// The users with a set privacy relationship, per relationship, whenever the user's
@@ -877,6 +880,8 @@ pub struct Engine<R: Random> {
     routing_versions: [u32; 5],
     /// Our delegate list (PR-21), from the self subscription.
     delegates: Option<pres::Delegates>,
+    /// PR-53: the people whose calls the user manages (from the subscriber list).
+    delegators: Option<Vec<(String, String)>>,
     /// 409 retries per kind of operation since its last success (issues #67, #70: bounded and
     /// kept apart – endpoint, status, routing, delegates).
     conflict_retries: [u8; 8],
@@ -1029,6 +1034,7 @@ impl<R: Random> Engine<R> {
             status_versions: [0, 0],
             routing_versions: [0; 5],
             delegates: None,
+            delegators: None,
             conflict_retries: [0; 8],
             phone_versions: [0, 0],
             phone_state: None,
@@ -1414,11 +1420,145 @@ impl<R: Random> Engine<R> {
     }
 
     /// PR-21: our delegate list changed (self document or setDelegates answer).
-    fn on_delegates(&mut self, d: pres::Delegates, out: &mut Vec<Output>) {
+    fn on_delegates(&mut self, d: pres::Delegates, now: u64, out: &mut Vec<Output>) {
         if self.delegates.as_ref() != Some(&d) {
             out.push(Output::Event(Event::Delegates(d.uris.clone())));
-            self.delegates = Some(d);
+            let before: Vec<String> = self
+                .delegates
+                .as_ref()
+                .map(|o| o.uris.clone())
+                .unwrap_or_default();
+            self.delegates = Some(d.clone());
+            // PR-53: a new delegate is told through a subscription to it whose context carries
+            // `delegation` ([MS-PRES] 20250520 §2.2.2.4.1, p. 42) – at every sign-in, so that a
+            // delegation set up elsewhere reaches the delegate too.
+            let mut changed: Vec<String> = d
+                .uris
+                .iter()
+                .filter(|u| !before.iter().any(|b| b.eq_ignore_ascii_case(u)))
+                .cloned()
+                .collect();
+            let removed: Vec<String> = before
+                .iter()
+                .filter(|b| !d.uris.iter().any(|u| u.eq_ignore_ascii_case(b)))
+                .cloned()
+                .collect();
+            for r in removed {
+                // A subscription of its own (the delegate is no contact) ends: its subscriber
+                // entry goes, which the Windows client reports as "removed as a delegate"
+                // (observed in the lab). In a shared subscription the delegate is subscribed
+                // again without `delegation`: the server keeps the latest context ([MS-PRES]
+                // 20250520 §3.6.5.1, pp. 107–108).
+                let own = self.subs.iter().position(|s| {
+                    matches!(&s.kind, SubKind::Presence { uris, .. }
+                        if !uris.is_empty() && uris.iter().all(|x| x.eq_ignore_ascii_case(&r)))
+                });
+                match own {
+                    Some(i) => {
+                        self.watched.retain(|w| !w.eq_ignore_ascii_case(&r));
+                        self.remove_subscription(i, now, out);
+                    }
+                    None => changed.push(r),
+                }
+            }
+            self.subscribe_with_context(changed, now, out);
         }
+    }
+
+    /// Ends a subscription and takes it out; transactions of later subscriptions follow their
+    /// shifted index, those of this one are dropped.
+    fn remove_subscription(&mut self, index: usize, now: u64, out: &mut Vec<Output>) {
+        if index >= self.subs.len() {
+            return;
+        }
+        self.unsubscribe(index, now, out);
+        self.subs.remove(index);
+        self.pending.retain(
+            |_, p| !matches!(p.purpose, Purpose::Subscribe(i) | Purpose::Refresh(i) if i == index),
+        );
+        for p in self.pending.values_mut() {
+            match &mut p.purpose {
+                Purpose::Subscribe(i) | Purpose::Refresh(i) if *i > index => *i -= 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// The addresses our delegations name (PR-53), for the subscription bodies.
+    fn delegate_uris(&self) -> Vec<String> {
+        self.delegates
+            .as_ref()
+            .map(|d| d.uris.clone())
+            .unwrap_or_default()
+    }
+
+    /// Subscribes to these addresses now, with the context: one already in a subscription is
+    /// subscribed again in its dialog (the context goes with every SUBSCRIBE), any other joins
+    /// the watched addresses.
+    fn subscribe_with_context(&mut self, uris: Vec<String>, now: u64, out: &mut Vec<Output>) {
+        let mut new = Vec::new();
+        let mut again = Vec::new();
+        for u in uris {
+            let Ok(u) = pres::checked_sip_uri(&u) else {
+                continue;
+            };
+            let found = self.subs.iter().position(|s| {
+                matches!(&s.kind, SubKind::Presence { uris, .. } if uris.iter().any(|x| x.eq_ignore_ascii_case(&u)))
+            });
+            match found {
+                Some(i) if !again.contains(&i) => again.push(i),
+                Some(_) => {}
+                None if self.watched.len() < MAX_WATCHED
+                    && !self.watched.iter().any(|w| w.eq_ignore_ascii_case(&u)) =>
+                {
+                    self.watched.push(u.clone());
+                    new.push(u);
+                }
+                None => {}
+            }
+        }
+        for i in again {
+            let has_dialog = self.subs.get(i).is_some_and(|s| s.dialog.is_some());
+            if has_dialog {
+                self.refresh(i, now, out);
+            }
+            // Without a dialog the subscription is being set up or retried, with the context.
+        }
+        self.add_presence_subscriptions(new, now, out);
+    }
+
+    /// PR-53: the subscribers that made the user their delegate; reported when the list changes,
+    /// and their presence is watched like a contact's.
+    fn on_delegators(&mut self, list: &[pres::Subscriber], now: u64, out: &mut Vec<Output>) {
+        let mut bosses: Vec<(String, String)> = list
+            .iter()
+            .filter(|s| s.delegator)
+            .map(|s| (s.uri.clone(), s.name.clone()))
+            .collect();
+        bosses.sort();
+        bosses.dedup();
+        if self.delegators.as_ref() == Some(&bosses) {
+            return;
+        }
+        let subscribed = self.subscribed_presence_uris();
+        let new: Vec<String> = bosses
+            .iter()
+            .map(|(u, _)| u.clone())
+            .filter(|u| {
+                !subscribed.iter().any(|w| w.eq_ignore_ascii_case(u))
+                    && !self.watched.iter().any(|w| w.eq_ignore_ascii_case(u))
+            })
+            .collect();
+        out.push(Output::Event(Event::Delegators(bosses.clone())));
+        self.delegators = Some(bosses);
+        let mut add = Vec::new();
+        for u in new {
+            if self.watched.len() < MAX_WATCHED {
+                self.watched.push(u.clone());
+                add.push(u);
+            }
+        }
+        self.add_presence_subscriptions(add, now, out);
     }
 
     /// `SetDelegate` (PR-21): setDelegates at the list's current version; without a known list
@@ -1606,7 +1746,14 @@ impl<R: Random> Engine<R> {
                 }
                 let mut id = [0u8; 4];
                 self.reg.fill_random(&mut id);
-                match pres::batch_body(&aor, uris, u32::from_be_bytes(id) & 0x7fff_ffff, true) {
+                let delegates = self.delegate_uris();
+                match pres::batch_body(
+                    &aor,
+                    uris,
+                    u32::from_be_bytes(id) & 0x7fff_ffff,
+                    true,
+                    &delegates,
+                ) {
                     Ok(b) => m.body = b.into_bytes(),
                     Err(_) => return,
                 }
@@ -1650,11 +1797,13 @@ impl<R: Random> Engine<R> {
                 m.push_header("Content-Type", "application/msrtc-adrl-categorylist+xml");
                 let mut id = [0u8; 4];
                 self.reg.fill_random(&mut id);
+                let delegates = self.delegate_uris();
                 if let Ok(b) = pres::batch_body(
                     &self.cfg.aor,
                     uris,
                     u32::from_be_bytes(id) & 0x7fff_ffff,
                     true,
+                    &delegates,
                 ) {
                     m.body = b.into_bytes();
                 }
@@ -1716,7 +1865,7 @@ impl<R: Random> Engine<R> {
                     )))),
                 }
                 if let Ok(Some(d)) = pres::parse_delegates(body) {
-                    self.on_delegates(d, out);
+                    self.on_delegates(d, now, out);
                 }
                 if let Ok(Some(card)) = pres::parse_self_picture_card(body) {
                     if self.picture_card.as_ref() != Some(&card) {
@@ -1740,6 +1889,7 @@ impl<R: Random> Engine<R> {
                 }
                 self.apply_manifest(now, out);
                 if let Ok(Some(l)) = pres::parse_subscribers(body) {
+                    self.on_delegators(&l, now, out);
                     self.on_subscribers(l, now, out);
                 }
             }
@@ -3129,7 +3279,7 @@ impl<R: Random> Engine<R> {
                     .ok()
                     .and_then(|b| pres::parse_delegates(b).ok().flatten())
                 {
-                    self.on_delegates(d, out);
+                    self.on_delegates(d, now, out);
                 }
             }
             Purpose::PublishRouting(f) => {

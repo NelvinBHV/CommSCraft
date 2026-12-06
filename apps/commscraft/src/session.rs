@@ -4061,6 +4061,13 @@ impl Session {
                     uri: p.uri.clone(),
                     location: p.location.clone().unwrap_or_default(),
                 });
+                if p.device.is_some() || p.video.is_some() {
+                    out.event(AppEvent::DeviceInfo {
+                        uri: p.uri.clone(),
+                        mobile: p.device.as_deref().map(|d| d == "mobile"),
+                        video: p.video,
+                    });
+                }
                 // Our own name as the server publishes it in our contact card (I-18): until it
                 // comes, the address's user part stands in.
                 if p.uri == self.engine.aor() {
@@ -4752,6 +4759,7 @@ impl Session {
                     .collect();
                 out.event(AppEvent::Relationships(list));
             }
+            E::Delegators(list) => out.event(AppEvent::Delegators(list)),
             E::NewSubscriber { uri, name } => {
                 out.event(AppEvent::NewSubscriber(commscraft_ui::model::Subscriber {
                     uri,

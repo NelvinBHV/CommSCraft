@@ -2029,6 +2029,20 @@ fn interactive(
                     }
                     E::Delegates(list) if list.is_empty() => println!("* delegates: none"),
                     E::Delegates(list) => println!("* delegates: {}", list.join(", ")),
+                    E::Delegators(list) if list.is_empty() => {
+                        println!("* you manage nobody's calls")
+                    }
+                    E::Delegators(list) => println!(
+                        "* you manage the calls of: {}",
+                        list.iter()
+                            .map(|(u, n)| if n.is_empty() {
+                                u.clone()
+                            } else {
+                                format!("{n} ({u})")
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                     E::OwnPictureCard(c) => println!(
                         "* your picture is {} (card versions {:?})",
                         if c.shown == Some(false) {
@@ -4577,9 +4591,15 @@ fn query_presence(
     }
     let mut id = [0u8; 4];
     s.rng.fill(&mut id);
-    req.body = pres::batch_body(&a.aor, uris, u32::from_be_bytes(id) & 0x7fff_ffff, false)
-        .map_err(|e| format!("{e:?}"))?
-        .into_bytes();
+    req.body = pres::batch_body(
+        &a.aor,
+        uris,
+        u32::from_be_bytes(id) & 0x7fff_ffff,
+        false,
+        &[],
+    )
+    .map_err(|e| format!("{e:?}"))?
+    .into_bytes();
     reg.sign_request(&mut req).map_err(|e| format!("{e:?}"))?;
     let answer = s.transact(reg, &req)?;
     if answer.status_code() != Some(200) {

@@ -3652,6 +3652,7 @@ fn new_subscribers_are_reported_once() {
                 uri: (*u).into(),
                 name: "N".into(),
                 acknowledged: *a,
+                delegator: false,
             })
             .collect()
     };
@@ -6252,4 +6253,81 @@ fn relationships_are_reported_when_they_change() {
     // The same members again: nothing new for the interface.
     let out = e.on_message(&notify(&mut server, 3, &body), NOW + 2);
     assert!(told(&out).is_empty());
+}
+
+/// PR-53: our delegate is subscribed with `delegation` in the context ([MS-PRES] §2.2.2.4.1,
+/// p. 42); a subscriber whose context carries it is reported as someone whose calls the user
+/// manages and watched; a removed delegate's own subscription ends.
+#[test]
+fn delegation_is_told_and_seen() {
+    let (mut e, mut server, out) = signed_in();
+    let self_sub = sends(&out)
+        .into_iter()
+        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-roaming-self"))
+        .expect("self SUBSCRIBE");
+    let doc = r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><subscribers xmlns="http://schemas.microsoft.com/2006/09/sip/presence-subscribers"><subscriber user="boss@contoso.com" displayName="Boss" acknowledged="true"><context><subscriptionContext xmlns="http://schemas.microsoft.com/2008/09/sip/SubscriptionContext" majorVersion="1" minorVersion="0"><watcher><contactList/></watcher><delegation/></subscriptionContext></context></subscriber></subscribers><delegates xmlns="http://schemas.microsoft.com/2007/09/sip/delegates" version="1"><delegate uri="sip:dave@contoso.com" publish="false" redelegate="false"/></delegates></roamingData>"#;
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &self_sub,
+            200,
+            Some("application/vnd-microsoft-roaming-self+xml"),
+            doc,
+            &[("Expires", "600")],
+        ),
+        NOW,
+    );
+    let ev = events(&out);
+    assert!(ev.contains(&Event::Delegates(vec!["sip:dave@contoso.com".into()])));
+    assert!(ev.contains(&Event::Delegators(vec![(
+        "sip:boss@contoso.com".into(),
+        "Boss".into()
+    )])));
+    let presence: Vec<Message> = sends(&out)
+        .into_iter()
+        .filter(|m| m.single("Event").unwrap() == Some("presence"))
+        .collect();
+    let to_dave = presence
+        .iter()
+        .find(|m| String::from_utf8_lossy(&m.body).contains("sip:dave@contoso.com"))
+        .expect("the delegate is subscribed");
+    assert!(String::from_utf8_lossy(&to_dave.body)
+        .contains("<watcher><contactList/></watcher><delegation/>"));
+    let to_boss = presence
+        .iter()
+        .find(|m| String::from_utf8_lossy(&m.body).contains("sip:boss@contoso.com"))
+        .expect("the boss's presence is watched");
+    assert!(!String::from_utf8_lossy(&to_boss.body).contains("<delegation/>"));
+    // The delegate's subscription gets its dialog; removing the delegate ends it.
+    let to_dave = to_dave.clone();
+    e.on_message(
+        &answer(&mut server, &to_dave, 200, None, "", &[("Expires", "600")]),
+        NOW,
+    );
+    let out = e.command(
+        Command::SetDelegate {
+            uri: "sip:dave@contoso.com".into(),
+            add: false,
+        },
+        NOW,
+    );
+    let service = sends(&out).pop().expect("setDelegates");
+    let none = r#"<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self"><delegates xmlns="http://schemas.microsoft.com/2007/09/sip/delegates" version="2"/></roamingData>"#;
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &service,
+            200,
+            Some("application/vnd-microsoft-roaming-self+xml"),
+            none,
+            &[],
+        ),
+        NOW,
+    );
+    let ended = sends(&out)
+        .into_iter()
+        .find(|m| m.single("Event").unwrap() == Some("presence"))
+        .expect("the delegate's subscription ends");
+    assert_eq!(ended.expires().unwrap(), Some("0"));
+    assert_eq!(ended.call_id().ok(), to_dave.call_id().ok());
 }

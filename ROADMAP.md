@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow · tested offline and, in their main flows, in the owner's private lab (`tested-in-lab`)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (framing, light, data saver, pinned conversations, command palette)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (people whose calls the user manages, "Mobile", "Video capable")
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **911 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **915 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are `tested-offline` and `tested-in-lab` | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-06 | The contact list's last differences to the Windows client: the people whose calls the user manages are listed first with their presence (subscribers whose subscription carries `delegation`), our own delegates are told through a subscription with `delegation` at each sign-in and when added, a removed delegate's subscription ends; "Mobile" (the aggregated state's device) and "Video capable" (the services category's video capability) follow the status. Collapsed groups stay local; nested distribution lists are shown by name only, as in the Windows client. |
 | 2026-12-06 | The remaining Modern Client Extensions: automatic framing of the camera picture (the person's box from the segmentation mask, the aspect kept, zoomed in at most 1.6 times, eased per picture) and light correction (the person's mean luma brought towards a normal exposure, gain at most 1.7, eased) – both on the device, also without a background effect, shown in the preview, CLI `/improve` (MCE-05); a data saver for weak connections: one stream of at most 250 kbit/s at 15 fps, a 320×240 request at 15 fps to the others, switched at once in a running call for what we send (MCE-03); conversations pinned to the top of the list, kept in the preferences, and a command palette (Ctrl+Shift+P) for views, status, options, mute, hang up, push-to-talk, data saver and chatting with contacts (MCE-06). `tested-offline`. |
 | 2026-12-05 | An avatar instead of the camera (#249, second phase): a head and shoulders drawn on the device (own simple shapes, no third-party assets) in the skin tone, hair colour and style, top and background the user chooses; the mouth opens with the loudness of the own microphone (never while muted or on hold), the eyes blink, the head sways a little; sent as ordinary H.264 video – no camera is opened, switching to the camera during a call opens it, switching back closes it; shown in the options' preview and marked "Avatar" at the own picture. CLI `/background avatar [look]`. `tested-offline`. |
 | 2026-12-05 | Push-to-talk and shortcuts (Modern Client Extensions): Ctrl+M mutes or unmutes the running call; with push-to-talk a call starts muted and speaks only while the space bar is held; both also as global shortcuts of the desktop (XDG portal `GlobalShortcuts`, the user confirms them in the desktop's dialog; the application never reads the keyboard outside its window). Speaker and microphone switch during a call: the media thread opens its two device threads again, the call goes on; the device list is read again every 5 s, and a chosen device that is unplugged leaves a running call on the default device until it is back. `tested-offline`. |
