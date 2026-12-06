@@ -65,7 +65,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -2072,6 +2072,9 @@ fn interactive(
                         if let Some(s) = &f.simultaneous_ring {
                             parts.push(format!("{s} rings too"));
                         }
+                        if f.work_hours {
+                            parts.push("only during the working hours of the calendar".into());
+                        }
                         if f.team_ring {
                             parts.push(format!(
                                 "the team ({}) rings after {} s",
@@ -3771,6 +3774,18 @@ fn interactive(
                             next.ring_seconds = None;
                             true
                         }
+                        // RE-51: the rules only within the calendar's working hours.
+                        (_, "workhours") => match w.next() {
+                            Some("on") => {
+                                next.work_hours = true;
+                                true
+                            }
+                            Some("off") => {
+                                next.work_hours = false;
+                                true
+                            }
+                            _ => false,
+                        },
                         (_, "noanswer") => {
                             next.forward_to = w.next().and_then(target);
                             next.immediate = false;
@@ -3787,7 +3802,7 @@ fn interactive(
                         forwarding = next.clone();
                         Some(C::SetForwarding(next))
                     } else {
-                        println!("* /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]  /simring sip:TARGET|off");
+                        println!("* /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off");
                         None
                     }
                 }

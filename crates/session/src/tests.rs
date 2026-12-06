@@ -3136,6 +3136,49 @@ fn self_subscription_routing() {
     assert!(body.contains("container=\"400\" version=\"8\""), "{body}");
 }
 
+/// A first self document without a routing category: the user has no rules, reported once as
+/// "no forwarding" (the settings can then be offered); later documents without it say nothing.
+#[test]
+fn a_self_document_without_routing_means_no_forwarding() {
+    let (mut e, mut server, out) = signed_in();
+    let self_sub = sends(&out)
+        .into_iter()
+        .find(|m| m.single("Event").unwrap() == Some("vnd-microsoft-roaming-self"))
+        .expect("self SUBSCRIBE");
+    let empty = "<roamingData xmlns=\"http://schemas.microsoft.com/2006/09/sip/roaming-self\"><categories xmlns=\"http://schemas.microsoft.com/2006/09/sip/categories\" uri=\"sip:alice@contoso.com\"/></roamingData>";
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &self_sub,
+            200,
+            Some("application/vnd-microsoft-roaming-self+xml"),
+            empty,
+            &[("Expires", "600")],
+        ),
+        NOW,
+    );
+    assert_eq!(
+        events(&out)
+            .into_iter()
+            .filter(|ev| matches!(ev, Event::Forwarding(_)))
+            .collect::<Vec<_>>(),
+        vec![Event::Forwarding(pres::Forwarding::default())]
+    );
+    let notify = peer_request(
+        &mut server,
+        &self_sub,
+        "BENOTIFY",
+        2,
+        Some("application/vnd-microsoft-roaming-self+xml"),
+        empty,
+        &[],
+    );
+    let out = e.on_message(&notify, NOW);
+    assert!(!events(&out)
+        .iter()
+        .any(|ev| matches!(ev, Event::Forwarding(_))));
+}
+
 /// PR-21: setDelegates at the known version; a 409 with curVersion is retried once; the 200's
 /// list is reported.
 #[test]

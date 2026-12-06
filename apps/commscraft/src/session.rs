@@ -183,6 +183,8 @@ pub enum ToWorker {
     },
     /// Back to the automatic state.
     ResetStatus,
+    /// Set the call forwarding; team and delegate ringing stay as they are.
+    SetForwarding(commscraft_ui::model::CallForwarding),
     /// The user's answer to the trust question shown last (issues #313, #314).
     AnswerTrust(bool),
     /// Join a meeting by its https link.
@@ -738,6 +740,8 @@ struct Session {
     /// The own phone state last asked for (I-17).
     phone_state: Option<pres::PhoneActivity>,
     pending_in: BTreeMap<u32, u32>,
+    /// The routing rules the server keeps (the base for a change from the options).
+    routing: commscraft_presence::Forwarding,
     /// A transfer we follow (media ID → the transferred call and the target).
     pending_transfer: BTreeMap<u32, (u32, String)>,
     /// Media of ended calls whose figures are still to come (media ID → call), for the quality
@@ -1451,6 +1455,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         phone_state: None,
         pending_in: BTreeMap::new(),
         pending_transfer: BTreeMap::new(),
+        routing: commscraft_presence::Forwarding::default(),
         ended_media: BTreeMap::new(),
         early_in: BTreeMap::new(),
         early_ready: BTreeMap::new(),
@@ -2810,6 +2815,28 @@ impl Session {
         let t = now();
         match c {
             ToWorker::ResetStatus => self.engine.command(C::ResetStatus, t),
+            ToWorker::SetForwarding(f) => {
+                // RE-50/RE-51: only SIP addresses (contacts), no phone numbers; the rest of
+                // the server's rules (team, delegates) is kept.
+                let sip = |t: Option<String>| t.filter(|t| t.starts_with("sip:"));
+                let mut next = self.routing.clone();
+                next.forward_to = sip(f.forward_to);
+                next.immediate = f.immediate && next.forward_to.is_some();
+                next.ring_seconds = f.ring_seconds.map(|s| s.clamp(5, 1200));
+                next.simultaneous_ring = sip(f.simultaneous_ring);
+                next.work_hours = f.work_hours;
+                next.e911_active = false;
+                match next.preamble() {
+                    Ok(_) => self.engine.command(C::SetForwarding(next), t),
+                    Err(e) => {
+                        out.notice(
+                            NoticeKind::Warning,
+                            format!("call forwarding not changed: {e:?}"),
+                        );
+                        Vec::new()
+                    }
+                }
+            }
             ToWorker::AnswerTrust(yes) => {
                 if let Some(host) = self.grant_asking.take() {
                     self.answer_grant(&host, yes);
@@ -4962,6 +4989,16 @@ impl Session {
                 out.event(AppEvent::Relationships(list));
             }
             E::Delegators(list) => out.event(AppEvent::Delegators(list)),
+            E::Forwarding(f) => {
+                out.event(AppEvent::Forwarding(commscraft_ui::model::CallForwarding {
+                    forward_to: f.forward_to.clone(),
+                    immediate: f.immediate,
+                    ring_seconds: f.ring_seconds,
+                    simultaneous_ring: f.simultaneous_ring.clone(),
+                    work_hours: f.work_hours,
+                }));
+                self.routing = f;
+            }
             E::NewSubscriber { uri, name } => {
                 out.event(AppEvent::NewSubscriber(commscraft_ui::model::Subscriber {
                     uri,

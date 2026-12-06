@@ -12,8 +12,10 @@ use egui::{Frame, Margin, RichText, Ui};
 pub const IM: usize = 6;
 pub const AUDIO: usize = 8;
 pub const VIDEO: usize = 9;
+/// Call forwarding (to contacts only).
+pub const FORWARDING: usize = 10;
 
-fn areas(t: &Texts) -> [&'static str; 13] {
+fn areas(t: &Texts) -> [&'static str; 14] {
     [
         t.opt_general,
         t.opt_personal,
@@ -25,6 +27,7 @@ fn areas(t: &Texts) -> [&'static str; 13] {
         t.opt_sounds,
         t.opt_audio,
         t.opt_video,
+        t.opt_forwarding,
         t.opt_files,
         t.opt_recording,
         t.opt_meetings,
@@ -36,6 +39,9 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     // The settings are edited on a copy; OK keeps them, Cancel drops them.
     if app.prefs_draft.is_none() {
         app.prefs_draft = Some(app.prefs.clone());
+    }
+    if app.forwarding_draft.is_none() {
+        app.forwarding_draft = app.state.forwarding.clone();
     }
     egui::Panel::bottom("opt-buttons")
         .frame(
@@ -54,6 +60,11 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     app.close_window(crate::app::Win::Options);
                 }
                 if ui.button(t.ok).clicked() {
+                    if let Some(f) = app.forwarding_draft.take() {
+                        if app.state.forwarding.as_ref() != Some(&f) {
+                            app.emit(UiIntent::SetForwarding(f));
+                        }
+                    }
                     if let Some(p) = app.prefs_draft.take() {
                         let lang_changed = p.lang != app.prefs.lang;
                         app.prefs = p;
@@ -170,10 +181,13 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 if page == 9 {
                     video_background(app, ui, pal);
                 }
-                if page == 10 && ui.button(t.file_open_folder).clicked() {
+                if page == FORWARDING {
+                    forwarding(app, ui, pal);
+                }
+                if page == 11 && ui.button(t.file_open_folder).clicked() {
                     app.emit(UiIntent::OpenDownloads);
                 }
-                if page == 11 && ui.button(t.manage_recordings).clicked() {
+                if page == 12 && ui.button(t.manage_recordings).clicked() {
                     app.emit(UiIntent::OpenRecordings);
                 }
                 if page == 1 {
@@ -189,6 +203,151 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 }
             });
         });
+}
+
+/// A contact picker: the contacts with a SIP address (and the current choice), by name.
+fn contact_choice(
+    ui: &mut Ui,
+    id: &str,
+    contacts: &[(String, String)],
+    value: &mut Option<String>,
+    none: Option<&str>,
+    label: egui::Id,
+) {
+    let shown = match value {
+        Some(v) => contacts
+            .iter()
+            .find(|(u, _)| u.eq_ignore_ascii_case(v))
+            .map(|(_, n)| n.clone())
+            .unwrap_or_else(|| v.strip_prefix("sip:").unwrap_or(v).to_string()),
+        None => none.unwrap_or("–").to_string(),
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(260.0)
+        .show_ui(ui, |ui| {
+            if let Some(n) = none {
+                ui.selectable_value(value, None, n);
+            }
+            for (uri, name) in contacts {
+                ui.selectable_value(value, Some(uri.clone()), name);
+            }
+        })
+        .response
+        .labelled_by(label);
+}
+
+/// Options › Call forwarding ([MS-SIPRE] §3.9.5.1; RE-50, RE-51): forward at once or when
+/// unanswered, ring a contact at the same time, only within the working hours. The targets are
+/// Skype for Business contacts only (no phone numbers: telephony is no goal).
+fn forwarding(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+    let t = app.t;
+    let mut contacts: Vec<(String, String)> = app
+        .state
+        .contacts
+        .values()
+        .filter(|c| c.uri.starts_with("sip:"))
+        .map(|c| (c.uri.clone(), c.display_name().to_string()))
+        .collect();
+    contacts.sort_by_key(|(_, n)| n.to_lowercase());
+    contacts.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
+    let Some(f) = app.forwarding_draft.as_mut() else {
+        group(ui, pal, t.opt_forwarding, |ui| note(ui, pal, t.fwd_unknown));
+        return;
+    };
+    let first = contacts.first().map(|(u, _)| u.clone());
+    group(ui, pal, t.opt_forwarding, |ui| {
+        // The mode as the Windows client shows it: off, forward at once, ring at the same time.
+        let mut mode = if f.immediate && f.forward_to.is_some() {
+            1u8
+        } else if f.simultaneous_ring.is_some() {
+            2
+        } else {
+            0
+        };
+        let before = mode;
+        ui.radio_value(&mut mode, 0, t.fwd_off);
+        ui.horizontal(|ui| {
+            let r = ui.add_enabled_ui(first.is_some() || mode == 1, |ui| {
+                ui.radio_value(&mut mode, 1, t.fwd_immediate)
+            });
+            if mode == 1 {
+                let label = r.inner.id;
+                contact_choice(ui, "fwd-to", &contacts, &mut f.forward_to, None, label);
+            }
+        });
+        ui.horizontal(|ui| {
+            let r = ui.add_enabled_ui(first.is_some() || mode == 2, |ui| {
+                ui.radio_value(&mut mode, 2, t.fwd_simring)
+            });
+            if mode == 2 {
+                let label = r.inner.id;
+                contact_choice(
+                    ui,
+                    "fwd-simring",
+                    &contacts,
+                    &mut f.simultaneous_ring,
+                    None,
+                    label,
+                );
+            }
+        });
+        if mode != before {
+            match mode {
+                1 => {
+                    f.immediate = true;
+                    f.simultaneous_ring = None;
+                    if f.forward_to.is_none() {
+                        f.forward_to = first.clone();
+                    }
+                }
+                2 => {
+                    f.immediate = false;
+                    f.forward_to = None;
+                    if f.simultaneous_ring.is_none() {
+                        f.simultaneous_ring = first.clone();
+                    }
+                }
+                _ => {
+                    // "Off" after forwarding at once: that target does not stay behind as the
+                    // target of unanswered calls.
+                    if before == 1 {
+                        f.forward_to = None;
+                    }
+                    f.immediate = false;
+                    f.simultaneous_ring = None;
+                }
+            }
+        }
+        // Unanswered calls: to a contact after the ringing time (not when forwarded at once).
+        if mode != 1 {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let label = ui.label(t.fwd_unanswered).id;
+                contact_choice(
+                    ui,
+                    "fwd-unanswered",
+                    &contacts,
+                    &mut f.forward_to,
+                    Some(t.fwd_nobody),
+                    label,
+                );
+            });
+            if f.forward_to.is_some() {
+                let mut secs = f.ring_seconds.unwrap_or(20).clamp(5, 60);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut secs, 5..=60).text(t.fwd_after));
+                });
+                f.ring_seconds = Some(secs);
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(t.fwd_applies);
+        ui.radio_value(&mut f.work_hours, false, t.fwd_always);
+        ui.radio_value(&mut f.work_hours, true, t.fwd_work_hours);
+        ui.add_space(6.0);
+        note(ui, pal, t.fwd_contacts_only);
+    });
 }
 
 fn group(ui: &mut Ui, pal: &Palette, title: &str, add: impl FnOnce(&mut Ui)) {
@@ -624,8 +783,10 @@ fn page_ui(
                 );
             }
         }),
-        10 => group(ui, pal, t.opt_files, |ui| note(ui, pal, t.opt_files_body)),
-        11 => group(ui, pal, t.opt_recording, |ui| {
+        // Call forwarding needs the contacts and the server's state: drawn by `forwarding`.
+        FORWARDING => {}
+        11 => group(ui, pal, t.opt_files, |ui| note(ui, pal, t.opt_files_body)),
+        12 => group(ui, pal, t.opt_recording, |ui| {
             note(ui, pal, t.opt_recording_body)
         }),
         _ => group(ui, pal, t.opt_meetings, |ui| {

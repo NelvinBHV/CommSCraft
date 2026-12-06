@@ -304,6 +304,10 @@ pub struct Forwarding {
     /// An emergency call is in progress: all routing rules are suspended, calls go only to the
     /// registered endpoints (`e911active`, [MS-SIPRE] §3.9.5.1.2, p. 60; RE-51, RE-67).
     pub e911_active: bool,
+    /// The rules apply only within the working hours of the own calendarData publication
+    /// (`work_hours`, [MS-SIPRE] 20250520 §3.9.5.1.2, pp. 59–60; RE-51); not with `e911active`
+    /// (its "Working hours only" column says No).
+    pub work_hours: bool,
     /// Team members (`team` list) and whether they ring after `user_seconds` (`team_ring`,
     /// routing version 2; RE-71, §3.9.5.1.2–3.9.5.1.4, pp. 59–61; example §4.7.4, p. 86).
     pub team: Vec<String>,
@@ -355,6 +359,7 @@ impl Forwarding {
     /// (p. 59); a ringing list must not be empty.
     pub fn preamble(&self) -> Result<String, Error> {
         if (self.team_ring && self.delegate_ring)
+            || (self.work_hours && self.e911_active)
             || (self.skip_primary && !self.delegate_ring)
             || (self.team_ring && self.team.is_empty())
             || (self.delegate_ring && self.delegates.is_empty())
@@ -363,6 +368,9 @@ impl Forwarding {
         }
         let mut flags = Vec::new();
         let mut lists = String::new();
+        if self.work_hours {
+            flags.push("work_hours");
+        }
         if let Some(t) = &self.forward_to {
             let t = checked_sip_uri(t)?;
             lists.push_str(&format!(
@@ -693,6 +701,7 @@ impl Forwarding {
         }
         f.immediate = has("forward_immediate");
         f.e911_active = has("e911active");
+        f.work_hours = has("work_hours");
         f.team_ring = has("team_ring");
         f.delegate_ring = has("delegate_ring");
         f.skip_primary = has("skip_primary");

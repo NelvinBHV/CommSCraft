@@ -838,6 +838,7 @@ impl DesktopApp {
             }
             UiIntent::FileDecision { id, accept } => Some(ToWorker::FileDecision { id, accept }),
             UiIntent::ResetStatus => Some(ToWorker::ResetStatus),
+            UiIntent::SetForwarding(f) => Some(ToWorker::SetForwarding(f)),
             UiIntent::SetNote(n) => Some(ToWorker::SetNote(n)),
             UiIntent::StartConversation { key, peer } => {
                 Some(ToWorker::StartConversation { key, peer })

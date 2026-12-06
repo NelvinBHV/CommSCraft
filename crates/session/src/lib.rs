@@ -1410,6 +1410,15 @@ impl<R: Random> Engine<R> {
                 *slot = v;
             }
         }
+        // The first self document holds the whole state (inference from the subscription's
+        // full state): without a routing category the user has no rules – reported once, so
+        // that a client can offer the settings.
+        if r.rules.is_none() && !self.routing_known {
+            self.routing_known = true;
+            out.push(Output::Event(
+                Event::Forwarding(pres::Forwarding::default()),
+            ));
+        }
         if let Some(f) = r.rules.filter(|f| !f.e911_active) {
             if !self.routing_known || self.routing_rules != f {
                 self.routing_rules = f.clone();
