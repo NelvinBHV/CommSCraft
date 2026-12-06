@@ -2623,3 +2623,130 @@ fn palette_field<'a>(h: &'a Harness<'static, State>) -> egui_kittest::Node<'a> {
         .find(|n| n.is_focused())
         .expect("the palette's field has the focus")
 }
+
+/// The demo in the modern layout (the owner's UI package v2).
+fn modern_quiet() -> CommsUi {
+    let mut ui = demo_quiet();
+    ui.prefs.modern_layout = true;
+    ui
+}
+
+#[test]
+fn the_modern_layout_has_its_rail_and_no_telephony_or_alarms() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    for item in [
+        "Chats",
+        "Kontakte",
+        "Anrufe",
+        "Besprechungen",
+        "Räume",
+        "Optionen",
+    ] {
+        assert!(h.query_all_by_label(item).count() > 0, "{item}");
+    }
+    assert!(h.query_by_label("Telefon").is_none());
+    assert!(h.query_by_label_contains("Alarm").is_none());
+    // The central search and the empty main panel.
+    assert!(h.query_by_label("search").is_some());
+    assert!(h
+        .query_by_label_contains("Wählen Sie links eine Unterhaltung")
+        .is_some());
+}
+
+#[test]
+fn in_the_modern_layout_a_conversation_opens_in_the_main_panel() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    button(&h, "Chats").click();
+    h.run();
+    h.get_by_label_contains("Projekt Nord,").click();
+    h.run();
+    h.run();
+    let key = h.state().ui.selected_conversation().expect("selected");
+    // Open as a conversation, but in the main panel: the same composer sends.
+    assert!(h.state().ui.windows().contains(&Win::Conv(key)));
+    let composer = h.get_by_label("composer");
+    composer.focus();
+    composer.type_text("Hallo");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::SendMessage {
+        key,
+        text: "Hallo".into()
+    }));
+    // Closing it in its title row closes the conversation.
+    button(&h, "Schließen").click();
+    h.run();
+    assert!(!h.state().ui.windows().contains(&Win::Conv(key)));
+}
+
+#[test]
+fn the_layout_is_switched_in_the_options() {
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    h.get_by_label("Modernes Layout").click();
+    h.run();
+    button(&h, "OK").click();
+    h.run();
+    h.run();
+    assert!(h.state().ui.prefs.modern_layout);
+    assert!(h.state().intents.contains(&UiIntent::PrefsChanged));
+    // The options open in the main panel now, and switch back the same way.
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    h.get_by_label("Fensterstruktur (Standard)").click();
+    h.run();
+    button(&h, "OK").click();
+    h.run();
+    h.run();
+    assert!(!h.state().ui.prefs.modern_layout);
+    assert!(h.query_by_label("Besprechungen").is_some());
+}
+
+#[test]
+fn in_the_modern_layout_the_contact_card_shows_in_the_main_panel() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    button(&h, "Kontakte").click();
+    h.run();
+    // One click on a contact shows its card in the main panel.
+    // (A row that can be dragged takes a click over two frames; the accessibility action is one.)
+    h.get_by_label("IT-Support, Verfügbar").click_accesskit();
+    h.run();
+    h.run();
+    assert_eq!(h.state().ui.view(), commscraft_ui::model::View::Contacts);
+    assert!(h.state().ui.windows().contains(&Win::Card));
+}
+
+#[test]
+fn the_modern_profile_menu_holds_status_location_note_and_the_main_menu() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    h.get_by_label("Menü").click_accesskit();
+    h.run();
+    h.run();
+    for item in ["Mein Status", "Standort", "Datei", "Extras", "Hilfe"] {
+        assert!(h.query_all_by_label(item).count() > 0, "{item}");
+    }
+}
+
+#[test]
+fn in_the_modern_layout_a_one_to_one_chat_shows_the_persons_card_beside_it() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    button(&h, "Chats").click();
+    h.run();
+    h.get_by_label_contains("Sarah Weber,").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Seitenleiste ausblenden").is_some());
+    h.get_by_label("Seitenleiste ausblenden").click();
+    h.run();
+    assert!(!h.state().ui.prefs.context_open);
+}

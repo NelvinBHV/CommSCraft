@@ -76,6 +76,8 @@ pub enum View {
     Contacts,
     Calls,
     Meetings,
+    /// Persistent chat rooms (the modern layout's rail, where the server offers them).
+    Rooms,
     Settings,
 }
 

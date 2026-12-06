@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (security audit fixes)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (Modern layout)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -23,7 +23,7 @@ Problems found in use are reported by the owner as issues.
 | M6 | done | viewing a shared screen 1:1 and in meetings (video-based screen sharing, H.264 UC), a window shared over RDP 1:1 and in meetings through the application sharing MCU, also in ad-hoc conferences created by `commscraft-cli` (authenticated users are presenters and may share); building blocks: MPPC test vectors | sharing one's own screen comes later (not in M6) |
 | M7 | done | calendar and out-of-office state from Exchange (function 16), conversation history in Exchange (function 49); meeting content through the web conferencing MCU – whiteboard shown and drawn on, polls with voting, slide count and position (function 44), persistent chat rooms (function 20; Skype for Business Server 2019 has none) | creating meeting content (voicemail and the response group agent are no goal since 2026-11-29; SILK deferred until legal clearance; UCWA not planned) |
 
-| GUI | phases 1–4 done, window structure of the Windows client with an own look | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge, video and screen viewing inside meetings, drawing slides and whiteboard ink |
+| GUI | phases 1–4 done, window structure of the Windows client with an own look; the Modern layout switchable in the options | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge, video and screen viewing inside meetings, drawing slides and whiteboard ink |
 
 Next steps in order: all milestones from M1 to M7 are closed; the graphical interface (egui) has its four phases done; file transfer 1:1 is done in the CLI and in the desktop client (both ways); the functions still missing in it are listed in gaps row 9; the optional M3 points (some need captures) stay open.
 

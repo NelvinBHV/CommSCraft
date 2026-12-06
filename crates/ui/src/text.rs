@@ -62,6 +62,14 @@ texts! {
     search_shortcut: "Strg K", "Ctrl K";
     profile_menu: "Status und Abmelden", "Status and sign-out";
     my_status: "Mein Status", "My status";
+    calls_view: "Anrufe", "Calls";
+    rail_chats: "Chats", "Chats";
+    modern_empty: "Wählen Sie links eine Unterhaltung oder einen Kontakt.", "Choose a conversation or a contact on the left.";
+    new_conversation: "Neue Unterhaltung", "New conversation";
+    opt_layout: "Oberfläche", "Interface";
+    opt_layout_windows: "Fensterstruktur (Standard)", "Window structure (default)";
+    opt_layout_modern: "Modernes Layout", "Modern layout";
+    opt_layout_body: "Das Moderne Layout zeigt alles in einem Fenster: links die Bereiche, daneben die Liste, in der Mitte die Unterhaltung, rechts die Visitenkarte. Alle Funktionen sind in beiden Oberflächen erreichbar.", "The modern layout shows everything in one window: the views on the left, the list next to them, the conversation in the middle, the contact card on the right. Every function is reachable in both interfaces.";
     sign_out: "Abmelden", "Sign out";
     chats: "Chats", "Chats";
     contacts: "Kontakte", "Contacts";

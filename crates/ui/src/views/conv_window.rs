@@ -67,7 +67,9 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         .collect();
     app.windows
         .retain(|w| !matches!(w, Win::Conv(k) if app.state.conversation(*k).is_none()));
-    let tabbed = app.prefs.tabbed_conversations && !convs.is_empty();
+    // The modern layout shows conversations, calls, the card and the options in its panels.
+    let modern = app.prefs.modern_layout;
+    let tabbed = app.prefs.tabbed_conversations && !convs.is_empty() && !modern;
     // Conversation windows held back for a moment so that they open anew in front (Wayland).
     let now = ctx.input(|i| i.time);
     let hold = match app.raise_conversations_at {
@@ -93,6 +95,9 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     }
     for (i, w) in wins.into_iter().enumerate() {
         if (tabbed || hold) && matches!(w, Win::Conv(_)) {
+            continue;
+        }
+        if modern && !matches!(w, Win::About) {
             continue;
         }
         let (id, title, size) = match w {
@@ -440,7 +445,7 @@ fn bar_button(
     }
 }
 
-fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
+pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
     let Some(c) = app.state.conversation(key).cloned() else {
         return;
     };
@@ -1670,7 +1675,7 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     }
 }
 
-fn call(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, id: u32) {
+pub(crate) fn call(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, id: u32) {
     let t = app.t;
     let Some(call) = app.state.calls.iter().find(|c| c.id == id).cloned() else {
         return;
@@ -2654,11 +2659,16 @@ fn about(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
 /// video and e-mail, then the sections Contact, Organisation and Membership; *More* holds the
 /// rest of the contact menu. It sits beside the main window (where the desktop lets windows be
 /// placed).
-fn card(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
-    let t = app.t;
+pub(crate) fn card(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let Some(uri) = app.card.clone() else {
         return;
     };
+    card_of(app, ui, pal, uri);
+}
+
+/// The contact card of `uri` (the card window, and the modern layout's panels).
+pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String) {
+    let t = app.t;
     let c = app.state.contacts.get(&uri).cloned();
     let caps = app.state.capabilities.clone();
     let idle = app.state.active_call().is_none();

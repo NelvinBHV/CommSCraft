@@ -195,6 +195,7 @@ pub fn parse(text: &str) -> Prefs {
             "save_history" => p.save_history = v != "false",
             "tabbed_conversations" => p.tabbed_conversations = v != "false",
             "reopen_conversations" => p.reopen_conversations = v != "false",
+            "modern_layout" => p.modern_layout = v == "true",
             "reopen"
                 if commscraft_ui::normalise_address(v).as_deref() == Some(v)
                     && p.reopen.len() < commscraft_ui::app::MAX_REOPEN
@@ -330,6 +331,7 @@ pub fn format(p: &Prefs) -> String {
         ("save_history", p.save_history),
         ("tabbed_conversations", p.tabbed_conversations),
         ("reopen_conversations", p.reopen_conversations),
+        ("modern_layout", p.modern_layout),
         ("always_close_all_tabs", p.always_close_all_tabs),
     ] {
         out.push_str(&format!("{k}={v}\n"));

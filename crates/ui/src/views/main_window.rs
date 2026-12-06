@@ -66,7 +66,7 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
 
 /// The personal note on the coloured band: published when the field is left; a note set
 /// elsewhere comes into the field.
-fn note_band(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn note_band(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     // The personal note: published when the field is left or Enter is pressed; a note set
     // elsewhere (another endpoint, the last session) comes into the field.
@@ -144,7 +144,7 @@ fn header(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
 
 /// The location menu: the location set (or "Set your location"), a field for a new one, the
 /// last ones used and "clear".
-fn location_menu(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn location_menu(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     let usable = app.state.capabilities.presence.usable() || app.demo;
     let shown = if app.prefs.location.is_empty() {
@@ -471,7 +471,7 @@ pub fn main_menu(app: &mut CommsUi, ui: &mut Ui) {
 }
 
 /// The newest warning or error, until the user closes it.
-fn alert(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn alert(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let Some(n) = app
         .state
         .notices
@@ -521,7 +521,7 @@ fn alert(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
 /// How long the footer shows the newest notice, in seconds.
 const NOTICE_SHOWN: u64 = 60;
 
-fn footer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn footer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     egui::Panel::bottom("main-foot")
         .exact_size(30.0)
@@ -726,11 +726,13 @@ fn sub_tabs<T: Copy + PartialEq>(ui: &mut Ui, pal: &Palette, current: &mut T, it
     });
 }
 
-fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     // As in the Windows client: the search across the whole width, the add button at the right
     // of the view tabs.
-    search_field(app, ui, pal, t.find_someone);
+    if !app.prefs.modern_layout {
+        search_field(app, ui, pal, t.find_someone);
+    }
     ui.add_space(4.0);
     if !app.search.trim().is_empty() {
         egui::ScrollArea::vertical()
@@ -1307,6 +1309,9 @@ fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> eg
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &info));
     if resp.double_clicked() {
         app.chat_with(&c.uri);
+    } else if resp.clicked() && app.prefs.modern_layout {
+        // The modern layout shows the chosen contact's card beside the list.
+        app.open_card(&c.uri);
     }
     resp.context_menu(|ui| contact_menu(app, ui, &c.uri));
     resp
@@ -1751,7 +1756,7 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
     }
 }
 
-fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     // As in the Windows client: no search here, the view tabs, the list, a link to the history.
     let mut f = app.conv_filter;
@@ -1897,7 +1902,12 @@ pub fn history_reader(app: &mut CommsUi, ctx: &egui::Context) {
 
 /// A call of the history as a row like a conversation: picture, name (red when missed), the
 /// kind of call and its length, the time at the right; a double click calls back.
-fn call_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, r: &crate::model::CallRecord) {
+pub(crate) fn call_row(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    r: &crate::model::CallRecord,
+) {
     let t = app.t;
     let name = app.state.name_of(&r.peer);
     let (rect, resp) =
@@ -2036,7 +2046,7 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
     }
 }
 
-fn rooms(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+pub(crate) fn rooms(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     if ui
         .button(t.load_rooms)

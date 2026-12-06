@@ -63,9 +63,14 @@ pub fn run(app: &mut DesktopApp, line: &str) {
                 "calls" => View::Calls,
                 "meetings" => View::Meetings,
                 "settings" => View::Settings,
+                "rooms" => View::Rooms,
                 _ => View::Chats,
             };
             app.ui.set_view(v);
+        }
+        "layout" => {
+            // The interface: "modern" (UI package v2) or the default window structure.
+            app.ui.prefs.modern_layout = arg == "modern";
         }
         "later" => {
             // The setup assistant's Later button.
@@ -518,9 +523,18 @@ pub fn run(app: &mut DesktopApp, line: &str) {
         "expand" => app.handle(UiIntent::ExpandGroup {
             email: arg.trim().to_string(),
         }),
-        // `card ADDRESS`: the contact card of this person.
+        // `card ADDRESS` or `card NAME`: the contact card of this person (a name: the first
+        // contact whose display name contains it).
         "card" => {
-            if let Some(uri) = commscraft_ui::normalise_address(arg.trim()) {
+            let uri = commscraft_ui::normalise_address(arg.trim()).or_else(|| {
+                app.ui
+                    .state
+                    .contacts
+                    .values()
+                    .find(|c| c.display_name().contains(arg))
+                    .map(|c| c.uri.clone())
+            });
+            if let Some(uri) = uri {
                 app.ui.open_card(&uri);
             }
         }

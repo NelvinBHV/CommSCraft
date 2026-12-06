@@ -404,6 +404,9 @@ pub struct Prefs {
     pub high_contrast: bool,
     pub scale: f32,
     pub context_open: bool,
+    /// The modern layout (the owner's UI package v2: one window with rail, list, main and
+    /// context panel) instead of the default window structure of the Windows client.
+    pub modern_layout: bool,
     pub lang: Lang,
     pub always_on_top: bool,
     /// Contact photos instead of initials.
@@ -500,6 +503,7 @@ impl Default for Prefs {
             block_strangers: false,
             show_my_picture: true,
             reopen_conversations: false,
+            modern_layout: false,
             reopen: Vec::new(),
             high_contrast: false,
             scale: 1.0,
@@ -933,6 +937,7 @@ impl CommsUi {
                 MainTab::Conversations
             }
             View::Meetings => MainTab::Meetings,
+            View::Rooms => MainTab::Rooms,
             View::Settings => {
                 self.open_options(0);
                 self.tab
@@ -1073,12 +1078,47 @@ impl CommsUi {
             self.windows.push(w);
         }
         self.focus_window = Some(w);
+        // The modern layout has no other windows: a conversation, a call, the contact card and
+        // the options show in its main panel (the about box stays a small window).
+        if self.prefs.modern_layout {
+            match w {
+                Win::Conv(k) => {
+                    self.view = View::Chats;
+                    self.selected_conv = Some(k);
+                    self.focus_composer = true;
+                    if let Some(c) = self.state.conversation_mut(k) {
+                        c.unread = 0;
+                    }
+                }
+                Win::Call(id) => {
+                    self.view = View::Chats;
+                    if let Some(k) = self
+                        .state
+                        .calls
+                        .iter()
+                        .find(|c| c.id == id)
+                        .and_then(|c| self.state.conversation_of_call(c))
+                    {
+                        self.selected_conv = Some(k);
+                    }
+                }
+                Win::Card => self.view = View::Contacts,
+                Win::Options => self.view = View::Settings,
+                Win::About => {}
+            }
+        }
     }
 
     pub fn close_window(&mut self, w: Win) {
         self.windows.retain(|x| *x != w);
         if w == Win::Options {
             self.prefs_draft = None;
+            if self.view == View::Settings {
+                self.view = View::Chats;
+            }
+        }
+        if w == Win::Card {
+            self.card = None;
         }
         if let Win::Conv(k) = w {
             if self.selected_conv == Some(k) {
@@ -1464,6 +1504,12 @@ impl CommsUi {
                 self.set_view(v);
             }
         }
+        // Ctrl+5: the chat rooms, where the server offers persistent chat.
+        if self.state.capabilities.persistent_chat.usable()
+            && ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::Num5)))
+        {
+            self.set_view(View::Rooms);
+        }
         if self.command_palette.is_none()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -1524,7 +1570,11 @@ impl CommsUi {
             views::signin::show(self, ui, &pal);
         } else {
             self.follow_calls();
-            views::main_window::show(self, ui, &pal);
+            if self.prefs.modern_layout {
+                views::modern::show(self, ui, &pal);
+            } else {
+                views::main_window::show(self, ui, &pal);
+            }
             views::chats::new_chat_dialog(self, ctx, &pal);
             views::palette::show(self, ctx, &pal);
             views::main_window::group_dialog(self, ctx);
