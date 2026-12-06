@@ -1657,10 +1657,15 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                         t,
                     );
                     outputs.extend(s.engine.command(C::PublishCalendar(Box::new(own)), t));
+                    let hours = availability
+                        .as_ref()
+                        .is_some_and(|a| a.working_hours.is_some());
+                    out.event(AppEvent::WorkingHoursKnown(hours));
                     let events = availability.map(|a| a.events);
                     trace_line(&format!(
-                        "calendar: {} appointments, automatic replies {}",
+                        "calendar: {} appointments, working hours {}, automatic replies {}",
                         events.as_ref().map_or(0, Vec::len),
+                        if hours { "known" } else { "unknown" },
                         if oof.as_ref().is_some_and(|o| o.active(t)) {
                             "on"
                         } else {
