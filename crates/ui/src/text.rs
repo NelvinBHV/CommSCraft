@@ -419,6 +419,18 @@ texts! {
     opt_text_size: "Schriftgröße im Chat", "Chat text size";
     opt_two_lines: "Name und Status (zweizeilig)", "Name and status (two lines)";
     opt_video: "Videogerät", "Video device";
+    opt_forwarding: "Anrufweiterleitung", "Call forwarding";
+    fwd_unknown: "Die Weiterleitung des Servers ist noch nicht bekannt (nach der Anmeldung verfügbar).", "The server's call forwarding is not known yet (available after signing in).";
+    fwd_off: "Anrufweiterleitung aus", "Call forwarding off";
+    fwd_immediate: "Anrufe weiterleiten an", "Forward my calls to";
+    fwd_simring: "Gleichzeitig klingeln", "Simultaneously ring";
+    fwd_unanswered: "Unbeantwortete Anrufe weiterleiten an", "Unanswered calls go to";
+    fwd_nobody: "Niemanden", "Nobody";
+    fwd_after: "nach Sekunden", "after seconds";
+    fwd_applies: "Diese Einstellungen gelten", "These settings apply";
+    fwd_always: "Immer", "All the time";
+    fwd_work_hours: "Nur während meiner Arbeitszeit (Exchange-Kalender)", "Only during my working hours (Exchange calendar)";
+    fwd_contacts_only: "Weitergeleitet wird nur an Skype for Business-Kontakte, nicht an Rufnummern.", "Calls are forwarded to Skype for Business contacts only, not to phone numbers.";
     phone_label: "Telefon", "Phone";
     poll_new: "Umfrage erstellen", "Create a poll";
     present: "Präsentieren", "Present";

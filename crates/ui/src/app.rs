@@ -71,6 +71,8 @@ pub enum UiIntent {
     },
     /// Back to the automatic state (the manual one removed).
     ResetStatus,
+    /// Set the call forwarding (targets are contacts' SIP addresses).
+    SetForwarding(crate::model::CallForwarding),
     /// Publish the personal note (empty: remove it).
     SetNote(String),
     /// Open a conversation with one peer under this local key.
@@ -742,6 +744,8 @@ pub struct CommsUi {
     pub raise_conversations_at: Option<f64>,
     pub(crate) options_page: usize,
     pub(crate) prefs_draft: Option<Prefs>,
+    /// The call forwarding being edited in the options (OK sends it, Cancel drops it).
+    pub(crate) forwarding_draft: Option<crate::model::CallForwarding>,
     /// The setup assistant is open, and the models chosen in it.
     pub(crate) setup_open: bool,
     pub(crate) setup_choice: BTreeSet<String>,
@@ -841,6 +845,7 @@ impl CommsUi {
             raise_conversations_at: None,
             options_page: 0,
             prefs_draft: None,
+            forwarding_draft: None,
             setup_open: false,
             setup_choice: BTreeSet::new(),
             card: None,
@@ -1113,6 +1118,7 @@ impl CommsUi {
         self.windows.retain(|x| *x != w);
         if w == Win::Options {
             self.prefs_draft = None;
+            self.forwarding_draft = None;
             if self.view == View::Settings {
                 self.view = View::Chats;
             }
@@ -1145,7 +1151,7 @@ impl CommsUi {
     }
 
     pub fn open_options(&mut self, page: usize) {
-        self.options_page = page.min(12);
+        self.options_page = page.min(13);
         self.open_window(Win::Options);
     }
 

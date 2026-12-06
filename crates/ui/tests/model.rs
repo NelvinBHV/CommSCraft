@@ -856,3 +856,21 @@ fn a_different_person_gets_a_conversation_of_their_own() {
     });
     assert_eq!(s.conversations.len(), 2);
 }
+
+/// The server's call forwarding is kept as told (also when another client set it); addresses
+/// lose control characters and the ringing time stays in the server's bound.
+#[test]
+fn the_call_forwarding_follows_the_server() {
+    let mut s = online();
+    assert_eq!(s.forwarding, None);
+    s.apply(AppEvent::Forwarding(CallForwarding {
+        forward_to: Some("sip:anna@beispiel.invalid\u{202e}".into()),
+        ring_seconds: Some(5000),
+        work_hours: true,
+        ..CallForwarding::default()
+    }));
+    let f = s.forwarding.as_ref().unwrap();
+    assert_eq!(f.forward_to.as_deref(), Some("sip:anna@beispiel.invalid"));
+    assert_eq!(f.ring_seconds, Some(1200));
+    assert!(f.work_hours && !f.immediate);
+}

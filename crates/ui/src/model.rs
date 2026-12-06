@@ -1166,6 +1166,8 @@ pub enum AppEvent {
     NewSubscriber(Subscriber),
     /// The people whose calls the user manages, as (address, name); the whole list.
     Delegators(Vec<(String, String)>),
+    /// The call forwarding in effect on the server (also when another client set it).
+    Forwarding(CallForwarding),
     /// The users with a set privacy relationship (addresses as `user@domain`).
     Relationships(Vec<(Relation, Vec<String>)>),
     /// The members of a distribution group, or why there are none.
@@ -1287,6 +1289,21 @@ pub const MAX_DG_MEMBERS: usize = 1000;
 /// Photos kept at most.
 pub const MAX_PHOTOS: usize = 2000;
 
+/// Call forwarding as the server keeps it ([MS-SIPRE] §3.9.5.1; RE-50, RE-51). The targets are
+/// Skype for Business contacts (SIP addresses), never phone numbers: telephony is no goal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallForwarding {
+    /// Forward to this contact; `immediate`: at once, otherwise when unanswered after
+    /// `ring_seconds` (the server's default is 20).
+    pub forward_to: Option<String>,
+    pub immediate: bool,
+    pub ring_seconds: Option<u32>,
+    /// This contact rings at the same time.
+    pub simultaneous_ring: Option<String>,
+    /// The rules apply only within the working hours of the own Exchange calendar.
+    pub work_hours: bool,
+}
+
 /// Everything the interface shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
@@ -1339,6 +1356,8 @@ pub struct AppState {
     /// The people whose calls the user manages (the user is their delegate), with their
     /// presence; shown as a group of its own like in the Windows client (I-26).
     pub delegators: Vec<Contact>,
+    /// The call forwarding as the server keeps it (`None`: not known yet).
+    pub forwarding: Option<CallForwarding>,
     /// The set privacy relationships by address (`user@domain`, lower case; bounded).
     pub relations: BTreeMap<String, Relation>,
     /// The user's appointments from Exchange (`None`: not loaded or switched off by the server).
@@ -1394,6 +1413,7 @@ impl Default for AppState {
             groups: Vec::new(),
             subscribers: Vec::new(),
             delegators: Vec::new(),
+            forwarding: None,
             relations: BTreeMap::new(),
             quality_rating: false,
             mic_level: None,
@@ -2597,6 +2617,14 @@ impl AppState {
                         self.relations.insert(relation_key(u), r);
                     }
                 }
+            }
+            AppEvent::Forwarding(f) => {
+                self.forwarding = Some(CallForwarding {
+                    forward_to: f.forward_to.map(|t| label(&t)),
+                    simultaneous_ring: f.simultaneous_ring.map(|t| label(&t)),
+                    ring_seconds: f.ring_seconds.map(|s| s.min(1200)),
+                    ..f
+                });
             }
             AppEvent::Delegators(list) => {
                 let old = std::mem::take(&mut self.delegators);

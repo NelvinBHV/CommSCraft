@@ -1745,6 +1745,49 @@ fn camera_preview_only_on_the_video_page() {
     assert_eq!(h.state().ui.camera_preview_wanted(), None);
 }
 
+/// Options › Call forwarding: unknown before the server told it; then forwarding at once to a
+/// contact (contacts only), only during the working hours, sent with OK.
+#[test]
+fn call_forwarding_goes_to_contacts_only() {
+    use commscraft_ui::model::{CallForwarding, Contact, Source};
+    let mut ui = online();
+    ui.state.apply(AppEvent::Contacts(vec![
+        Contact::new("sip:bert@beispiel.invalid", "Bert", Source::ContactList),
+        Contact::new("sip:anna@beispiel.invalid", "Anna", Source::ContactList),
+    ]));
+    // Options › Call forwarding (page 10, after the video device as in the Windows client).
+    ui.open_options(10);
+    let mut h = harness(ui, (1280.0, 800.0));
+    h.run();
+    assert!(h.query_by_label_contains("noch nicht bekannt").is_some());
+    h.state_mut()
+        .ui
+        .close_window(commscraft_ui::app::Win::Options);
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::Forwarding(CallForwarding::default()));
+    h.state_mut().ui.open_options(10);
+    h.run();
+    h.get_by_label("Anrufe weiterleiten an").click();
+    h.run();
+    h.get_by_label("Nur während meiner Arbeitszeit (Exchange-Kalender)")
+        .click();
+    h.run();
+    button(&h, "OK").click();
+    h.run();
+    // The first contact by name is offered first.
+    assert!(h
+        .state()
+        .intents
+        .contains(&UiIntent::SetForwarding(CallForwarding {
+            forward_to: Some("sip:anna@beispiel.invalid".into()),
+            immediate: true,
+            work_hours: true,
+            ..CallForwarding::default()
+        })));
+}
+
 #[test]
 fn the_meetings_tab_shows_appointments_from_now_and_valid_conferences() {
     use commscraft_ui::model::{Appointment, Busy, Meeting};

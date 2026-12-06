@@ -421,6 +421,28 @@ fn routing_preambles() {
         .preamble(),
         Err(Error::OutOfRange)
     );
+    // RE-51: only during the working hours of the calendar; never with an emergency call.
+    let hours = Forwarding {
+        forward_to: Some("sip:bob@contoso.com".into()),
+        work_hours: true,
+        ring_seconds: Some(20),
+        ..Forwarding::default()
+    };
+    assert!(hours
+        .preamble()
+        .unwrap()
+        .contains("value=\"work_hours enablecf\""));
+    assert_eq!(
+        Forwarding {
+            work_hours: true,
+            e911_active: true,
+            ..Forwarding::default()
+        }
+        .preamble(),
+        Err(Error::OutOfRange)
+    );
+    let back = commscraft_xml::parse(&hours.preamble().unwrap(), &Limits::default()).unwrap();
+    assert_eq!(Forwarding::from_routing(&back), Some(hours));
     let body = publish_routing_body("sip:alice@contoso.com", &sim, [0, 1, 2, 3, 4]).unwrap();
     for (c, v) in ROUTING_CONTAINERS.iter().zip(0..) {
         assert!(body.contains(&format!("categoryName=\"routing\" instance=\"0\" container=\"{c}\" version=\"{v}\" expireType=\"static\"")));
