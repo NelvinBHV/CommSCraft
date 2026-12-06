@@ -16,6 +16,8 @@ rustls.workspace = true
 rustls-native-certs.workspace = true
 getrandom.workspace = true
 sha2.workspace = true
+# Wipes credentials in request buffers when they are dropped.
+zeroize.workspace = true
 
 [lints]
 workspace = true

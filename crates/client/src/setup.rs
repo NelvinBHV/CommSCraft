@@ -36,12 +36,30 @@ fn private_dir(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The text of a regular file, never through a symbolic link (issue #320).
+/// The largest configuration file read (design: endpoint ID and trusted servers take a few
+/// hundred octets).
+const MAX_CONFIG_FILE: u64 = 256 * 1024;
+
+/// The text of a regular file, never through a symbolic link (issue #320) and at most
+/// `MAX_CONFIG_FILE` octets (issue #355): opened with `O_NOFOLLOW` and checked on the opened
+/// file, so the checked object is the one read.
 pub(crate) fn read_regular(path: &std::path::Path) -> Option<String> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    meta.is_file()
-        .then(|| std::fs::read_to_string(path).ok())
-        .flatten()
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_CONFIG_FILE {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_CONFIG_FILE + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= MAX_CONFIG_FILE).then_some(text)
 }
 
 /// Writes `data` to a new 0600 file next to `path` and renames it over `path`: an existing
@@ -93,12 +111,15 @@ pub fn load_or_create_epid(rng: &mut OsRandom) -> Result<String, String> {
     Ok(epid)
 }
 
-/// Server domains the user trusts for one SIP account (like `TrustModelData` of the Windows
-/// client, Microsoft KB 2531068): given ones and those remembered for this account in
-/// `~/.config/CommSCraft/trusted-domains.d/ACCOUNT` (issue #208: a yes given for one account
-/// never applies to another; the earlier user-wide `trusted-domains` file is not read).
+/// Servers the user trusts for one SIP account (like `TrustModelData` of the Windows client,
+/// Microsoft KB 2531068, but per server): the exact hosts the user agreed to, remembered for
+/// this account in `~/.config/CommSCraft/trusted-domains.d/ACCOUNT` (issue #208: a yes given
+/// for one account never applies to another; issue #349: a yes covers that one server, never
+/// its parent domain or a sibling), and the domains given on the command line
+/// (`--trust-domain`, the operator's own setting), which cover their subdomains.
 #[derive(Clone)]
 pub struct Trust {
+    hosts: Vec<String>,
     domains: Vec<String>,
     file: Option<PathBuf>,
 }
@@ -111,13 +132,20 @@ impl Trust {
 
     fn load_in(config: Option<&std::path::Path>, account: &str, extra: &[String]) -> Self {
         let file = Self::file_of(config, account);
-        let mut domains: Vec<String> = file
+        let hosts: Vec<String> = file
             .as_ref()
             .and_then(|f| read_regular(f))
             .map(|s| s.lines().filter_map(commscraft_url::dns_host).collect())
             .unwrap_or_default();
-        domains.extend(extra.iter().filter_map(|d| commscraft_url::dns_host(d)));
-        Self { domains, file }
+        let domains = extra
+            .iter()
+            .filter_map(|d| commscraft_url::dns_host(d))
+            .collect();
+        Self {
+            hosts,
+            domains,
+            file,
+        }
     }
 
     /// The account's file: its address in lower case, encoded one-to-one as a file name.
@@ -134,35 +162,33 @@ impl Trust {
     }
 
     pub fn trusts(&self, host: &str) -> bool {
-        self.domains
-            .iter()
-            .any(|d| commscraft_url::in_domain(host, d))
+        let Some(host) = commscraft_url::dns_host(host) else {
+            return false;
+        };
+        self.hosts.contains(&host)
+            || self
+                .domains
+                .iter()
+                .any(|d| commscraft_url::in_domain(&host, d))
     }
 
-    /// The parent domain offered for a host (sip.hoster.example → hoster.example).
-    pub fn domain_of(host: &str) -> String {
-        host.split_once('.')
-            .map(|(_, d)| d)
-            .filter(|d| d.contains('.'))
-            .unwrap_or(host)
-            .to_string()
-    }
-
-    /// Trusts a domain for this run only (another holder of the account's trust already
+    /// Trusts a server for this run only (another holder of the account's trust already
     /// remembered it).
-    pub fn allow(&mut self, domain: &str) {
-        if let Some(d) = commscraft_url::dns_host(domain) {
-            if !self.domains.contains(&d) {
-                self.domains.push(d);
+    pub fn allow(&mut self, host: &str) {
+        if let Some(h) = commscraft_url::dns_host(host) {
+            if !self.hosts.contains(&h) {
+                self.hosts.push(h);
             }
         }
     }
 
-    /// Trusts a domain from now on and remembers it in the file (mode 0600, written anew and
+    /// Trusts a server from now on and remembers it in the file (mode 0600, written anew and
     /// renamed into place, never through a symbolic link). Returns the file it was written to.
-    pub fn remember(&mut self, domain: &str) -> Option<PathBuf> {
-        let domain = commscraft_url::dns_host(domain)?;
-        self.domains.push(domain.clone());
+    pub fn remember(&mut self, host: &str) -> Option<PathBuf> {
+        let domain = commscraft_url::dns_host(host)?;
+        if !self.hosts.contains(&domain) {
+            self.hosts.push(domain.clone());
+        }
         let f = self.file.clone()?;
         if let Some(dir) = f.parent() {
             private_dir(dir).ok()?;
@@ -174,6 +200,52 @@ impl Trust {
             lines.push(domain);
         }
         let mut text = lines.join("\n");
+        text.push('\n');
+        replace_private(&f, text.as_bytes()).ok()?;
+        Some(f)
+    }
+}
+
+/// Token services the user agreed to send the account's password to (UCWA password grant,
+/// issue #350), remembered for this account in `~/.config/CommSCraft/password-grant.d/ACCOUNT`
+/// (one host per line, mode 0600, never through a symbolic link).
+pub struct GrantConsent {
+    hosts: Vec<String>,
+    file: Option<PathBuf>,
+}
+
+impl GrantConsent {
+    pub fn load(account: &str) -> Self {
+        Self::load_in(config_dir().as_deref(), account)
+    }
+
+    fn load_in(config: Option<&std::path::Path>, account: &str) -> Self {
+        let file = Trust::file_of(config, account)
+            .and_then(|f| Some(config?.join("password-grant.d").join(f.file_name()?)));
+        let hosts = file
+            .as_ref()
+            .and_then(|f| read_regular(f))
+            .map(|s| s.lines().filter_map(commscraft_url::dns_host).collect())
+            .unwrap_or_default();
+        Self { hosts, file }
+    }
+
+    /// Whether the user agreed for this token service.
+    pub fn allows(&self, host: &str) -> bool {
+        commscraft_url::dns_host(host).is_some_and(|h| self.hosts.contains(&h))
+    }
+
+    /// Remembers the user's yes for this token service.
+    pub fn remember(&mut self, host: &str) -> Option<PathBuf> {
+        let host = commscraft_url::dns_host(host)?;
+        if !self.hosts.contains(&host) {
+            self.hosts.push(host);
+        }
+        let f = self.file.clone()?;
+        if let Some(dir) = f.parent() {
+            private_dir(dir).ok()?;
+        }
+        let mut text = self.hosts.join("\n");
         text.push('\n');
         replace_private(&f, text.as_bytes()).ok()?;
         Some(f)
@@ -355,7 +427,11 @@ pub fn discover(
         d::srv_targets(user_domain, &internal, &external),
     );
     let mut out = Vec::new();
-    let named_by = format!("lyncdiscover[internal].{user_domain}");
+    // The host whose answer named the targets (after redirects), else the service asked.
+    let named_by = outcome
+        .as_ref()
+        .and_then(|o| o.answered_by.clone())
+        .unwrap_or_else(|| format!("lyncdiscover[internal].{user_domain}"));
     for t in all {
         // Only Autodiscover targets can be trusted across domains: they were named by a host of
         // the user's domain over verified TLS. Foreign DNS SRV targets are already dropped (CON-16).
@@ -410,8 +486,11 @@ mod trust_tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut a = Trust::load_in(Some(&dir), "sip:Alice@contoso.test", &[]);
         assert!(!a.trusts("sip.hoster.example"));
-        assert!(a.remember("hoster.example").is_some());
-        assert!(a.trusts("sip.hoster.example"));
+        assert!(a.remember("sip.hoster.example").is_some());
+        assert!(a.trusts("sip.hoster.example") && a.trusts("SIP.Hoster.Example"));
+        // Issue #349: the yes covers that server only, not its domain or a sibling.
+        assert!(!a.trusts("hoster.example") && !a.trusts("evil.hoster.example"));
+        assert!(!a.trusts("x.sip.hoster.example"));
         // The same account later (other spelling): still trusted.
         let again = Trust::load_in(Some(&dir), "alice@contoso.test", &[]);
         assert!(again.trusts("sip.hoster.example"));
@@ -457,7 +536,7 @@ mod trust_tests {
         assert!(meta.is_file());
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         let again = Trust::load_in(Some(&dir), "sip:alice@contoso.test", &[]);
-        assert!(again.trusts("x.two.example") && !again.trusts("evil.example"));
+        assert!(again.trusts("two.example") && !again.trusts("evil.example"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -466,10 +545,32 @@ mod trust_tests {
 mod tests {
     use super::Trust;
 
+    /// Issue #350: the consent to the password grant is per account and per token service.
     #[test]
-    fn parent_domain_of_a_host() {
-        assert_eq!(Trust::domain_of("sip.hoster.example"), "hoster.example");
-        assert_eq!(Trust::domain_of("hoster.example"), "hoster.example");
-        assert_eq!(Trust::domain_of("localhost"), "localhost");
+    fn password_grant_consent_is_per_account_and_host() {
+        use super::GrantConsent;
+        let dir = std::env::temp_dir().join(format!("commscraft-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut a = GrantConsent::load_in(Some(&dir), "sip:alice@contoso.test");
+        assert!(!a.allows("token.contoso.test"));
+        assert!(a.remember("token.contoso.test").is_some());
+        let again = GrantConsent::load_in(Some(&dir), "alice@contoso.test");
+        assert!(again.allows("TOKEN.contoso.test") && !again.allows("other.contoso.test"));
+        assert!(!GrantConsent::load_in(Some(&dir), "bob@contoso.test").allows("token.contoso.test"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #355: an oversized configuration file is not read.
+    #[test]
+    fn oversized_configuration_files_are_not_read() {
+        let dir = std::env::temp_dir().join(format!("commscraft-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("big");
+        std::fs::write(&f, "a\n".repeat(200_000)).unwrap();
+        assert!(super::read_regular(&f).is_none());
+        std::fs::write(&f, "one.example\n").unwrap();
+        assert_eq!(super::read_regular(&f).as_deref(), Some("one.example\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = Trust::load_in(None, "a@b.c", &[]);
     }
 }

@@ -141,6 +141,7 @@ fn a_foreign_server_needs_an_explicit_yes() {
         user_domain: "beispiel.invalid".into(),
         named_by: "lyncdiscover.beispiel.invalid".into(),
         from_presence: false,
+        password_grant: false,
     }));
     let mut h = harness(ui, (1280.0, 800.0));
     h.run();
@@ -164,6 +165,7 @@ fn an_exchange_address_from_presence_needs_an_explicit_yes() {
         user_domain: "beispiel.invalid".into(),
         named_by: String::new(),
         from_presence: true,
+        password_grant: false,
     }));
     let mut h = harness(ui, (1280.0, 800.0));
     h.run();

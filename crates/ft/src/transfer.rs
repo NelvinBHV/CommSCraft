@@ -37,6 +37,9 @@ pub struct Sender {
     file: FileInfo,
     /// The download request we answered `pending`: the file goes out under its ID.
     transfer: Option<u32>,
+    /// All offered octets and the end frame went out (only then is the peer's report of the
+    /// whole file a completion).
+    all_sent: bool,
     outcome: Outcome,
 }
 
@@ -45,8 +48,14 @@ impl Sender {
         Self {
             file,
             transfer: None,
+            all_sent: false,
             outcome: Outcome::Running,
         }
+    }
+
+    /// The caller sent exactly the offered octets and the end frame.
+    pub fn all_sent(&mut self) {
+        self.all_sent = true;
     }
 
     pub fn file(&self) -> &FileInfo {
@@ -95,6 +104,13 @@ impl Sender {
             Message::Progress { transfer, to, .. } => {
                 let last = self.file.size.saturating_sub(1);
                 if Some(*transfer) == self.transfer && *to >= last {
+                    if !self.all_sent {
+                        // The receiver cannot have the whole file yet (design: fail closed).
+                        self.outcome = Outcome::Failed(
+                            "the receiver reported the file before it was sent".into(),
+                        );
+                        return Vec::new();
+                    }
                     self.outcome = Outcome::Done;
                     vec![Message::Response {
                         request: *transfer,

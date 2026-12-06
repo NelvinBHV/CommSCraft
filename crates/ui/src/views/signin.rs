@@ -219,15 +219,21 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     let modal = egui::Modal::new(egui::Id::unique("trust")).show(ctx, |ui| {
         ui.set_width(480.0);
         ui.label(
-            RichText::new(t.trust_title)
-                .size(theme::text::PANEL_TITLE)
-                .family(crate::theme::bold())
-                .color(pal.ink),
+            RichText::new(if q.password_grant {
+                t.grant_title
+            } else {
+                t.trust_title
+            })
+            .size(theme::text::PANEL_TITLE)
+            .family(crate::theme::bold())
+            .color(pal.ink),
         );
         ui.add_space(6.0);
         ui.add(
             egui::Label::new(
-                RichText::new(if q.from_presence {
+                RichText::new(if q.password_grant {
+                    t.grant_body(&q.host)
+                } else if q.from_presence {
                     t.trust_body_presence(&q.host, &q.user_domain, &q.domain)
                 } else {
                     t.trust_body(&q.host, &q.user_domain, &q.named_by, &q.domain)
@@ -238,10 +244,20 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         );
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if widgets::secondary(ui, t.trust_no, true, pal).clicked() {
+            let no = if q.password_grant {
+                t.grant_no
+            } else {
+                t.trust_no
+            };
+            if widgets::secondary(ui, no, true, pal).clicked() {
                 answer = Some(false);
             }
-            if widgets::primary(ui, &t.trust_yes(&q.domain), true, pal).clicked() {
+            let yes = if q.password_grant {
+                t.grant_yes.to_string()
+            } else {
+                t.trust_yes(&q.domain)
+            };
+            if widgets::primary(ui, &yes, true, pal).clicked() {
                 answer = Some(true);
             }
         });

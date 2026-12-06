@@ -91,6 +91,9 @@ pub struct Outcome {
     /// In the order to try: the access point for the reported location first.
     pub targets: Vec<SipTarget>,
     pub links: Vec<WebLink>,
+    /// The host whose answer named the access points, after all redirects (shown when the
+    /// user is asked to trust a target outside the SIP domain).
+    pub answered_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,6 +328,12 @@ impl Autodiscover {
         }
         let mut out = Outcome {
             access_location: access,
+            // The last URL fetched is the one whose answer this is.
+            answered_by: self
+                .visited
+                .last()
+                .and_then(|u| parse_https(u))
+                .map(|u| u.host),
             ..Outcome::default()
         };
         let order: &[&str] = match access {

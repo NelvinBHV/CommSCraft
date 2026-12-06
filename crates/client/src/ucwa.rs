@@ -14,7 +14,8 @@
 //! logged; answers and photos are bounded; only JPEG and PNG are taken. The password grant is
 //! used only when the token service offers it, only over the checked TLS connection to that
 //! allowed host, built by the caller in a wiped buffer (the password stays with the sign-in) and
-//! never logged.
+//! never logged; the caller asks the user before the password goes to a token service for the
+//! first time (issue #350: never a silent fallback from the Windows grant).
 
 use crate::directory::HttpNtlm;
 use crate::setup::Trust;
@@ -33,9 +34,11 @@ pub const DEFAULT_PHOTO_SIDE: u32 = 48;
 /// Most photo links remembered (design).
 const MAX_LINKS: usize = 20_000;
 
-/// Builds the body of a password grant (`commscraft_ucwa::password_token_request` with the
-/// sign-in's credentials); an error without a password (a Kerberos sign-in).
-pub type PasswordGrant<'a> = dyn FnMut() -> Result<zeroize::Zeroizing<String>, String> + 'a;
+/// Builds the body of a password grant for the token service on the given host
+/// (`commscraft_ucwa::password_token_request` with the sign-in's credentials) once the user
+/// agreed to send the password there; an error without a password (a Kerberos sign-in) or
+/// without the user's consent.
+pub type PasswordGrant<'a> = dyn FnMut(&str) -> Result<zeroize::Zeroizing<String>, String> + 'a;
 
 /// The body of a password grant from the sign-in's credentials (UW-12); see
 /// [`commscraft_ucwa::password_token_request`].
@@ -67,6 +70,19 @@ impl std::fmt::Debug for Session {
 
 fn allowed(host: &str, user_domain: &str, trust: &Trust) -> bool {
     commscraft_url::in_domain(host, user_domain) || trust.trusts(host)
+}
+
+/// The UCWA services the token may be shown to (issue #351): the host whose User resource
+/// issued it first, then other hosts of the user's own SIP domain; a server outside the domain
+/// that the user trusted gets the token only when it is that issuing host.
+fn token_services(services: Vec<HttpsUrl>, issuer: &str, user_domain: &str) -> Vec<HttpsUrl> {
+    let same = |h: &str| h.eq_ignore_ascii_case(issuer);
+    let (mut first, rest): (Vec<_>, Vec<_>) = services.into_iter().partition(|s| same(&s.host));
+    first.extend(
+        rest.into_iter()
+            .filter(|s| commscraft_url::in_domain(&s.host, user_domain)),
+    );
+    first
 }
 
 fn text(e: u::Error) -> String {
@@ -149,9 +165,9 @@ impl Session {
             // UW-12: the password grant where Windows authentication does not get through.
             Err(e) if challenge.offers_password() => {
                 log(&format!(
-                    "  UCWA: Windows grant failed ({e}); password grant"
+                    "  UCWA: Windows grant failed ({e}); password grant if the user agrees"
                 ));
-                let body = grant()?;
+                let body = grant(&url.host)?;
                 let r = commscraft_net::http::post(
                     tls,
                     url,
@@ -247,6 +263,7 @@ impl Session {
                         .into_iter()
                         .filter(|l| allowed(&l.host, &user_domain, trust))
                         .collect();
+                    let usable = token_services(usable, &oauth.host, &user_domain);
                     if usable.is_empty() {
                         return Err("the User resource names no usable UCWA service".into());
                     }
@@ -322,7 +339,8 @@ impl Session {
                 body.as_bytes(),
                 user_agent,
                 TIMEOUT,
-                &mut |_, _| Ok(token.authorization().to_string()),
+                // Moved out of the wiped buffer, not copied (issue #354).
+                &mut |_, _| Ok(std::mem::take(&mut *token.authorization())),
             ) {
                 Ok(r) if r.status == 201 || r.status == 200 => {
                     created_on = Some((service, r));
@@ -560,7 +578,33 @@ fn bearer_get(
         user_agent,
         TIMEOUT,
         limit,
-        &mut |_, _| Ok(token.authorization().to_string()),
+        // Moved out of the wiped buffer, not copied (issue #354).
+        &mut |_, _| Ok(std::mem::take(&mut *token.authorization())),
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #351: the token goes to the issuing host first, to other hosts of the own domain
+    /// after it, never to another trusted host outside the domain.
+    #[test]
+    fn the_token_stays_with_its_issuer_and_the_own_domain() {
+        let url = |h: &str| {
+            commscraft_url::parse_https(&format!("https://{h}/ucwa/oauth/v1/applications")).unwrap()
+        };
+        let got = token_services(
+            vec![
+                url("pool2.contoso.com"),
+                url("other.hoster.example"),
+                url("webext.hoster.example"),
+            ],
+            "webext.hoster.example",
+            "contoso.com",
+        );
+        let hosts: Vec<&str> = got.iter().map(|u| u.host.as_str()).collect();
+        assert_eq!(hosts, ["webext.hoster.example", "pool2.contoso.com"]);
+    }
 }

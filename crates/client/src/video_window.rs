@@ -465,14 +465,9 @@ fn syscall_programs(profile: Profile, learn: bool) -> Result<Vec<seccompiler::Bp
 const LEARN: &str = commscraft_seccomp::LEARN;
 
 /// Applies [`syscall_programs`] to every thread of this process, for good; the learning mode
-/// when the client's environment asked for it ([`LEARN`]).
+/// only in a debug build whose environment asked for it ([`LEARN`], issue #361).
 pub fn syscall_filter(profile: Profile) -> Result<(), String> {
-    let learn = std::env::var(LEARN).is_ok_and(|v| v.trim() == "1");
-    if learn {
-        eprintln!(
-            "system call filter: learning mode ({LEARN}), other calls are logged by the kernel"
-        );
-    }
+    let learn = commscraft_seccomp::learning();
     for program in syscall_programs(profile, learn)? {
         seccompiler::apply_filter_all_threads(&program).map_err(|e| e.to_string())?;
     }

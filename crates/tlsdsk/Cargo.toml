@@ -21,6 +21,8 @@ hmac.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 zeroize.workspace = true
+# Only the open flag O_NOFOLLOW (no unsafe code).
+libc = "0.2"
 
 [lints]
 workspace = true

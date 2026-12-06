@@ -153,18 +153,29 @@ impl Identity {
         der::certificate_facts(&self.certificate).map(|c| c.not_after.saturating_sub(now()))
     }
 
-    /// Writes certificate and key to `dir` (issue #211): the directory must be a real directory
-    /// (not a symbolic link) and is set to 0700; each file is written to a new temporary file
-    /// (created exclusively, 0600, so no existing file or link is followed), synced and then
-    /// renamed over the old one – an interrupted write leaves the old pair, never a cut one.
+    /// Writes certificate and key to `dir` as one file (issues #211, #360): the directory must
+    /// be a real directory (not a symbolic link) and is set to 0700; the pair is written to a
+    /// new temporary file (created exclusively, 0600, so no existing file or link is followed),
+    /// synced and renamed over the old one in one step – an interrupted update leaves the old
+    /// pair, never a cut one or a certificate with another key. The files of the earlier
+    /// two-file layout are removed afterwards.
     pub fn store(&self, dir: &Path) -> Result<(), Error> {
         let storage = |e: std::io::Error| Error::Storage(e.to_string());
         private_dir(dir).map_err(storage)?;
-        for (name, data) in [
-            ("certificate.der", &self.certificate[..]),
-            ("key.pk8", &self.key_pkcs8[..]),
-        ] {
-            replace_private(dir, name, data).map_err(storage)?;
+        let length = u32::try_from(self.certificate.len())
+            .map_err(|_| Error::Storage("certificate too large".into()))?;
+        let mut pair = Zeroizing::new(Vec::with_capacity(
+            4 + self.certificate.len() + self.key_pkcs8.len(),
+        ));
+        pair.extend_from_slice(&length.to_be_bytes());
+        pair.extend_from_slice(&self.certificate);
+        pair.extend_from_slice(&self.key_pkcs8);
+        replace_private(dir, IDENTITY_FILE, &pair).map_err(storage)?;
+        for old in LEGACY_FILES {
+            match std::fs::remove_file(dir.join(old)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(storage(e)),
+                _ => {}
+            }
         }
         // The renames themselves are durable once the directory is synced.
         std::fs::File::open(dir)
@@ -173,10 +184,22 @@ impl Identity {
     }
 
     /// The stored identity, if it is still valid (at least `margin` seconds) and the key fits.
-    /// Only private regular files are read (no symbolic link, nothing readable by others).
+    /// Only private regular files are read (no symbolic link, nothing readable by others); the
+    /// two-file layout of earlier versions is still read.
     pub fn load(dir: &Path, margin: u64) -> Option<Identity> {
-        let certificate = read_private(&dir.join("certificate.der"))?;
-        let key_pkcs8 = Zeroizing::new(read_private(&dir.join("key.pk8"))?);
+        let (certificate, key_pkcs8) = match read_private(&dir.join(IDENTITY_FILE)) {
+            Some(pair) => {
+                let pair = Zeroizing::new(pair);
+                let (length, rest) = pair.split_first_chunk::<4>()?;
+                let (c, k) =
+                    rest.split_at_checked(usize::try_from(u32::from_be_bytes(*length)).ok()?)?;
+                (c.to_vec(), Zeroizing::new(k.to_vec()))
+            }
+            None => (
+                read_private(&dir.join("certificate.der"))?,
+                Zeroizing::new(read_private(&dir.join("key.pk8"))?),
+            ),
+        };
         let c = der::certificate_facts(&certificate)?;
         let pair = ring::rsa::KeyPair::from_pkcs8(&key_pkcs8).ok()?;
         let fits = der::rsa_public_key_of(&c.public_key_info)
@@ -251,13 +274,33 @@ fn replace_private(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// A regular file that only its owner can read (0600 or stricter), not through a symbolic link.
+/// The file holding the certificate and the key together.
+const IDENTITY_FILE: &str = "identity.bin";
+/// The two files of earlier versions (certificate, key), read when the pair file is missing.
+const LEGACY_FILES: [&str; 2] = ["certificate.der", "key.pk8"];
+/// The largest identity file read (design: a certificate and an RSA key take a few KiB).
+const MAX_IDENTITY_FILE: u64 = 64 * 1024;
+
+/// A regular file that only its owner can read (0600 or stricter), not through a symbolic link
+/// and at most `MAX_IDENTITY_FILE` octets (issue #355): opened with `O_NOFOLLOW` and checked on
+/// the opened file, so the checked object is the one read.
 fn read_private(path: &Path) -> Option<Vec<u8>> {
-    use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    (meta.is_file() && meta.permissions().mode() & 0o077 == 0)
-        .then(|| std::fs::read(path).ok())
-        .flatten()
+    use std::io::Read;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 || meta.len() > MAX_IDENTITY_FILE {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(MAX_IDENTITY_FILE + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    (data.len() as u64 <= MAX_IDENTITY_FILE).then_some(data)
 }
 
 /// The registrar's TLS-DSK provider: the stored identity of the account, the trust anchors of

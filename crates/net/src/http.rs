@@ -619,16 +619,48 @@ fn with_auth_on(
     let mut challenge: Option<String> = None;
     for _ in 0..3 {
         let cert = conn.server_certificate();
-        let auth = authorize(challenge.as_deref(), cert.as_deref())?;
+        // The credential is taken over without a copy and wiped when dropped, and so is the
+        // request head that carries it: it is sized up front so it never moves (issue #354).
+        let auth = zeroize::Zeroizing::new(authorize(challenge.as_deref(), cert.as_deref())?);
         if !safe(&auth) {
             return Err(bad("unsafe authorization value"));
         }
-        let mut req = format!("{method} {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {user_agent}\r\nConnection: keep-alive\r\nAuthorization: {auth}\r\n", url.path);
+        let size = 128
+            + method.len()
+            + url.path.len()
+            + host.len()
+            + user_agent.len()
+            + auth.len()
+            + extra_headers
+                .iter()
+                .map(|(k, v)| k.len() + v.len() + 4)
+                .sum::<usize>();
+        let mut req = zeroize::Zeroizing::new(String::with_capacity(size));
+        for part in [
+            method,
+            " ",
+            url.path.as_str(),
+            " HTTP/1.1\r\nHost: ",
+            host.as_str(),
+            "\r\nUser-Agent: ",
+            user_agent,
+            "\r\nConnection: keep-alive\r\nAuthorization: ",
+            auth.as_str(),
+            "\r\n",
+        ] {
+            req.push_str(part);
+        }
         for (k, v) in extra_headers {
-            req.push_str(&format!("{k}: {v}\r\n"));
+            for part in [*k, ": ", *v, "\r\n"] {
+                req.push_str(part);
+            }
         }
         match body {
-            Some(b) => req.push_str(&format!("Content-Length: {}\r\n\r\n", b.len())),
+            Some(b) => {
+                req.push_str("Content-Length: ");
+                req.push_str(&b.len().to_string());
+                req.push_str("\r\n\r\n");
+            }
             None => req.push_str("\r\n"),
         }
         conn.tls.write_all(req.as_bytes()).map_err(NetError::Io)?;

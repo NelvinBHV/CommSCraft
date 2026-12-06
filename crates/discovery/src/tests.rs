@@ -116,6 +116,8 @@ fn example_flow_through_root_and_domain() {
         panic!()
     };
     assert_eq!(o.access_location, Some(AccessLocation::Internal));
+    // The host that answered after the redirect to the Domain resource.
+    assert_eq!(o.answered_by.as_deref(), Some("contoso.com"));
     let hosts: Vec<(&str, u16)> = o
         .targets
         .iter()
@@ -315,6 +317,7 @@ fn dns_targets_in_order_with_fallbacks() {
     );
     let ad_outcome = Outcome {
         access_location: None,
+        answered_by: None,
         targets: vec![SipTarget {
             host: "pool1.contoso.com".into(),
             port: 5061,
