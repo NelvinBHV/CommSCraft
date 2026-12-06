@@ -95,6 +95,15 @@ pub fn sort_key(name: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Group names sort character by character: an organisation's unit names nest
+    /// ("LA1" holds "LA11"), so "LA11" follows "LA1" and comes before "LA2".
+    #[test]
+    fn group_names_sort_character_by_character() {
+        let mut v = vec!["LA2", "LA11", "LA", "LA1", "lä15", "TX5", "TX"];
+        v.sort_by_key(|n| sort_key(n));
+        assert_eq!(v, ["LA", "LA1", "LA11", "lä15", "LA2", "TX", "TX5"]);
+    }
+
     #[test]
     fn dates_and_clock() {
         // 2026-11-16 08:42:00 UTC

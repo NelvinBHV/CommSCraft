@@ -644,6 +644,11 @@ pub struct Call {
     /// The conference this call belongs to.
     pub conference: Option<ConvKey>,
     pub demo: bool,
+    /// Whom an incoming call was meant for when it reached us through team or delegate ringing
+    /// or a forwarding (RE-72).
+    pub meant_for: Option<String>,
+    /// The caller is a delegate calling on behalf of this person (AE-38).
+    pub acting_for: Option<String>,
 }
 
 /// How a running call's network is doing (MCE-03, measured locally from RTP/RTCP).
@@ -1087,6 +1092,8 @@ pub enum AppEvent {
         state: VideoState,
     },
     Meetings(Vec<Meeting>),
+    /// The own static meeting, or none scheduled yet.
+    StaticMeeting(Option<Meeting>),
     /// This call is the audio of the meeting of a group conversation (session ID).
     /// Someone shares in the meeting of a group conversation (their name), or nobody does.
     ConferenceSharing {
@@ -1168,6 +1175,14 @@ pub enum AppEvent {
     Delegators(Vec<(String, String)>),
     /// The call forwarding in effect on the server (also when another client set it).
     Forwarding(CallForwarding),
+    /// The user's delegates (the whole list).
+    Delegates(Vec<String>),
+    /// For whom an incoming call is (see [`Call::meant_for`], [`Call::acting_for`]).
+    CallFor {
+        id: u32,
+        meant_for: Option<String>,
+        acting_for: Option<String>,
+    },
     /// The users with a set privacy relationship (addresses as `user@domain`).
     Relationships(Vec<(Relation, Vec<String>)>),
     /// The members of a distribution group, or why there are none.
@@ -1286,6 +1301,9 @@ pub struct Subscriber {
 /// Members of a distribution group kept at most.
 pub const MAX_DG_MEMBERS: usize = 1000;
 
+/// Most members of the team call group shown or edited (the engine's routing list bound).
+pub const MAX_ROUTING_LIST: usize = 16;
+
 /// Photos kept at most.
 pub const MAX_PHOTOS: usize = 2000;
 
@@ -1302,6 +1320,13 @@ pub struct CallForwarding {
     pub simultaneous_ring: Option<String>,
     /// The rules apply only within the working hours of the own Exchange calendar.
     pub work_hours: bool,
+    /// The team call group (contacts) and whether it rings after `user_seconds` (RE-71).
+    pub team: Vec<String>,
+    pub team_ring: bool,
+    /// The delegates ring after `user_seconds`; `skip_primary`: only the delegates ring.
+    pub delegate_ring: bool,
+    pub skip_primary: bool,
+    pub user_seconds: Option<u32>,
 }
 
 /// Everything the interface shows.
@@ -1331,6 +1356,9 @@ pub struct AppState {
     pub captions: BTreeMap<u32, Result<VecDeque<String>, String>>,
     pub call_history: VecDeque<CallRecord>,
     pub meetings: Vec<Meeting>,
+    /// The own static meeting ("my meeting room", [MS-CONFPRO] static conferences): one per
+    /// user, the same link every time; `None` while none is known.
+    pub static_meeting: Option<Meeting>,
     pub invitations: Vec<Invitation>,
     pub notices: VecDeque<Notice>,
     /// A trust question waiting for the user's answer.
@@ -1358,6 +1386,8 @@ pub struct AppState {
     pub delegators: Vec<Contact>,
     /// The call forwarding as the server keeps it (`None`: not known yet).
     pub forwarding: Option<CallForwarding>,
+    /// The user's delegates as the server keeps them (PR-21).
+    pub delegates: Vec<String>,
     /// The set privacy relationships by address (`user@domain`, lower case; bounded).
     pub relations: BTreeMap<String, Relation>,
     /// The user's appointments from Exchange (`None`: not loaded or switched off by the server).
@@ -1400,6 +1430,7 @@ impl Default for AppState {
             transcripts: BTreeMap::new(),
             call_history: VecDeque::new(),
             meetings: Vec::new(),
+            static_meeting: None,
             invitations: Vec::new(),
             notices: VecDeque::new(),
             trust_question: None,
@@ -1414,6 +1445,7 @@ impl Default for AppState {
             subscribers: Vec::new(),
             delegators: Vec::new(),
             forwarding: None,
+            delegates: Vec::new(),
             relations: BTreeMap::new(),
             quality_rating: false,
             mic_level: None,
@@ -1495,8 +1527,17 @@ impl AppState {
             return self.me.name.clone();
         }
         let bare = uri.strip_prefix("sip:").unwrap_or(uri);
+        // The people whose calls the user manages are named by their subscription (PR-53).
+        let delegator = || {
+            self.delegators
+                .iter()
+                .find(|d| d.uri.eq_ignore_ascii_case(uri))
+                .map(|d| d.display_name().to_string())
+                .filter(|n| n != bare)
+        };
         match self.contacts.get(uri).map(Contact::display_name) {
             Some(n) if n != bare && n != uri => n.to_string(),
+            _ if delegator().is_some() => delegator().unwrap_or_default(),
             _ => self
                 .known_names
                 .get(&uri.to_ascii_lowercase())
@@ -2211,6 +2252,8 @@ impl AppState {
                     started: at,
                     conference: None,
                     demo: false,
+                    meant_for: None,
+                    acting_for: None,
                 });
             }
             AppEvent::CallKind { id, kind } => {
@@ -2354,10 +2397,23 @@ impl AppState {
                     })
                     .collect();
             }
+            AppEvent::StaticMeeting(m) => {
+                self.static_meeting = m.map(|m| Meeting {
+                    subject: label(&m.subject),
+                    focus: label(&m.focus),
+                    conference_id: label(&m.conference_id),
+                    join_url: m
+                        .join_url
+                        .filter(|u| u.starts_with("https://") && u.len() <= 2048)
+                        .map(|u| label(&u)),
+                    ..m
+                });
+            }
             AppEvent::MeetingDetails(m) => {
                 if let Some(e) = self
                     .meetings
                     .iter_mut()
+                    .chain(self.static_meeting.as_mut())
                     .find(|e| e.conference_id == m.conference_id)
                 {
                     if !m.subject.trim().is_empty() {
@@ -2623,8 +2679,32 @@ impl AppState {
                     forward_to: f.forward_to.map(|t| label(&t)),
                     simultaneous_ring: f.simultaneous_ring.map(|t| label(&t)),
                     ring_seconds: f.ring_seconds.map(|s| s.min(1200)),
+                    user_seconds: f.user_seconds.map(|s| s.min(1200)),
+                    team: f
+                        .team
+                        .iter()
+                        .take(MAX_ROUTING_LIST)
+                        .map(|t| label(t))
+                        .collect(),
                     ..f
                 });
+            }
+            AppEvent::Delegates(list) => {
+                self.delegates = list
+                    .iter()
+                    .take(MAX_ROUTING_LIST * 2)
+                    .map(|d| label(d))
+                    .collect();
+            }
+            AppEvent::CallFor {
+                id,
+                meant_for,
+                acting_for,
+            } => {
+                if let Some(c) = self.calls.iter_mut().find(|c| c.id == id) {
+                    c.meant_for = meant_for.map(|m| label(&m));
+                    c.acting_for = acting_for.map(|a| label(&a));
+                }
             }
             AppEvent::Delegators(list) => {
                 let old = std::mem::take(&mut self.delegators);

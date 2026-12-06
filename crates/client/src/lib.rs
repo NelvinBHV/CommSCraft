@@ -12,6 +12,7 @@ pub mod calls;
 pub mod captions;
 pub mod cues;
 pub mod directory;
+pub mod dl_cache;
 pub mod exchange;
 pub mod file_call;
 pub mod infer;

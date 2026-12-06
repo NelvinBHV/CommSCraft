@@ -2597,6 +2597,15 @@ fn notifications(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                         };
                         ui.label(RichText::new(&name).family(theme::bold()).color(pal.ink));
                         ui.label(RichText::new(what).color(pal.muted));
+                        // RE-72 / AE-38: meant for someone else, or a delegate calling for
+                        // someone.
+                        if let Some(a) = &c.acting_for {
+                            let text = format!("{} {}", t.call_acting_for, app.state.name_of(a));
+                            ui.label(RichText::new(text).color(pal.muted));
+                        } else if let Some(m) = &c.meant_for {
+                            let text = format!("{} {}", t.call_meant_for, app.state.name_of(m));
+                            ui.label(RichText::new(text).color(pal.muted));
+                        }
                         incoming_buttons(app, ui, pal, c);
                         ui.separator();
                     }

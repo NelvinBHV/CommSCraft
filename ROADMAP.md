@@ -2,7 +2,7 @@
 
 **Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (desktop call forwarding)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (team call group, delegates, calls on behalf, my meeting room, kept distribution groups)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -16,11 +16,11 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | --- | --- | --- |
 | Client functions identified | **52** | measured (analysis) |
 | Evidence status | **B 24 · B\* 17 · T 9 · N 2** | measured (analysis, see legend) |
-| Implementation status of the 52 functions | **41** as a whole, **2** in parts, **0** not started, 9 not planned/not a goal/deferred (telephony with phone numbers is no goal); parity **97 %** | measured ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
+| Implementation status of the 52 functions | **42** as a whole, **1** in parts, **0** not started, 9 not planned/not a goal/deferred (telephony with phone numbers is no goal); parity **98 %** | measured ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **934 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **940 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,8 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-06 | *My meeting room* in the desktop client's meetings tab: the own static meeting ([MS-CONFPRO] static conferences) is created once and then joined, its link copied – always the same link; the engine reports the static meeting as its own event. Groups in the contact list sort character by character after *Favorites* and *Other contacts* (unit names nest: "LA1", "LA11", "LA2"). Distribution groups show the members kept from the last expansion at once while the current list is asked for (kept privately in the cache folder, at most 200 groups per account), and the address book web service that answered last is asked first – outside the company network the internal address cannot be reached (inference: the Windows client appears to keep the members too, it shows them at once). |
+| 2026-12-06 | Team call group and delegates in the desktop client: *Options › Call forwarding* keeps the team call group (contacts) and the delegates (changed on the server at once) and chooses who else rings after how many seconds – the team or the delegates, or only the delegates ([MS-SIPRE] §3.9.5.1.2). The people whose calls the user manages get *Call on behalf of …* in their menu (P-Session-On-Behalf-Of); an incoming call says whom it was meant for, or for whom a delegate calls. Row 34 of the feature matrix is done. |
 | 2026-12-06 | Call forwarding in the desktop client (*Options › Call forwarding*, after the video device as in the Windows client): forward at once or when unanswered after a ringing time, ring a contact at the same time, and only during the working hours of the Exchange calendar (`work_hours`, [MS-SIPRE] §3.9.5.1.2) – to Skype for Business contacts only, picked from the contact list, never phone numbers. The settings follow the server (also when another client changed them); an account without rules shows "off". CLI: `/forward workhours on|off`. |
 | 2026-12-06 | The desktop client closes its gaps to the engine: it follows a transfer to a person of the own SIP domain (others are declined, as in the CLI), publishes the own calendar state, meeting and out-of-office note from Exchange (free/busy, the meeting going on now, working hours; the server's calendar policy applies), tells the A/V MCU when it mutes itself in a meeting, and sends the quality report after every call. A web service that the own sign-in server names in its provisioning (address book, search, distribution lists) on a host outside the SIP domain is no longer silently left off: the user is asked once with exactly that host, and after a yes the address book, the search and the expansion of distribution lists use it (the decision is remembered for the account). In the feature matrix hold and music on hold count as done (no telephony); the remaining parts of rows 21, 24 and 32 (multiplexed TURN, SSRTP sending, PSTN failover) are not implemented by the owner's choice – parity 97 %. |
 | 2026-12-06 | Version 1.0.0 (the owner's choice, at 93 % parity); from now on semantic versioning, the parity is still measured and named in the release notes. An incoming chat of the same person lands in the existing 1:1 conversation also when its old session never ended (the other client vanished); late messages of the old session still show there. The README lists the facts in tables, without prose. |

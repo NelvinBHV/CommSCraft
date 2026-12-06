@@ -79,6 +79,8 @@ pub enum ToWorker {
         focus: String,
     },
     RefreshMeetings,
+    /// Schedule the own static meeting ([MS-CONFPRO] addConference static="true").
+    CreateStaticMeeting,
     CallUser {
         peer: String,
     },
@@ -183,8 +185,18 @@ pub enum ToWorker {
     },
     /// Back to the automatic state.
     ResetStatus,
-    /// Set the call forwarding; team and delegate ringing stay as they are.
+    /// Set the call forwarding, the team call group and who else rings.
     SetForwarding(commscraft_ui::model::CallForwarding),
+    /// Add or remove a delegate (PR-21).
+    SetDelegate {
+        uri: String,
+        add: bool,
+    },
+    /// Call `peer` as the delegate of `boss` (AE-38).
+    CallOnBehalf {
+        peer: String,
+        boss: String,
+    },
     /// The user's answer to the trust question shown last (issues #313, #314).
     AnswerTrust(bool),
     /// Join a meeting by its https link.
@@ -742,6 +754,10 @@ struct Session {
     pending_in: BTreeMap<u32, u32>,
     /// The routing rules the server keeps (the base for a change from the options).
     routing: commscraft_presence::Forwarding,
+    /// The user's delegates as the server keeps them (PR-21).
+    delegate_list: Vec<String>,
+    /// A call on someone's behalf waiting for its media (media ID → peer, boss; AE-38).
+    pending_on_behalf: BTreeMap<u32, (String, String)>,
     /// A transfer we follow (media ID → the transferred call and the target).
     pending_transfer: BTreeMap<u32, (u32, String)>,
     /// Media of ended calls whose figures are still to come (media ID → call), for the quality
@@ -1456,6 +1472,8 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         pending_in: BTreeMap::new(),
         pending_transfer: BTreeMap::new(),
         routing: commscraft_presence::Forwarding::default(),
+        delegate_list: Vec::new(),
+        pending_on_behalf: BTreeMap::new(),
         ended_media: BTreeMap::new(),
         early_in: BTreeMap::new(),
         early_ready: BTreeMap::new(),
@@ -2815,6 +2833,15 @@ impl Session {
         let t = now();
         match c {
             ToWorker::ResetStatus => self.engine.command(C::ResetStatus, t),
+            ToWorker::SetDelegate { uri, add } if uri.starts_with("sip:") => {
+                self.engine.command(C::SetDelegate { uri, add }, t)
+            }
+            ToWorker::SetDelegate { .. } => Vec::new(),
+            ToWorker::CallOnBehalf { peer, boss } => {
+                let id = self.spawn_media(Some(&peer), None);
+                self.pending_on_behalf.insert(id, (peer, boss));
+                Vec::new()
+            }
             ToWorker::SetForwarding(f) => {
                 // RE-50/RE-51: only SIP addresses (contacts), no phone numbers; the rest of
                 // the server's rules (team, delegates) is kept.
@@ -2826,6 +2853,25 @@ impl Session {
                 next.simultaneous_ring = sip(f.simultaneous_ring);
                 next.work_hours = f.work_hours;
                 next.e911_active = false;
+                // RE-71: the team call group from the contacts; the delegates ringing uses the
+                // delegate list the server keeps (PR-21).
+                next.team = f
+                    .team
+                    .into_iter()
+                    .filter(|m| m.starts_with("sip:"))
+                    .take(commscraft_presence::MAX_ROUTING_TARGETS)
+                    .collect();
+                next.team_ring = f.team_ring && !next.team.is_empty();
+                next.delegates = self
+                    .delegate_list
+                    .iter()
+                    .take(commscraft_presence::MAX_ROUTING_TARGETS)
+                    .cloned()
+                    .collect();
+                next.delegate_ring =
+                    f.delegate_ring && !next.team_ring && !next.delegates.is_empty();
+                next.skip_primary = f.skip_primary && next.delegate_ring;
+                next.user_seconds = f.user_seconds.map(|s| s.min(1200));
                 match next.preamble() {
                     Ok(_) => self.engine.command(C::SetForwarding(next), t),
                     Err(e) => {
@@ -3125,13 +3171,21 @@ impl Session {
             }
             ToWorker::RefreshMeetings => {
                 self.calendar_next = None;
-                self.engine.command(
+                let mut o = self.engine.command(
                     C::ListMeetings {
                         static_meetings: false,
                     },
                     t,
-                )
+                );
+                o.extend(self.engine.command(
+                    C::ListMeetings {
+                        static_meetings: true,
+                    },
+                    t,
+                ));
+                o
             }
+            ToWorker::CreateStaticMeeting => self.engine.command(C::ScheduleStaticMeeting, t),
             ToWorker::ViewMeetingScreen { session } => {
                 if self.v.sharing.contains(&session) && !self.v.screen_source.contains_key(&session)
                 {
@@ -3738,6 +3792,31 @@ impl Session {
                         at: t,
                     });
                     self.engine.command(C::Call { to, local, policy }, t)
+                } else if let Some((to, boss)) = self.pending_on_behalf.remove(&id) {
+                    // AE-38: as the boss's delegate (P-Session-On-Behalf-Of: the engine).
+                    let call = self.engine.next_call_id();
+                    self.media_of_call.insert(call, id);
+                    self.outgoing.insert(call);
+                    out.event(AppEvent::CallStarted {
+                        id: call,
+                        peer: to.clone(),
+                        incoming: false,
+                        at: t,
+                    });
+                    out.event(AppEvent::CallFor {
+                        id: call,
+                        meant_for: None,
+                        acting_for: Some(boss.clone()),
+                    });
+                    self.engine.command(
+                        C::CallOnBehalf {
+                            to,
+                            boss,
+                            local,
+                            policy,
+                        },
+                        t,
+                    )
                 } else if let Some((old, to)) = self.pending_transfer.remove(&id) {
                     // The call the transfer asked for (Referred-By, Replaces: the engine).
                     let call = self.engine.next_call_id();
@@ -3837,6 +3916,7 @@ impl Session {
                             return self.engine.command(C::DeclineTransfer { call: old }, t);
                         }
                         self.pending_out.remove(&id);
+                        self.pending_on_behalf.remove(&id);
                         self.pending_in.remove(&id);
                         self.early_in.remove(&id);
                         self.pending_conf.remove(&id);
@@ -4686,10 +4766,22 @@ impl Session {
                 }
                 more.extend(self.engine.command(
                     C::ListMeetings {
-                        static_meetings: false,
+                        static_meetings: m.static_meeting,
                     },
                     now(),
                 ));
+            }
+            // The own static meeting; its details bring the link.
+            E::StaticMeeting(m) => {
+                if let Some(m) = &m {
+                    more.extend(self.engine.command(
+                        C::ShowMeeting {
+                            conference_id: m.conference_id.clone(),
+                        },
+                        now(),
+                    ));
+                }
+                out.event(AppEvent::StaticMeeting(m.as_deref().and_then(meeting_of)))
             }
             // Only the dial-in numbers were read from it (no telephony).
             E::ConferencingCapabilities(_) => {}
@@ -4776,6 +4868,16 @@ impl Session {
                     incoming: true,
                     at: t,
                 });
+                // RE-72 / AE-38: meant for someone else, or a delegate calling for someone.
+                if let Some(c) = self.engine.caller(call) {
+                    if c.acting_for.is_some() || c.on_behalf_of.is_some() {
+                        out.event(AppEvent::CallFor {
+                            id: call,
+                            meant_for: c.on_behalf_of.clone(),
+                            acting_for: c.acting_for.clone(),
+                        });
+                    }
+                }
                 if self.engine.incoming_video(call) {
                     out.event(AppEvent::CallOffersVideo { id: call });
                 } else {
@@ -4989,6 +5091,10 @@ impl Session {
                 out.event(AppEvent::Relationships(list));
             }
             E::Delegators(list) => out.event(AppEvent::Delegators(list)),
+            E::Delegates(list) => {
+                self.delegate_list = list.clone();
+                out.event(AppEvent::Delegates(list));
+            }
             E::Forwarding(f) => {
                 out.event(AppEvent::Forwarding(commscraft_ui::model::CallForwarding {
                     forward_to: f.forward_to.clone(),
@@ -4996,6 +5102,11 @@ impl Session {
                     ring_seconds: f.ring_seconds,
                     simultaneous_ring: f.simultaneous_ring.clone(),
                     work_hours: f.work_hours,
+                    team: f.team.clone(),
+                    team_ring: f.team_ring,
+                    delegate_ring: f.delegate_ring,
+                    skip_primary: f.skip_primary,
+                    user_seconds: f.user_seconds,
                 }));
                 self.routing = f;
             }

@@ -847,26 +847,27 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             if !others.is_empty() {
                 out.push((t.other_contacts.to_string(), others));
             }
-            // The groups in the server's order with the distribution groups at their places
-            // (I-26), those the server did not order alphabetically after them.
+            // The owner's rule: favorites and other contacts stay on top, all other groups follow
+            // alphabetically – the distribution groups by their names among them (case and
+            // accents do not decide, as for contacts). Character by character: unit names nest
+            // ("LA1" holds "LA11"), so "LA11" follows "LA1".
             let mut named: Vec<(String, Vec<Contact>)> = by_group.into_iter().collect();
             for g in &app.state.distribution {
                 named.push((format!("{DIST}{}", g.email), Vec::new()));
             }
-            let at = |n: &str| {
-                let key = n
-                    .strip_prefix(DIST)
-                    .map_or_else(|| n.to_string(), |e| format!("dg:{e}"));
-                app.state
-                    .group_order
+            let shown = |n: &str| match n.strip_prefix(DIST) {
+                Some(email) => app
+                    .state
+                    .distribution
                     .iter()
-                    .position(|k| k.eq_ignore_ascii_case(&key))
-                    .unwrap_or(usize::MAX)
+                    .find(|g| g.email == email)
+                    .map_or_else(|| email.to_string(), |g| g.name.clone()),
+                None => n.to_string(),
             };
             named.sort_by(|(a, _), (b, _)| {
-                at(a)
-                    .cmp(&at(b))
-                    .then_with(|| crate::format::sort_key(a).cmp(&crate::format::sort_key(b)))
+                crate::format::sort_key(&shown(a))
+                    .cmp(&crate::format::sort_key(&shown(b)))
+                    .then_with(|| a.cmp(b))
             });
             // The user's own order (dragged, issue #243) before the server's.
             crate::order::apply(&mut named, &app.prefs.group_order, |(n, _)| n.as_str());
@@ -1611,6 +1612,26 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
     {
         app.call(uri, true);
         ui.close();
+    }
+    // AE-38: someone whose calls the user manages – a call on their behalf.
+    if app
+        .state
+        .delegators
+        .iter()
+        .any(|d| d.uri.eq_ignore_ascii_case(uri))
+    {
+        let label = format!("{} {} …", t.call_on_behalf, app.state.name_of(uri));
+        if ui
+            .add_enabled(caps.audio_call.usable() && idle, egui::Button::new(label))
+            .clicked()
+        {
+            app.on_behalf_of = Some(uri.to_string());
+            app.new_chat = Some(crate::app::NewChat {
+                text: String::new(),
+                purpose: crate::app::AddressFor::OnBehalf,
+            });
+            ui.close();
+        }
     }
     ui.separator();
     let can_edit = app.state.capabilities.presence.usable();

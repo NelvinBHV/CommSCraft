@@ -1049,6 +1049,29 @@ fn schedule_list_show_cancel_meeting() {
         .iter()
         .any(|ev| matches!(ev, Event::Meetings(l) if l.len() == 1)));
 
+    // PV-16: the static meeting is asked for on its own and reported as such; none yet.
+    let out = e.command(
+        Command::ListMeetings {
+            static_meetings: true,
+        },
+        NOW,
+    );
+    let list = find(&out, "SERVICE");
+    assert!(String::from_utf8_lossy(&list.body).contains("<getConferences static=\"true\"/>"));
+    let none = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" requestId="4" code="success"><getConferences static="true"><conferences/></getConferences></response>"#;
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &list,
+            200,
+            Some("application/cccp+xml"),
+            none,
+            &[],
+        ),
+        NOW,
+    );
+    assert!(events(&out).contains(&Event::StaticMeeting(None)));
+
     // Dial-in numbers and scheduling defaults (getConferencingCapabilities, [MS-CONFPRO] §2.2.2.8).
     let out = e.command(Command::ConferencingCapabilities, NOW);
     let caps = find(&out, "SERVICE");

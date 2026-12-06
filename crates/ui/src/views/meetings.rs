@@ -116,6 +116,7 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     ui.add_space(6.0);
                 }
             }
+            static_meeting(app, ui, pal);
             // The server's conferences (scheduled with their validity) – the Windows client's
             // meeting tab shows the calendar only, so they stay folded below it; expired ones
             // are left out.
@@ -227,6 +228,49 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 }
             });
         });
+}
+
+/// The own static meeting ([MS-CONFPRO] static conferences, PV-16): always the same link, for
+/// regular meetings; join it, copy its link, or create it once.
+fn static_meeting(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+    let t = app.t;
+    let usable = app.state.capabilities.meetings.usable();
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        widgets::section(ui, t.my_meeting_room, pal);
+    });
+    let room = app.state.static_meeting.clone();
+    widgets::card(ui, pal, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(
+            RichText::new(t.meeting_room_hint)
+                .size(theme::text::SMALL)
+                .color(pal.muted),
+        );
+        ui.horizontal(|ui| match &room {
+            Some(m) => {
+                if widgets::primary(ui, t.join, usable, pal).clicked() {
+                    app.emit(UiIntent::JoinMeeting {
+                        focus: m.focus.clone(),
+                    });
+                }
+                if let Some(url) = &m.join_url {
+                    if widgets::secondary(ui, t.copy_link, true, pal)
+                        .on_hover_text(url)
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(url.clone());
+                    }
+                }
+            }
+            None => {
+                if widgets::secondary(ui, t.create_meeting_room, usable, pal).clicked() {
+                    app.emit(UiIntent::CreateStaticMeeting);
+                }
+            }
+        });
+    });
 }
 
 /// What can be done with the chosen meeting: join, copy its link, change, cancel.

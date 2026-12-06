@@ -17,7 +17,7 @@ pub fn config_dir() -> Option<PathBuf> {
     crate::xdg::dir(crate::xdg::Kind::Config)
 }
 
-fn private_dir(dir: &std::path::Path) -> Result<(), String> {
+pub(crate) fn private_dir(dir: &std::path::Path) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)

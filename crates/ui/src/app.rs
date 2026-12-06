@@ -73,6 +73,16 @@ pub enum UiIntent {
     ResetStatus,
     /// Set the call forwarding (targets are contacts' SIP addresses).
     SetForwarding(crate::model::CallForwarding),
+    /// Add or remove a delegate (PR-21).
+    SetDelegate {
+        uri: String,
+        add: bool,
+    },
+    /// Call `peer` as the delegate of `boss` (AE-38).
+    CallOnBehalf {
+        peer: String,
+        boss: String,
+    },
     /// Publish the personal note (empty: remove it).
     SetNote(String),
     /// Open a conversation with one peer under this local key.
@@ -197,6 +207,8 @@ pub enum UiIntent {
         command: crate::model::ConfCommand,
     },
     RefreshMeetings,
+    /// Schedule the own static meeting ("my meeting room").
+    CreateStaticMeeting,
     AcceptInvitation {
         index: usize,
     },
@@ -611,6 +623,8 @@ pub enum AddressFor {
     Transfer(u32),
     /// Add a person to the contact list.
     AddContact,
+    /// Call someone on behalf of the person in [`CommsUi`]'s `on_behalf_of` (AE-38).
+    OnBehalf,
 }
 
 /// The address dialog: a new conversation or group, an invitation, a transfer target.
@@ -658,6 +672,8 @@ pub struct CommsUi {
     pub(crate) drafts: BTreeMap<ConvKey, String>,
     pub(crate) focus_composer: bool,
     pub(crate) new_chat: Option<NewChat>,
+    /// The person the address dialog calls for ([`AddressFor::OnBehalf`]).
+    pub(crate) on_behalf_of: Option<String>,
     /// The command palette while open (MCE-06): the text typed and the chosen entry.
     pub(crate) command_palette: Option<(String, usize)>,
     pub(crate) sign_in: SignIn,
@@ -796,6 +812,7 @@ impl CommsUi {
             drafts: BTreeMap::new(),
             focus_composer: false,
             new_chat: None,
+            on_behalf_of: None,
             command_palette: None,
             sign_in: SignIn::default(),
             typing_since: BTreeMap::new(),
