@@ -975,12 +975,16 @@ pub fn parse_fault(body: &str) -> Result<Vec<VersionConflict>, Error> {
 /// Categories asked for in the batch subscription (§4.5, p. 175).
 pub const CATEGORIES: &[&str] = &["contactCard", "note", "services", "state"];
 
-/// Body of a batch category SUBSCRIBE (PR-14; §2.2.2.4.1; example §4.5).
+/// Body of a batch category SUBSCRIBE (PR-14; §2.2.2.4.1; example §4.5). With `context`, every
+/// resource carries the contact-list context (PR-18); a resource in `delegates` additionally the
+/// empty `delegation` element: "the primary way to notify a delegate about the permission setting"
+/// (PR-53; [MS-PRES] 20250520 §2.2.2.4.1, p. 42).
 pub fn batch_body(
     aor: &str,
     resources: &[String],
     action_id: u32,
     context: bool,
+    delegates: &[String],
 ) -> Result<String, Error> {
     if resources.len() > MAX_BATCH {
         return Err(Error::TooManyResources);
@@ -993,9 +997,15 @@ pub fn batch_body(
     for r in resources {
         let uri = escape(&checked_sip_uri(r)?);
         if context {
-            // PR-18: this subscription is for our contact list, so that the user is told once.
+            // PR-18: this subscription is for our contact list, so that the user is told once;
+            // PR-53: and, for a delegate, that the delegation is set up.
+            let delegation = if delegates.iter().any(|d| d.eq_ignore_ascii_case(r)) {
+                "<delegation/>"
+            } else {
+                ""
+            };
             b.push_str(&format!(
-                "<resource uri=\"{uri}\"><context><subscriptionContext xmlns=\"{NS_SUBSCRIPTION_CONTEXT}\" majorVersion=\"1\" minorVersion=\"0\"><watcher><contactList/></watcher></subscriptionContext></context></resource>"
+                "<resource uri=\"{uri}\"><context><subscriptionContext xmlns=\"{NS_SUBSCRIPTION_CONTEXT}\" majorVersion=\"1\" minorVersion=\"0\"><watcher><contactList/></watcher>{delegation}</subscriptionContext></context></resource>"
             ));
         } else {
             b.push_str(&format!("<resource uri=\"{uri}\"/>"));
@@ -1172,6 +1182,15 @@ pub struct ContactPresence {
     /// "the time, in UTC, that the user became unavailable for communications" ([MS-PRES]
     /// v20250520 §2.2.2.7.1, p. 52); the Windows client shows "Offline 24 days" from it.
     pub last_active: Option<u64>,
+    /// PR-54: the kind of device the contact is reached on (aggregateState `device`: computer,
+    /// deskphone, mobile or web, [MS-PRES] 20250520 §2.2.2.7.1, p. 54), which the server takes
+    /// from the aggregateMachineState below availability 12000 (§3.8.5.1.2.6, pp. 122–123);
+    /// `Some("")` for an aggregateState without one, `None` without an aggregateState.
+    pub device: Option<String>,
+    /// Whether the contact can take video (the services category's `video` capability with
+    /// `render` or `capture` not false, §2.2.2.7.3, pp. 55–57); `None` without a services
+    /// category in the document.
+    pub video: Option<bool>,
 }
 
 /// Unix seconds of an `xs:dateTime` in UTC as the presence documents carry it
@@ -1329,6 +1348,17 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
                     // The aggregateState is what the server computed for this watcher (PR-31).
                     if xsi_type(st) == Some("aggregateState") {
                         p.last_active = st.attr("lastActive").and_then(utc_seconds);
+                        p.device = Some(
+                            st.child("device")
+                                .map(|d| d.text().trim().to_ascii_lowercase())
+                                .filter(|d| {
+                                    matches!(
+                                        d.as_str(),
+                                        "computer" | "deskphone" | "mobile" | "web"
+                                    )
+                                })
+                                .unwrap_or_default(),
+                        );
                         p.availability = st
                             .child("availability")
                             .and_then(|a| a.text().trim().parse().ok());
@@ -1403,6 +1433,18 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
                 {
                     p.display_name = Some(printable(name.text().trim()));
                 }
+            }
+            Some("services") => {
+                // A `video` element whose render and capture are not both false.
+                let off = |e: &Element, a: &str| matches!(e.attr(a), Some("false" | "0"));
+                let video = cat
+                    .child("services")
+                    .into_iter()
+                    .flat_map(|s| s.children_named("service"))
+                    .filter_map(|s| s.child("capabilities"))
+                    .flat_map(|c| c.children_named("video"))
+                    .any(|v| !(off(v, "render") && off(v, "capture")));
+                p.video = Some(video);
             }
             Some("note") => {
                 if let Some(body) = cat.child("note").and_then(|n| n.child("body")) {
@@ -1627,6 +1669,11 @@ pub struct Subscriber {
     /// As the subscriber sent it: not a proof of who it is, unlike the URI.
     pub name: String,
     pub acknowledged: bool,
+    /// The subscriber made us its delegate: its subscription carried the `delegation` element,
+    /// which the server copies into the entry's `context` (PR-53; [MS-PRES] 20250520
+    /// §2.2.2.4.1, p. 42; §2.2.2.6.1, p. 49; §3.6.5.1, pp. 107–108). Such a subscriber is a person whose
+    /// calls the user manages.
+    pub delegator: bool,
 }
 
 /// The subscriber list in a self document, always complete (§1.3.1.4); `None` if it carries none.
@@ -1648,6 +1695,11 @@ pub fn parse_subscribers(xml: &str) -> Result<Option<Vec<Subscriber>>, Error> {
                     uri: checked_sip_uri(s.attr("user")?).ok()?,
                     name: printable(s.attr("displayName").unwrap_or("").trim()),
                     acknowledged: matches!(s.attr("acknowledged"), Some("true" | "1")),
+                    delegator: s
+                        .child("context")
+                        .and_then(|c| c.child("subscriptionContext"))
+                        .filter(|c| c.namespace.as_deref() == Some(NS_SUBSCRIPTION_CONTEXT))
+                        .is_some_and(|c| c.child("delegation").is_some()),
                 })
             })
             .collect(),

@@ -775,6 +775,22 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let groups: Vec<(String, Vec<Contact>)> = match app.contacts_view {
         ContactsView::Groups => {
             let mut out: Vec<(String, Vec<Contact>)> = Vec::new();
+            // The people whose calls the user manages come first, as in the Windows client
+            // (I-26); a contact among them shows its contact-list entry.
+            if !app.state.delegators.is_empty() {
+                let bosses: Vec<Contact> = app
+                    .state
+                    .delegators
+                    .iter()
+                    .map(|d| {
+                        all.iter()
+                            .find(|c| c.uri.eq_ignore_ascii_case(&d.uri))
+                            .cloned()
+                            .unwrap_or_else(|| d.clone())
+                    })
+                    .collect();
+                out.push((t.delegators.to_string(), bosses));
+            }
             if app.prefs.favorites_group {
                 let favs: Vec<Contact> = all
                     .iter()
@@ -950,6 +966,7 @@ fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             // there on the server, as in the Windows client).
             let grouped = app.contacts_view == ContactsView::Groups;
             let fixed = [
+                t.delegators.to_string(),
                 t.favorites.to_string(),
                 t.status_away_offline.to_string(),
                 t.other_contacts.to_string(),
@@ -1245,11 +1262,20 @@ fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> eg
             );
             if two_lines {
                 // With the time since the contact went offline, away or inactive (I-16).
-                let status = t.presence_since(
+                let mut status = t.presence_since(
                     c.presence,
                     app.state.last_active.get(&key).copied(),
                     app.now,
                 );
+                // " – Mobile" or " – Video capable" after the status, as the Windows client
+                // shows them; neither for someone signed out or unknown.
+                if !matches!(c.presence, Presence::Offline | Presence::Unknown) {
+                    if app.state.mobile.contains(&key) {
+                        status = format!("{status} – {}", t.status_mobile);
+                    } else if app.state.video_capable.contains(&key) {
+                        status = format!("{status} – {}", t.status_video);
+                    }
+                }
                 widgets::ellipsis(
                     ui,
                     RichText::new(format!(" – {status}"))

@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (framing, light, data saver, pinned conversations, command palette)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (people whose calls the user manages, "Mobile", "Video capable")
 
 Forward-looking plan. The summary is [`ROADMAP.md`](../ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
