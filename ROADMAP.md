@@ -2,7 +2,7 @@
 
 **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (security audit fixes)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-06 · **Change:** minor (Modern layout)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **919 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **58 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **925 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-06 | A second, switchable interface, the **Modern layout** (Options → General → Interface; the window structure of the Windows client stays the default): one window with a top bar (search, own profile with note, status, location and main menu), a rail (Chats, Contacts, Calls, Meetings, Rooms, Options), the list of the chosen area, the conversation or call in the middle with tabs, and the other person's card beside a 1:1 conversation. Every function of the window structure is reachable in it; `--layout modern` for one run. |
 | 2026-12-06 | Security audit of 0.93.8 (issues #349 … #361): a server outside the SIP domain is trusted as that exact host, and the question names the host that answered after redirects; the UCWA password grant only after the user agreed (per account and token service); the UCWA token goes to its issuing host and the own domain only; received files are created exclusively and private, published without replacing a file, bounded by free space and 64 GiB, and their names lose invisible formatting characters; the sender sends exactly the offered size and a premature completion fails; credentials in HTTP requests are wiped; configuration and identity files are read without following links and bounded, certificate and key are replaced together; every checkout keeps no credentials; the system call filter's learning mode exists in debug builds only; release files carry build provenance attestations (`gh attestation verify`). |
 | 2026-12-06 | No test-status notes any more: the owner tests the client in production and reports problems as issues, so the documents drop the offline and lab notes; the feature matrix says "done" or "parts", code comments keep what was observed in the lab as evidence. |
 | 2026-12-06 | The contact list's last differences to the Windows client: the people whose calls the user manages are listed first with their presence (subscribers whose subscription carries `delegation`), our own delegates are told through a subscription with `delegation` at each sign-in and when added, a removed delegate's subscription ends; "Mobile" (the aggregated state's device) and "Video capable" (the services category's video capability) follow the status. Collapsed groups stay local; nested distribution lists are shown by name only, as in the Windows client. |

@@ -33,7 +33,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const ICON: &[u8] = include_bytes!("../../../assets/branding/CommSCraft-icon-128.png");
 
 const USAGE: &str =
-    "usage: commscraft [--demo] [--lang de|en] [--view chats|contacts|calls|meetings|settings]
+    "usage: commscraft [--demo] [--lang de|en] [--view chats|contacts|calls|meetings|rooms|settings]
+                  [--layout windows|modern]
                   [--size WIDTHxHEIGHT] [--screenshot FILE.png] [--screenshot-after SECONDS]
                   [--ca-file PEM] [--commands FILE] [--embed-windows]
                   [--sign-in sip:ADDRESS [--user USER] [--domain DOMAIN] [--server HOST:PORT] [--kerberos] [--tls-dsk] [--compression] [--remember]]
@@ -47,6 +48,8 @@ struct Args {
     embed_windows: bool,
     lang: Option<Lang>,
     view: View,
+    /// `--layout`: the modern layout (true) or the window structure (false); else the kept one.
+    layout: Option<bool>,
     size: (f32, f32),
     /// `--size` was given (else the size kept from the last run is used).
     size_given: bool,
@@ -63,6 +66,7 @@ fn parse_args() -> Result<Args, String> {
         embed_windows: false,
         lang: None,
         view: View::Contacts,
+        layout: None,
         size: (420.0, 760.0),
         size_given: false,
         screenshot: None,
@@ -92,8 +96,16 @@ fn parse_args() -> Result<Args, String> {
                     Some("calls") => View::Calls,
                     Some("meetings") => View::Meetings,
                     Some("settings") => View::Settings,
+                    Some("rooms") => View::Rooms,
                     _ => return Err(USAGE.into()),
                 }
+            }
+            "--layout" => {
+                a.layout = Some(match it.next().as_deref() {
+                    Some("modern") => true,
+                    Some("windows") => false,
+                    _ => return Err(USAGE.into()),
+                })
             }
             "--size" => {
                 let v = it.next().ok_or(USAGE)?;
@@ -1650,6 +1662,9 @@ fn main() {
                     ui.stored_password_for = Some(last);
                 }
             }
+        }
+        if let Some(modern) = args.layout {
+            ui.prefs.modern_layout = modern;
         }
         ui.prefs.lang = lang;
         let quiet_desktop = args.demo || args.screenshot.is_some();

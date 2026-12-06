@@ -404,6 +404,11 @@ fn page_ui(
             group(ui, pal, t.opt_conversation_window, |ui| {
                 ui.checkbox(&mut p.reopen_conversations, t.opt_reopen_conversations);
             });
+            group(ui, pal, t.opt_layout, |ui| {
+                ui.radio_value(&mut p.modern_layout, false, t.opt_layout_windows);
+                ui.radio_value(&mut p.modern_layout, true, t.opt_layout_modern);
+                note(ui, pal, t.opt_layout_body);
+            });
             group(ui, pal, t.opt_language, |ui| {
                 ui.radio_value(&mut p.lang, Lang::De, "Deutsch");
                 ui.radio_value(&mut p.lang, Lang::En, "English");

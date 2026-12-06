@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-05 · **Change:** minor (contact views)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-06 · **Change:** minor (Modern layout)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -248,7 +248,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
 
 `--sign-in sip:ADDRESS [--user USER] [--domain D] [--server H:P]` signs in at start with the
 password from standard input; `--commands FILE` follows a file of test commands (`view`, `chat`,
-`select`, `search`, `send`, `group`, `accept`, `call`, `videocall`, `transfer`, `answer`, `answervideo`, `viewscreen`, `hangup`, `hold`, `resume`, `mute`,
+`select`, `search`, `send`, `card`, `layout`, `group`, `accept`, `call`, `videocall`, `transfer`, `answer`, `answervideo`, `viewscreen`, `hangup`, `hold`, `resume`, `mute`,
 `unmute`, `status`, `shot`, `quit`) that trigger exactly the actions of the interface – for the
 owner's lab runs and screenshots. `COMMSCRAFT_VERBOSE=1` prints one line per SIP message (method
 or status and CSeq, never headers).
@@ -320,6 +320,31 @@ Colours are tokens in `crates/ui/src/theme.rs` (primary `#3267CC`, ink `#24344F`
 text `#586A80` and success text `#177A59` reach 4.5:1 (tested). Status colours always come with a
 word.
 
+## Modern layout
+
+Options → General → *Interface* switches to a second interface, the **Modern layout**. The window
+structure above stays the default. The Modern layout shows everything in one window:
+
+- a top bar with the brand, the search (Ctrl+K; typing switches to the contacts) and the own
+  profile. Its menu holds the personal note, the status menu, the location and the main menu
+  (*File*, *Meet now*, *Tools*, *Help*);
+- on the left a rail with *Chats*, *Contacts*, *Calls*, *Meetings*, *Rooms* (where the server
+  offers persistent chat) and *Options*, with badges for unread messages and missed calls;
+- beside it the list of the chosen area, with the same filters, groups, context menus and history
+  as in the window structure. One click on a contact shows its card, a double click opens the chat;
+- in the middle the open conversation with tabs for the other open conversations, or the call
+  stage, the meetings, the contact card or the options;
+- on the right, beside a 1:1 conversation and in a wide enough window, the other person's card
+  (it can be hidden).
+
+Every function of the window structure is reachable in both interfaces. The windows of their own
+(conversation, call, card, options) open in the main panel; only the About window stays separate.
+`--layout modern|windows` chooses the interface for one run (screenshots, tests).
+
+| Chats | Contacts | Meetings |
+|---|---|---|
+| ![Chats](screenshots/modern-chats.png) | ![Contacts](screenshots/modern-contacts.png) | ![Meetings](screenshots/modern-meetings.png) |
+
 ## Fonts, accessibility, keyboard
 
 - No font files are shipped: `fc-match` names the system's sans, bold and monospace faces (Inter,
@@ -329,7 +354,7 @@ word.
   (AccessKit over AT-SPI) is not built in yet: its adapter still uses zbus 5, whose `zvariant` and
   `zbus_names` crates RustSec lists as unmaintained (RUSTSEC-2026-0370 … 0372), and CI denies such
   warnings.
-- Shortcuts: Ctrl+K search, Ctrl+N new conversation, Ctrl+1 … 4 tabs, Enter sends, Shift+Enter new
+- Shortcuts: Ctrl+K search, Ctrl+N new conversation, Ctrl+1 … 4 tabs (Ctrl+5 the rooms, where offered), Enter sends, Shift+Enter new
   line, Esc closes a dialog or the search, Tab and arrow keys move the focus. Drafts are kept per
   conversation; each conversation keeps its scroll position and only follows new messages while it
   is at the bottom.

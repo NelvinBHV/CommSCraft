@@ -8,6 +8,7 @@ pub mod conv_window;
 pub mod icons;
 pub mod main_window;
 pub mod meetings;
+pub mod modern;
 pub mod options;
 pub mod palette;
 pub mod search;
