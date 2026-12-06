@@ -83,8 +83,8 @@ sockets, the OS or the UI; transport and OS adapters are separate crates.
   connect to any other real server.
 - Work on branches and open pull requests; never push to `main` directly. Merge your own pull
   requests into `main` regularly once CI is green. After changes land, publish a GitHub
-  release with the Flatpak bundle (`docs/releases.md`): the version follows the measured feature
-  parity with the Windows client (`scripts/parity.py`).
+  release with the Flatpak bundle (`docs/releases.md`): semantic versioning since 1.0.0; the
+  measured feature parity with the Windows client (`scripts/parity.py`) goes into the notes.
 
 ## Progress docs
 With every change that lands, bring the four status documents in line with the actual code (owner

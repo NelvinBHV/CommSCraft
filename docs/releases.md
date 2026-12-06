@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-04 · **Change:** minor (regular releases without a stage suffix)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-06 · **Change:** major (1.0.0, semantic versioning)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -10,14 +10,14 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 - per function: implemented as a whole = 1, in parts = ½, not started = 0; functions that are not
   planned, need captures or wait for a legal clearance are left out;
 - parity = sum ÷ counted functions, in whole percent;
-- version **0.‹parity›.‹patch›** – the patch number counts releases at the same parity;
-- **1.0.0** is reserved for full parity verified on authorized servers;
-- the suffix said the stage: **-alpha** up to 0.91.0, **-beta** from 0.91.1 to 0.92.22; since 0.92.23 the releases are regular releases without a suffix (the owner's choice). 1.0.0 still needs verification on authorized servers.
+- up to 0.93.11: version **0.‹parity›.‹patch›** – the patch number counted releases at the same parity;
+- from **1.0.0** (the owner's choice, at 93 % parity): semantic versioning **1.‹minor›.‹patch›** – patch for fixes, minor for new functions; the parity is still measured and named in the release notes;
+- the suffix said the stage: **-alpha** up to 0.91.0, **-beta** from 0.91.1 to 0.92.22; since 0.92.23 the releases are regular releases without a suffix.
 
-`python3 scripts/parity.py` prints the measurement, `--version` the version core.
+`python3 scripts/parity.py` prints the measurement.
 
 ## Procedure (after changes land on `main`)
-1. Measure the parity and set the workspace version in `Cargo.toml` (and the release entry of
+1. Set the workspace version in `Cargo.toml` (and the release entry of
    `packaging/flatpak/io.github.NelvinBHV.CommSCraft.metainfo.xml`) in a pull request.
 2. Tag `v‹version›` on `main`; the `flatpak` workflow (read-only, free runner) builds
    `CommSCraft.flatpak` as an artifact.

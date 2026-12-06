@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Measures the feature parity with the Windows client from the function table of
-docs/target-app-parity.md and derives the release version from it.
+docs/target-app-parity.md (named in the release notes; since 1.0.0 the version follows
+semantic versioning and no longer encodes the parity).
 
 Per function (one table row): implemented as a whole = 1, in parts = 0.5, not started = 0;
 functions that are not planned, need captures or wait for a legal clearance are left out.
-Parity = sum / counted functions. Version: 0.<parity in whole percent>.<patch>; 1.0.0 is
-reserved for full parity verified on authorized servers. A pre-release suffix (`-alpha`) stays
-while nothing is `verified-interoperable`.
+Parity = sum / counted functions, in whole percent.
 
 Usage: parity.py            prints the measurement
-       parity.py --version   prints only the version core 0.<percent>
 """
 import pathlib
 import re
@@ -65,13 +63,10 @@ def measure(text):
 
 def main(args):
     m = measure(TABLE.read_text(encoding="utf-8"))
-    if "--version" in args:
-        print(f"0.{m['percent']}")
-        return 0
     print(
         f"{m['functions']} functions, {m['counted']} counted: {m['whole']} as a whole, "
         f"{m['parts']} in parts, {m['missing']} not started, {m['excluded']} left out "
-        f"– parity {m['percent']} % → version 0.{m['percent']}.x"
+        f"– parity {m['percent']} %"
     )
     return 0
 

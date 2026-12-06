@@ -119,6 +119,7 @@ pub fn populate(state: &mut AppState, now: u64, lang: Lang) {
             key,
             urgent: false,
             session: None,
+            former: Vec::new(),
             title: title.into(),
             peer: peer.map(uri),
             participants: parts

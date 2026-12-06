@@ -758,3 +758,101 @@ fn relationships_replace_the_known_ones() {
     s.apply(AppEvent::Relationships(vec![(Relation::Colleagues, many)]));
     assert_eq!(s.relations.len(), MAX_RELATIONS);
 }
+
+fn text(s: &mut AppState, session: u32, at: u64) {
+    s.apply(AppEvent::Text {
+        session,
+        sender: None,
+        text: format!("Nachricht {at}"),
+        runs: Vec::new(),
+        at,
+        urgent: false,
+    });
+}
+
+#[test]
+fn the_same_person_writing_again_lands_in_the_same_conversation() {
+    let mut s = online();
+    let peer = "sip:e@beispiel.invalid";
+    s.apply(AppEvent::ConversationStarted {
+        session: 1,
+        peer: peer.into(),
+        incoming: true,
+    });
+    text(&mut s, 1, 10);
+    // The other side ended its window: the next day's chat comes back to the same entry.
+    s.apply(AppEvent::ConversationEnded { session: 1 });
+    s.apply(AppEvent::ConversationStarted {
+        session: 2,
+        peer: peer.into(),
+        incoming: true,
+    });
+    text(&mut s, 2, 20);
+    assert_eq!(s.conversations.len(), 1);
+    let c = &s.conversations[0];
+    assert_eq!(c.session, Some(2));
+    assert_eq!(c.messages.len(), 2);
+}
+
+#[test]
+fn a_session_that_vanished_without_ending_does_not_open_a_second_entry() {
+    let mut s = online();
+    let peer = "sip:e@beispiel.invalid";
+    s.apply(AppEvent::ConversationStarted {
+        session: 1,
+        peer: peer.into(),
+        incoming: true,
+    });
+    text(&mut s, 1, 10);
+    // The other client crashed: session 1 never ended, and it starts session 2.
+    s.apply(AppEvent::ConversationStarted {
+        session: 2,
+        peer: peer.into(),
+        incoming: true,
+    });
+    text(&mut s, 2, 20);
+    assert_eq!(s.conversations.len(), 1);
+    let key = s.conversations[0].key;
+    assert_eq!(s.conversations[0].session, Some(2));
+    // A late message of the old session still lands here, and its end keeps the entry open.
+    text(&mut s, 1, 30);
+    assert_eq!(s.key_of_session(1), Some(key));
+    s.apply(AppEvent::ConversationEnded { session: 1 });
+    let c = &s.conversations[0];
+    assert_eq!(c.messages.len(), 3);
+    assert_eq!(c.state, ConvState::Open);
+    assert!(c.former.is_empty());
+    // The current session's end ends it.
+    s.apply(AppEvent::ConversationEnded { session: 2 });
+    assert_eq!(s.conversations[0].state, ConvState::Ended);
+}
+
+#[test]
+fn earlier_sessions_kept_per_conversation_are_bounded() {
+    let mut s = online();
+    for session in 1..=(MAX_FORMER_SESSIONS as u32 + 3) {
+        s.apply(AppEvent::ConversationStarted {
+            session,
+            peer: "sip:e@beispiel.invalid".into(),
+            incoming: true,
+        });
+    }
+    assert_eq!(s.conversations.len(), 1);
+    assert_eq!(s.conversations[0].former.len(), MAX_FORMER_SESSIONS);
+}
+
+#[test]
+fn a_different_person_gets_a_conversation_of_their_own() {
+    let mut s = online();
+    s.apply(AppEvent::ConversationStarted {
+        session: 1,
+        peer: "sip:e@beispiel.invalid".into(),
+        incoming: true,
+    });
+    s.apply(AppEvent::ConversationStarted {
+        session: 2,
+        peer: "sip:f@beispiel.invalid".into(),
+        incoming: true,
+    });
+    assert_eq!(s.conversations.len(), 2);
+}

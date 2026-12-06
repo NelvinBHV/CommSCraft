@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-06 · **Change:** minor (Modern layout)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-06 · **Change:** minor (English screenshots)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -403,7 +403,7 @@ the test host has no Kerberos configuration) and the trust dialog for a foreign 
 
 ## Screenshots of the build
 
-Made with `commscraft --demo --lang de --view VIEW --screenshot FILE` (the program saves its own
+Made with `commscraft --demo --lang en --view VIEW --screenshot FILE` (the program saves its own
 first settled frame); the windows of their own with `--embed-windows --size 1400x860`:
 
 | Contacts | Conversations | Meetings |
