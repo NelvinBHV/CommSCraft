@@ -850,6 +850,9 @@ pub struct TrustQuestion {
     pub named_by: String,
     /// Named in a contact's presence (an Exchange address), not by an HTTPS answer.
     pub from_presence: bool,
+    /// Named by the own sign-in server in its in-band provisioning (a web service such as the
+    /// address book, its search and the distribution lists).
+    pub from_provisioning: bool,
     /// Not a server question: whether the account's password may go to the token service
     /// `host` (UCWA password grant, for photos; issue #350).
     pub password_grant: bool,
@@ -2712,6 +2715,7 @@ impl AppState {
                     user_domain: label(&q.user_domain),
                     named_by: label(&q.named_by),
                     from_presence: q.from_presence,
+                    from_provisioning: q.from_provisioning,
                     password_grant: q.password_grant,
                 })
             }

@@ -141,6 +141,7 @@ fn a_foreign_server_needs_an_explicit_yes() {
         user_domain: "beispiel.invalid".into(),
         named_by: "lyncdiscover.beispiel.invalid".into(),
         from_presence: false,
+        from_provisioning: false,
         password_grant: false,
     }));
     let mut h = harness(ui, (1280.0, 800.0));
@@ -165,6 +166,7 @@ fn an_exchange_address_from_presence_needs_an_explicit_yes() {
         user_domain: "beispiel.invalid".into(),
         named_by: String::new(),
         from_presence: true,
+        from_provisioning: false,
         password_grant: false,
     }));
     let mut h = harness(ui, (1280.0, 800.0));
@@ -176,6 +178,31 @@ fn an_exchange_address_from_presence_needs_an_explicit_yes() {
     h.run();
     assert!(h.state().intents.contains(&UiIntent::AnswerTrust(true)));
     assert!(h.state().ui.state.trust_question.is_none());
+}
+
+/// A web service the own server named in its provisioning (address book, distribution lists)
+/// on a host outside the SIP domain: asked about with exactly that host; yes trusts it.
+#[test]
+fn a_provisioned_service_outside_the_domain_needs_an_explicit_yes() {
+    use commscraft_ui::model::TrustQuestion;
+    let mut ui = CommsUi::new(Lang::De, 0);
+    ui.state.apply(AppEvent::TrustQuestion(TrustQuestion {
+        host: "web.hoster.invalid".into(),
+        domain: "web.hoster.invalid".into(),
+        user_domain: "beispiel.invalid".into(),
+        named_by: String::new(),
+        from_presence: false,
+        from_provisioning: true,
+        password_grant: false,
+    }));
+    let mut h = harness(ui, (1280.0, 800.0));
+    h.run();
+    assert!(h
+        .query_by_label_contains("Ihr Anmeldeserver hat ihn nach der Anmeldung als Dienst für Adressbuch, Suche und Verteilerlisten genannt")
+        .is_some());
+    button(&h, "web.hoster.invalid vertrauen").click();
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::AnswerTrust(true)));
 }
 
 const BIG: (f32, f32) = (1400.0, 900.0);

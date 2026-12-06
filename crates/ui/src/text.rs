@@ -805,6 +805,7 @@ texts! {
     sign_in_compression_tip: "Bittet den Server, die Signalisierung zu komprimieren (für langsame Verbindungen). Lehnt er ab, geht es unkomprimiert weiter.", "Asks the server to compress the signalling (for slow links). If it declines, the connection goes on uncompressed.";
     sign_in_tls_dsk_tip: "Holt beim ersten Mal ein Zertifikat beim Zertifikatsdienst des Servers (mit dem Kennwort) und meldet sich danach damit an – ohne Kennwort, solange es gültig ist.", "Gets a certificate from the server's certificate service the first time (with the password) and signs in with it afterwards – without a password while it is valid.";
     trust_title: "Server außerhalb Ihrer Domäne", "Server outside your domain";
+    trust_service_address_book: "Dienst für Adressbuch, Suche und Verteilerlisten", "the service for the address book, search and distribution lists";
     trust_no: "Nicht vertrauen", "Do not trust";
     grant_title: "Kennwort für Kontaktfotos senden?", "Send your password for contact photos?";
     grant_yes: "Kennwort senden", "Send password";
@@ -1159,6 +1160,14 @@ impl Texts {
         match self.lang {
             Lang::De => format!("Der Server {host} gehört nicht zu Ihrer SIP-Domäne {user_domain}. Er wurde von {named_by} über eine geprüfte HTTPS-Verbindung genannt. Wenn Sie {domain} vertrauen, geht Ihre Anmeldung (und das Kennwort) an genau diesen Server; die Entscheidung wird gespeichert."),
             Lang::En => format!("The server {host} is not in your SIP domain {user_domain}. It was named by {named_by} over a verified HTTPS connection. If you trust {domain}, your sign-in (and password) goes to exactly this server; the decision is remembered."),
+        }
+    }
+
+    /// The trust question for a web service the own sign-in server named in its provisioning.
+    pub fn trust_body_provisioning(&self, host: &str, user_domain: &str, service: &str) -> String {
+        match self.lang {
+            Lang::De => format!("Der Server {host} gehört nicht zu Ihrer SIP-Domäne {user_domain}. Ihr Anmeldeserver hat ihn nach der Anmeldung als {service} genannt. Wenn Sie ihm vertrauen, geht Ihre Anmeldung (und das Kennwort) an genau diesen Server; die Entscheidung wird gespeichert. Ohne Ihre Zustimmung bleibt dieser Dienst aus."),
+            Lang::En => format!("The server {host} is not in your SIP domain {user_domain}. Your sign-in server named it after the sign-in as {service}. If you trust it, your sign-in (and password) goes to exactly this server; the decision is remembered. Without your consent this service stays off."),
         }
     }
 

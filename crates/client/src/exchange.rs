@@ -9,7 +9,7 @@
 
 use crate::directory::{ntlm_post, HttpNtlm};
 use crate::setup::Trust;
-use commscraft_ews::calendar::{self as cal, CalendarEvent, Oof};
+use commscraft_ews::calendar::{self as cal, Availability, Oof};
 use commscraft_net::TlsClient;
 use commscraft_presence::{ContactEdit, ContactList};
 use commscraft_provisioning::CalendarPolicy;
@@ -70,7 +70,7 @@ pub fn appointments(
     user_agent: &str,
     ntlm: &mut HttpNtlm<'_>,
     log: &mut dyn FnMut(&str),
-) -> Result<(Option<Vec<CalendarEvent>>, Option<Oof>), String> {
+) -> Result<(Option<Availability>, Option<Oof>), String> {
     let mailbox = aor.trim_start_matches("sip:").to_ascii_lowercase();
     let (start, end) = cal::window(now);
     let events = if policy.disable_calendar {
@@ -90,8 +90,7 @@ pub fn appointments(
                 ntlm,
                 log,
             )
-            .and_then(|x| cal::parse_availability(&x, start).map_err(|e| format!("{e:?}")))
-            .map(|a| a.events),
+            .and_then(|x| cal::parse_availability(&x, start).map_err(|e| format!("{e:?}"))),
         )
     };
     let oof = if policy.disable_oof_note {
@@ -118,6 +117,45 @@ pub fn appointments(
         (Some(Err(a)), None) | (None, Some(Err(a))) => Err(a),
         (e, o) => Ok((e.and_then(Result::ok), o.and_then(Result::ok))),
     }
+}
+
+/// Function 16: the own calendar publication (MS-PRES §3.8.5.3) from what Exchange answered –
+/// the free/busy blocks, the meeting going on now (subject and place only where the server's
+/// policy allows meeting details), the working hours (for forwarding during working hours) and
+/// an active automatic reply; the server's calendar settings switch parts off ([MS-SIPREGE]
+/// §2.2.2.5.6).
+pub fn presence_calendar(
+    aor: &str,
+    availability: Option<&Availability>,
+    oof: Option<&Oof>,
+    policy: &CalendarPolicy,
+    now: u64,
+) -> commscraft_presence::calendar::Calendar {
+    use commscraft_presence::calendar::{free_busy_value, Calendar, Meeting};
+    let mut c = Calendar {
+        mailbox: aor.trim_start_matches("sip:").to_ascii_lowercase(),
+        ..Calendar::default()
+    };
+    if let Some(a) = availability {
+        if !a.slots.is_empty() && !policy.disable_free_busy {
+            let codes: Vec<u8> = a.slots.iter().map(|s| s.code()).collect();
+            c.free_busy = Some((
+                a.start,
+                commscraft_sipae::base64::encode(&free_busy_value(&codes)),
+            ));
+        }
+        let details = !policy.disable_meeting_details;
+        c.meeting = a.current_meeting(now).map(|m| Meeting {
+            start: m.start,
+            subject: m.subject.clone().filter(|_| details),
+            location: m.location.clone().filter(|_| details),
+        });
+        c.working_hours = a.working_hours.as_ref().map(|w| w.to_xml());
+    }
+    if let Some(o) = oof {
+        c.out_of_office = o.active(now).then(|| o.message.clone());
+    }
+    c
 }
 
 /// The Exchange identifiers behind the numbers the contact list from Exchange shows
@@ -401,6 +439,57 @@ pub fn history_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn availability() -> Availability {
+        Availability {
+            start: 1_000_000,
+            slots: vec![cal::FreeBusy::Free, cal::FreeBusy::Busy],
+            events: vec![cal::CalendarEvent {
+                start: 1_000_000,
+                end: 1_003_600,
+                busy: cal::FreeBusy::Busy,
+                subject: Some("Planung".into()),
+                location: Some("Raum 1".into()),
+            }],
+            working_hours: None,
+        }
+    }
+
+    /// Function 16: the own calendar publication from Exchange's answer, within the policy.
+    #[test]
+    fn the_own_calendar_publication_follows_exchange_and_the_policy() {
+        let oof = Oof {
+            state: cal::OofState::Enabled,
+            start: None,
+            end: None,
+            message: "Im Urlaub".into(),
+        };
+        let a = availability();
+        let c = presence_calendar(
+            "sip:Mara@Beispiel.invalid",
+            Some(&a),
+            Some(&oof),
+            &CalendarPolicy::default(),
+            1_001_000,
+        );
+        assert_eq!(c.mailbox, "mara@beispiel.invalid");
+        assert!(c.free_busy.is_some());
+        let m = c.meeting.as_ref().unwrap();
+        assert_eq!(m.subject.as_deref(), Some("Planung"));
+        assert_eq!(c.out_of_office.as_deref(), Some("Im Urlaub"));
+        // Meeting details and free/busy switched off by the server; after the meeting none.
+        let policy = CalendarPolicy {
+            disable_meeting_details: true,
+            disable_free_busy: true,
+            ..CalendarPolicy::default()
+        };
+        let c = presence_calendar("sip:m@b.invalid", Some(&a), None, &policy, 1_001_000);
+        assert!(c.free_busy.is_none());
+        let m = c.meeting.as_ref().unwrap();
+        assert!(m.subject.is_none() && m.location.is_none());
+        let c = presence_calendar("sip:m@b.invalid", Some(&a), None, &policy, 1_004_000);
+        assert!(c.meeting.is_none());
+    }
 
     #[test]
     fn exchange_group_kinds_map_to_the_contact_list() {
