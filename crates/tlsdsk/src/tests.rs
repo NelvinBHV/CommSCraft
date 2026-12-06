@@ -164,14 +164,31 @@ fn identity_checks_and_storage() {
     let dir = std::env::temp_dir().join(format!("commscraft-tlsdsk-{}", std::process::id()));
     identity.store(&dir).unwrap();
     let mode = |f: &str| std::fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o777;
-    assert_eq!((mode("certificate.der"), mode("key.pk8")), (0o600, 0o600));
+    assert_eq!(mode("identity.bin"), 0o600);
     assert!(Identity::load(&dir, 60).is_some());
     // A validity margin beyond the certificate's end: renew instead.
     assert!(Identity::load(&dir, u64::MAX).is_none());
-    // A key that does not fit the certificate.
+    // A key that does not fit the certificate (earlier two-file layout).
+    std::fs::remove_file(dir.join("identity.bin")).unwrap();
+    let write = |f: &str, d: &[u8]| {
+        std::fs::write(dir.join(f), d).unwrap();
+        std::fs::set_permissions(dir.join(f), std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    write("certificate.der", &identity.certificate);
+    write("key.pk8", &identity.key_pkcs8);
+    assert!(Identity::load(&dir, 60).is_some());
     let foreign = Request::generate("alice@contoso.test").unwrap();
-    std::fs::write(dir.join("key.pk8"), &foreign.key_pkcs8[..]).unwrap();
-    std::fs::set_permissions(dir.join("key.pk8"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    write("key.pk8", &foreign.key_pkcs8);
+    assert!(Identity::load(&dir, 60).is_none());
+    // Storing again writes the pair file and removes the old files.
+    identity.store(&dir).unwrap();
+    assert!(!dir.join("key.pk8").exists() && !dir.join("certificate.der").exists());
+    assert!(Identity::load(&dir, 60).is_some());
+    // A cut or oversized pair file is not loaded.
+    let pair = std::fs::read(dir.join("identity.bin")).unwrap();
+    write("identity.bin", &pair[..pair.len() / 2]);
+    assert!(Identity::load(&dir, 60).is_none());
+    write("identity.bin", &vec![0; 70_000]);
     assert!(Identity::load(&dir, 60).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -192,10 +209,10 @@ fn storage_does_not_follow_links_and_stays_private() {
     // A link where the key goes, pointing elsewhere: the target must stay untouched.
     let victim = dir.with_extension("victim");
     std::fs::write(&victim, b"keep").unwrap();
-    std::os::unix::fs::symlink(&victim, dir.join("key.pk8")).unwrap();
+    std::os::unix::fs::symlink(&victim, dir.join("identity.bin")).unwrap();
     identity.store(&dir).unwrap();
     assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
-    let key = std::fs::symlink_metadata(dir.join("key.pk8")).unwrap();
+    let key = std::fs::symlink_metadata(dir.join("identity.bin")).unwrap();
     assert!(key.is_file() && key.permissions().mode() & 0o777 == 0o600);
     assert_eq!(
         std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
@@ -209,14 +226,18 @@ fn storage_does_not_follow_links_and_stays_private() {
     assert!(left.is_empty());
     assert!(Identity::load(&dir, 60).is_some());
     // Readable by others: not loaded.
-    std::fs::set_permissions(dir.join("key.pk8"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(
+        dir.join("identity.bin"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
     assert!(Identity::load(&dir, 60).is_none());
     // A link to a private copy: not loaded either.
     let copy = dir.with_extension("copy");
-    std::fs::copy(dir.join("key.pk8"), &copy).unwrap();
+    std::fs::copy(dir.join("identity.bin"), &copy).unwrap();
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600)).unwrap();
-    std::fs::remove_file(dir.join("key.pk8")).unwrap();
-    std::os::unix::fs::symlink(&copy, dir.join("key.pk8")).unwrap();
+    std::fs::remove_file(dir.join("identity.bin")).unwrap();
+    std::os::unix::fs::symlink(&copy, dir.join("identity.bin")).unwrap();
     assert!(Identity::load(&dir, 60).is_none());
     // A directory that is a link is refused.
     let link_dir = dir.with_extension("linkdir");

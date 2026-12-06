@@ -2,7 +2,8 @@
 //! list per kind of helper, measured on the helpers (see [`ALLOWED_COMMON`]). A call outside the
 //! list fails with ENOSYS; no list has `socket`, `socketpair`, `connect`, `execve` or `execveat`.
 //! The learning mode ([`LEARN`]) logs other calls in the kernel log instead of refusing them, for
-//! finding what a GPU driver needs, and still refuses sockets and starting programs.
+//! finding what a GPU driver needs, and still refuses sockets and starting programs. It exists
+//! only in debug builds (issue #361): a release build ignores the variable.
 
 pub use seccompiler::BpfProgram;
 
@@ -207,15 +208,27 @@ pub fn programs(calls: Calls, learn: bool) -> Result<Vec<seccompiler::BpfProgram
     Ok(programs)
 }
 
-/// Applies the filter for `calls` to every thread of this process, for good; the learning mode
-/// when the environment asks for it ([`LEARN`]=1).
-pub fn apply(calls: Calls) -> Result<(), String> {
-    let learn = std::env::var(LEARN).is_ok_and(|v| v.trim() == "1");
-    if learn {
+/// Whether the learning mode is on: [`LEARN`]=1 in the environment, and only in a debug build
+/// (issue #361: a release build keeps the full filter whatever its environment says, and says
+/// that it ignored the variable).
+pub fn learning() -> bool {
+    let asked = std::env::var(LEARN).is_ok_and(|v| v.trim() == "1");
+    if asked && !cfg!(debug_assertions) {
+        eprintln!("system call filter: {LEARN} is ignored in release builds");
+        return false;
+    }
+    if asked {
         eprintln!(
             "system call filter: learning mode ({LEARN}), other calls are logged by the kernel"
         );
     }
+    asked
+}
+
+/// Applies the filter for `calls` to every thread of this process, for good; the learning mode
+/// only as [`learning`] decides.
+pub fn apply(calls: Calls) -> Result<(), String> {
+    let learn = learning();
     for program in programs(calls, learn)? {
         seccompiler::apply_filter_all_threads(&program).map_err(|e| e.to_string())?;
     }

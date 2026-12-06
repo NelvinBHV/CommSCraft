@@ -798,6 +798,9 @@ texts! {
     sign_in_tls_dsk_tip: "Holt beim ersten Mal ein Zertifikat beim Zertifikatsdienst des Servers (mit dem Kennwort) und meldet sich danach damit an – ohne Kennwort, solange es gültig ist.", "Gets a certificate from the server's certificate service the first time (with the password) and signs in with it afterwards – without a password while it is valid.";
     trust_title: "Server außerhalb Ihrer Domäne", "Server outside your domain";
     trust_no: "Nicht vertrauen", "Do not trust";
+    grant_title: "Kennwort für Kontaktfotos senden?", "Send your password for contact photos?";
+    grant_yes: "Kennwort senden", "Send password";
+    grant_no: "Nicht senden", "Do not send";
     sign_in_kerberos: "Kerberos versuchen (Windows-Domäne)", "Try Kerberos (Windows domain)";
     sign_in_kerberos_tip: "Nutzt ein vorhandenes Kerberos-Ticket des Systems, sonst das Kennwort; NTLM bleibt der Rückfall.", "Uses the system's Kerberos ticket if there is one, else the password; NTLM stays the fallback.";
     signing_in: "Anmeldung läuft …", "Signing in …";
@@ -1146,8 +1149,8 @@ impl Texts {
         domain: &str,
     ) -> String {
         match self.lang {
-            Lang::De => format!("Der Server {host} gehört nicht zu Ihrer SIP-Domäne {user_domain}. Er wurde von {named_by} über eine geprüfte HTTPS-Verbindung genannt. Wenn Sie Servern in {domain} vertrauen, geht Ihre Anmeldung (und das Kennwort) dorthin; die Entscheidung wird gespeichert."),
-            Lang::En => format!("The server {host} is not in your SIP domain {user_domain}. It was named by {named_by} over a verified HTTPS connection. If you trust servers in {domain}, your sign-in (and password) goes there; the decision is remembered."),
+            Lang::De => format!("Der Server {host} gehört nicht zu Ihrer SIP-Domäne {user_domain}. Er wurde von {named_by} über eine geprüfte HTTPS-Verbindung genannt. Wenn Sie {domain} vertrauen, geht Ihre Anmeldung (und das Kennwort) an genau diesen Server; die Entscheidung wird gespeichert."),
+            Lang::En => format!("The server {host} is not in your SIP domain {user_domain}. It was named by {named_by} over a verified HTTPS connection. If you trust {domain}, your sign-in (and password) goes to exactly this server; the decision is remembered."),
         }
     }
 
@@ -1168,8 +1171,16 @@ impl Texts {
 
     pub fn trust_body_presence(&self, host: &str, user_domain: &str, domain: &str) -> String {
         match self.lang {
-            Lang::De => format!("Ihre Kontakte nennen in ihrer Präsenz den Exchange-Server {host} für Fotos. Er gehört nicht zu Ihrer SIP-Domäne {user_domain}. Wenn Sie Servern in {domain} vertrauen, geht Ihre Windows-Anmeldung dorthin, um Fotos, Kalender und Verlauf zu holen; die Entscheidung wird gespeichert."),
-            Lang::En => format!("Your contacts name the Exchange server {host} for photos in their presence. It is not in your SIP domain {user_domain}. If you trust servers in {domain}, your Windows sign-in goes there to get photos, calendar and history; the decision is remembered."),
+            Lang::De => format!("Ihre Kontakte nennen in ihrer Präsenz den Exchange-Server {host} für Fotos. Er gehört nicht zu Ihrer SIP-Domäne {user_domain}. Wenn Sie {domain} vertrauen, geht Ihre Windows-Anmeldung an genau diesen Server, um Fotos, Kalender und Verlauf zu holen; die Entscheidung wird gespeichert."),
+            Lang::En => format!("Your contacts name the Exchange server {host} for photos in their presence. It is not in your SIP domain {user_domain}. If you trust {domain}, your Windows sign-in goes to exactly this server to get photos, calendar and history; the decision is remembered."),
+        }
+    }
+
+    /// The question about the UCWA password grant (issue #350).
+    pub fn grant_body(&self, host: &str) -> String {
+        match self.lang {
+            Lang::De => format!("Die Windows-Anmeldung beim Tokendienst {host} ist fehlgeschlagen. Kontaktfotos lassen sich dort auch mit Ihrem Kennwort holen; dafür geht Ihr Kennwort (über die geprüfte HTTPS-Verbindung) an genau diesen Server. Die Zustimmung wird für dieses Konto gespeichert; ohne sie gibt es diese Fotos nicht."),
+            Lang::En => format!("The Windows sign-in at the token service {host} failed. Contact photos can be fetched there with your password too; for that your password goes (over the verified HTTPS connection) to exactly this server. A yes is remembered for this account; without it these photos are not shown."),
         }
     }
 

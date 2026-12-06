@@ -2,7 +2,8 @@
 # own libraries (the binaries link FFmpeg, ALSA, PipeWire, Kerberos, FreeType and Fontconfig,
 # whose sonames differ between distributions). x86_64 only. Free GitHub-hosted runner only
 # (ubuntu-latest with containers). Read-only: the packages are workflow artifacts that the
-# maintainer attaches to the GitHub release together with SHA256SUMS.txt (issue #92).
+# maintainer attaches to the GitHub release together with SHA256SUMS.txt (issue #92); on tags
+# their build provenance is attested (job `attest`, issue #357).
 name: linux-packages
 on:
   push:
@@ -110,3 +111,28 @@ jobs:
           name: linux-package-${{ strategy.job-index }}
           path: dist/*
           if-no-files-found: error
+  # Build provenance for the release (issue #357): a separate job without the build, on tags
+  # only, signs every package's digest with GitHub's artifact attestation (Sigstore, keyless).
+  # Only this job may hold `id-token: write` (the short-lived signing certificate) and
+  # `attestations: write` (storing the attestation); neither can push or change the repository.
+  attest:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-package-*
+          path: out
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/*.deb
+            out/*.rpm
+            out/*.pkg.tar.zst

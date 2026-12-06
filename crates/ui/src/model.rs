@@ -843,6 +843,9 @@ pub struct TrustQuestion {
     pub named_by: String,
     /// Named in a contact's presence (an Exchange address), not by an HTTPS answer.
     pub from_presence: bool,
+    /// Not a server question: whether the account's password may go to the token service
+    /// `host` (UCWA password grant, for photos; issue #350).
+    pub password_grant: bool,
 }
 
 /// An invitation to a group conversation or meeting; joining is the user's decision.
@@ -2681,6 +2684,7 @@ impl AppState {
                     user_domain: label(&q.user_domain),
                     named_by: label(&q.named_by),
                     from_presence: q.from_presence,
+                    password_grant: q.password_grant,
                 })
             }
         }

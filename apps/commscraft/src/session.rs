@@ -262,6 +262,10 @@ pub enum ToWorker {
 }
 
 /// Commands waiting in the queue at most (the interface drops and tells when it is full).
+/// Where the body of a password grant (or the refusal) goes back to the photo thread.
+type GrantReply = mpsc::Sender<Result<zeroize::Zeroizing<String>, String>>;
+/// The answer to a UCWA password grant the user did not agree to (issue #350).
+const DECLINED_GRANT: &str = "the password sign-in for photos was not allowed";
 const COMMAND_QUEUE: usize = 256;
 /// Events waiting for the interface at most; the worker waits when it is full.
 const EVENT_QUEUE: usize = 4096;
@@ -806,6 +810,13 @@ struct Session {
     /// The domain of the question on screen, and the questions after it (domain, host).
     trust_asking: Option<String>,
     trust_queue: Vec<(String, String)>,
+    /// Token services the user agreed to send the password to (UCWA password grant, #350).
+    grant_consent: setup::GrantConsent,
+    /// Password grants waiting for the user's answer (token service host, reply), the host of
+    /// the question on screen and the hosts the user said no to in this run.
+    grant_waiting: Vec<(String, GrantReply)>,
+    grant_asking: Option<String>,
+    grant_declined: Vec<String>,
 }
 
 /// A contact list change asked for by the interface.
@@ -1265,7 +1276,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         // #313, #314). Servers from anywhere else are never offered.
         let mut confirm =
             |host: &str, _user_domain: &str, named_by: &str, trust: &mut setup::Trust| {
-                let domain = setup::Trust::domain_of(host);
+                let domain = host.to_string();
                 out.event(AppEvent::TrustQuestion(
                     commscraft_ui::model::TrustQuestion {
                         host: host.to_string(),
@@ -1273,6 +1284,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                         user_domain: user_domain.clone(),
                         named_by: named_by.to_string(),
                         from_presence: false,
+                        password_grant: false,
                     },
                 ));
                 let yes = wait_for_trust(cmds);
@@ -1473,6 +1485,10 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         trust_pending: Vec::new(),
         trust_asking: None,
         trust_queue: Vec::new(),
+        grant_consent: setup::GrantConsent::load(&aor),
+        grant_waiting: Vec::new(),
+        grant_asking: None,
+        grant_declined: Vec::new(),
     };
     let started = Instant::now();
     let mut outputs = s.engine.start(now());
@@ -1564,14 +1580,17 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                         .http_ntlm(&negotiate, &challenge, now(), cert.as_deref());
                     let _ = reply.send(r);
                 }
-                // UW-12: the password grant's body, built where the password is kept.
-                crate::photos::NtlmAsk::PasswordGrant { reply } => {
-                    let r = s
-                        .engine
-                        .with_credentials(commscraft_client::ucwa::password_grant_body)
-                        .flatten()
-                        .ok_or_else(|| "no password for a password sign-in".to_string());
-                    let _ = reply.send(r);
+                // UW-12: the password grant's body, built where the password is kept – only
+                // for a token service the user agreed to (issue #350); else the user is asked.
+                crate::photos::NtlmAsk::PasswordGrant { host, reply } => {
+                    if s.grant_consent.allows(&host) {
+                        let _ = reply.send(s.grant_body());
+                    } else if s.grant_declined.contains(&host) || s.grant_waiting.len() >= 8 {
+                        let _ = reply.send(Err(DECLINED_GRANT.into()));
+                    } else {
+                        s.grant_waiting.push((host, reply));
+                        s.ask_trust(out);
+                    }
                 }
             }
         }
@@ -2651,12 +2670,12 @@ impl Session {
     }
 
     /// Shows the next trust question for an Exchange address from a colleague's contact card,
-    /// unless one is on screen (one at a time; issue #313).
+    /// else the next question about a UCWA password grant, unless one is on screen (one at a
+    /// time; issues #313, #350).
     fn ask_trust(&mut self, out: &Out) {
-        if self.trust_asking.is_some() || self.trust_queue.is_empty() {
+        if self.trust_asking.is_some() || self.grant_asking.is_some() {
             return;
         }
-        let (domain, host) = self.trust_queue.remove(0);
         let user_domain = self
             .engine
             .aor()
@@ -2664,16 +2683,62 @@ impl Session {
             .next()
             .unwrap_or_default()
             .to_string();
-        self.trust_asking = Some(domain.clone());
-        out.event(AppEvent::TrustQuestion(
-            commscraft_ui::model::TrustQuestion {
-                host,
-                domain,
-                user_domain,
-                named_by: String::new(),
-                from_presence: true,
-            },
-        ));
+        if !self.trust_queue.is_empty() {
+            let (domain, host) = self.trust_queue.remove(0);
+            self.trust_asking = Some(domain.clone());
+            out.event(AppEvent::TrustQuestion(
+                commscraft_ui::model::TrustQuestion {
+                    host,
+                    domain,
+                    user_domain,
+                    named_by: String::new(),
+                    from_presence: true,
+                    password_grant: false,
+                },
+            ));
+        } else if let Some((host, _)) = self.grant_waiting.first() {
+            let host = host.clone();
+            self.grant_asking = Some(host.clone());
+            out.event(AppEvent::TrustQuestion(
+                commscraft_ui::model::TrustQuestion {
+                    domain: host.clone(),
+                    host,
+                    user_domain,
+                    named_by: String::new(),
+                    from_presence: false,
+                    password_grant: true,
+                },
+            ));
+        }
+    }
+
+    /// The password grant's body from the sign-in's credentials.
+    fn grant_body(&self) -> Result<zeroize::Zeroizing<String>, String> {
+        self.engine
+            .with_credentials(commscraft_client::ucwa::password_grant_body)
+            .flatten()
+            .ok_or_else(|| "no password for a password sign-in".to_string())
+    }
+
+    /// The user's answer about the password grant for `host`: the waiting grants get the body
+    /// or a refusal; a yes is remembered for the account, a no holds for this run.
+    fn answer_grant(&mut self, host: &str, yes: bool) {
+        if yes {
+            self.grant_consent.remember(host);
+        } else if !self.grant_declined.iter().any(|h| h == host) {
+            self.grant_declined.push(host.to_string());
+        }
+        let (now_answered, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.grant_waiting)
+            .into_iter()
+            .partition(|(h, _)| h == host);
+        self.grant_waiting = rest;
+        for (_, reply) in now_answered {
+            let _ = reply.send(if yes {
+                self.grant_body()
+            } else {
+                Err(DECLINED_GRANT.into())
+            });
+        }
     }
 
     fn command(&mut self, c: ToWorker, out: &Out) -> Vec<Output> {
@@ -2681,6 +2746,11 @@ impl Session {
         match c {
             ToWorker::ResetStatus => self.engine.command(C::ResetStatus, t),
             ToWorker::AnswerTrust(yes) => {
+                if let Some(host) = self.grant_asking.take() {
+                    self.answer_grant(&host, yes);
+                    self.ask_trust(out);
+                    return Vec::new();
+                }
                 let Some(domain) = self.trust_asking.take() else {
                     return Vec::new();
                 };
@@ -4029,7 +4099,7 @@ impl Session {
                                 // Outside the SIP domain and not agreed to yet: the user is
                                 // asked once, as the Windows client asks (issue #313); the
                                 // endpoint waits for the answer.
-                                let domain = setup::Trust::domain_of(&h);
+                                let domain = h.clone();
                                 if self.trust_pending.len() < 8
                                     && !self.trust_pending.iter().any(|(_, u)| u == &ph.ews_url)
                                 {

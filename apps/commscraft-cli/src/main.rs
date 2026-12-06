@@ -87,7 +87,8 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
 --discover-only  run only the discovery and print the result; no password, no sign-in.
 --trust-domain   trust SIP servers in DOMAIN although it differs from your SIP domain (like
               TrustModelData of the Windows client); only for servers named by Autodiscover.
-              A yes on the interactive question is remembered for this account only, in
+              A yes on the interactive question covers that one server and is remembered for
+              this account only, in
               ~/.config/CommSCraft/trusted-domains.d/ACCOUNT.
 --address-book-delay MINUTES  interactive: the offline address book is fetched after sign-in at a
               random time within MINUTES (default 60, 0 = at once; like GalDownloadInitialDelay of
@@ -462,7 +463,7 @@ fn print_provisioning(p: &prov::Provisioning, user_domain: &str) {
 /// Asks on the terminal whether to trust a server outside the SIP domain (never when stdin is
 /// not a terminal) and remembers a yes.
 fn ask_trust(trust: &mut Trust, host: &str, user_domain: &str, named_by: &str) -> bool {
-    let domain = Trust::domain_of(host);
+    let domain = host.to_string();
     if !std::io::stdin().is_terminal() {
         eprintln!("  {host} is outside your SIP domain {user_domain}; to trust it, add --trust-domain {domain}");
         return false;
@@ -470,7 +471,7 @@ fn ask_trust(trust: &mut Trust, host: &str, user_domain: &str, named_by: &str) -
     eprint!(
         "The server {host} is not in your SIP domain {user_domain}.\n\
          It was named by {named_by} over a verified HTTPS connection.\n\
-         Trust servers in {domain} for signing in (your password goes there)? [y/N] "
+         Trust this server for signing in (your password goes there)? [y/N] "
     );
     let _ = std::io::stderr().flush();
     let mut line = String::new();

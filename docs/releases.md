@@ -27,6 +27,23 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    notes and attach the Flatpak bundle, the native packages, `components.txt` and
    `SHA256SUMS.txt`.
 
+## Verifying a download
+Every file built for a release carries a build provenance attestation (issue #357): the
+`attest` job of the `flatpak` and `linux-packages` workflows signs each file's SHA-256 with
+GitHub's artifact attestation (Sigstore, without a key of ours; recorded in the public Sigstore
+transparency log). It proves that the file was built by this repository's workflow from the
+tagged commit – a file swapped on the release page, even together with `SHA256SUMS.txt`, fails.
+With the GitHub CLI:
+
+```sh
+gh attestation verify commscraft-‹version›-debian13-x86_64.deb --repo NelvinBHV/CommSCraft
+gh attestation verify commscraft-‹version›-linux-x86_64.flatpak --repo NelvinBHV/CommSCraft
+```
+
+The Flatpak bundle is renamed for the release; the attestation is bound to its content, not its
+name. `SHA256SUMS.txt` itself is made when the release is assembled and has no attestation; it
+checks a download for transfer errors (`sha256sum -c SHA256SUMS.txt`).
+
 ## Native packages (x86_64)
 Each is built in the distribution's own container against its own libraries, because the binaries
 link FFmpeg, ALSA, PipeWire, Kerberos, FreeType and Fontconfig, whose versions differ between

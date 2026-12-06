@@ -28,8 +28,10 @@ pub enum NtlmAsk {
         cert: Option<Vec<u8>>,
         reply: Sender<Result<Vec<u8>, String>>,
     },
-    /// The body of a UCWA password grant (UW-12), in a wiped buffer.
+    /// The body of a UCWA password grant (UW-12) for the token service on `host`, in a wiped
+    /// buffer; only after the user agreed (issue #350).
     PasswordGrant {
+        host: String,
         reply: Sender<Result<zeroize::Zeroizing<String>, String>>,
     },
 }
@@ -352,10 +354,13 @@ fn run(
                 .map_err(|_| "signed out".to_string())?;
             answer.recv().map_err(|_| "signed out".to_string())?
         };
-        let mut grant = || {
+        let mut grant = |host: &str| {
             let (reply, answer) = mpsc::channel();
             ntlm_tx
-                .send(NtlmAsk::PasswordGrant { reply })
+                .send(NtlmAsk::PasswordGrant {
+                    host: host.to_string(),
+                    reply,
+                })
                 .map_err(|_| "signed out".to_string())?;
             answer.recv().map_err(|_| "signed out".to_string())?
         };

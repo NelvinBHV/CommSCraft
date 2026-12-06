@@ -5,7 +5,11 @@
 //!
 //! A received file is written to a `.part` file in the download folder and gets its name only
 //! when all offered octets arrived; the offered name is reduced to a plain file name (no
-//! folders, no hidden files, no control characters) and never overwrites an existing file.
+//! folders, no hidden files, no control or formatting characters) and never overwrites an
+//! existing file: the `.part` file is created exclusively and readable by the user only, and the
+//! finished file is published under a name nobody else holds. A file is accepted only when it
+//! fits the download folder's free space (with a reserve) and a fixed upper bound. The sender
+//! sends exactly the offered octets.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -32,6 +36,10 @@ const MAX_BACKLOG: usize = 16 * 1024;
 const CHUNK: usize = frame::MAX_PAYLOAD * 8;
 /// Progress reports to the user interface at most this often.
 const PROGRESS_EVERY_MS: u64 = 250;
+/// Largest file accepted, independent of the offered size (design: 64 GiB).
+const MAX_RECEIVE_BYTES: u64 = 64 << 30;
+/// Free space left in the download folder after a received file (design: 1 GiB).
+const FREE_SPACE_RESERVE: u64 = 1 << 30;
 
 pub enum ToFile {
     /// The data stream was answered (again, after the final offer).
@@ -114,7 +122,7 @@ pub fn safe_name(offered: &str) -> String {
     let last = offered.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut name: String = last
         .chars()
-        .filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c))
+        .filter(|c| !c.is_control() && !is_format(*c) && !"<>:\"|?*".contains(*c))
         .collect();
     name = name.trim().trim_start_matches('.').trim().to_string();
     while name.len() > 200 {
@@ -127,23 +135,87 @@ pub fn safe_name(offered: &str) -> String {
     }
 }
 
-/// A free path for `name` in `dir`: `name`, else `stem (2).ext`, … (never overwrites).
-fn free_path(dir: &Path, name: &str) -> PathBuf {
-    let p = dir.join(name);
-    if !p.exists() {
-        return p;
-    }
+/// Invisible formatting characters (Unicode general category Cf and the like) that can make a
+/// name look different from what it is, e.g. the bidirectional overrides that turn
+/// "x\u{202E}fdp.exe" into an apparent "xexe.pdf" (Unicode TR 9 §2; TR 36 §2.3).
+fn is_format(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{070F}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
+        | '\u{FFF9}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}' | '\u{13430}'..='\u{1343F}'
+        | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0001}'
+        | '\u{E0020}'..='\u{E007F}')
+}
+
+/// The candidate names for `name`: `name`, `stem (2).ext`, … `stem (999).ext`, then one with
+/// the time.
+fn candidates(name: &str) -> impl Iterator<Item = String> + '_ {
     let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-        _ => (name.to_string(), String::new()),
+        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+        _ => (name, String::new()),
     };
-    for n in 2..1000 {
-        let p = dir.join(format!("{stem} ({n}){ext}"));
-        if !p.exists() {
-            return p;
+    let last = format!("{stem} ({}){ext}", now_ms());
+    std::iter::once(name.to_string())
+        .chain((2..1000).map(move |n| format!("{stem} ({n}){ext}")))
+        .chain(std::iter::once(last))
+}
+
+/// Creates a new file for `name` in `dir` that did not exist before (`O_EXCL`), readable and
+/// writable by the user only; the next candidate name when one is taken.
+fn create_private(dir: &Path, name: &str) -> std::io::Result<(PathBuf, File)> {
+    let mut last = std::io::Error::other("no free name");
+    for candidate in candidates(name) {
+        let p = dir.join(candidate);
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        match o.open(&p) {
+            Ok(f) => return Ok((p, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
+            Err(e) => return Err(e),
         }
     }
-    dir.join(format!("{stem} ({}){ext}", now_ms()))
+    Err(last)
+}
+
+/// Gives the finished `.part` file its name without ever replacing a file: a hard link under a
+/// free name (fails when the name is taken), then the `.part` name is removed. Where the file
+/// system has no hard links, the name is first claimed with an exclusive empty file and the
+/// `.part` file renamed onto that claim.
+fn publish(part: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let mut last = std::io::Error::other("no free name");
+    for candidate in candidates(name) {
+        let target = dir.join(candidate);
+        match std::fs::hard_link(part, &target) {
+            Ok(()) => {
+                std::fs::remove_file(part)?;
+                return Ok(target);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
+            Err(_) => {
+                let (claim, f) = create_private(dir, name)?;
+                drop(f);
+                return std::fs::rename(part, &claim).map(|()| claim);
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Whether a file of `size` octets may be received into `dir`: below the fixed bound and with
+/// the reserve left free (an unknown free space counts as none).
+fn fits(dir: &Path, size: u64) -> Result<(), String> {
+    if size > MAX_RECEIVE_BYTES {
+        return Err("the file is larger than CommSCraft accepts (64 GiB)".into());
+    }
+    let free = rustix::fs::statvfs(dir)
+        .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
+        .unwrap_or(0);
+    if size.saturating_add(FREE_SPACE_RESERVE) > free {
+        return Err("not enough free space in the download folder".into());
+    }
+    Ok(())
 }
 
 pub fn spawn(
@@ -273,15 +345,18 @@ fn run(
                     {
                         if part.is_none() {
                             let name = safe_name(&machine.file().name);
-                            let opened = std::fs::create_dir_all(&*dir).and_then(|()| {
-                                let p = free_path(dir, &format!("{name}.part"));
-                                File::create(&p).map(|f| (p, f))
-                            });
+                            let opened = std::fs::create_dir_all(&*dir)
+                                .map_err(|e| format!("cannot write the file: {e}"))
+                                .and_then(|()| fits(dir, machine.file().size))
+                                .and_then(|()| {
+                                    create_private(dir, &format!("{name}.part"))
+                                        .map_err(|e| format!("cannot write the file: {e}"))
+                                });
                             match opened {
                                 Ok(pf) => *part = Some(pf),
-                                Err(e) => {
+                                Err(why) => {
                                     control(machine.decline());
-                                    break 'run format!("cannot write the file: {e}");
+                                    break 'run why;
                                 }
                             }
                             last_activity = now;
@@ -365,11 +440,23 @@ fn run(
                     }
                     let mut buf = vec![0u8; CHUNK];
                     while media.tcp_backlog() < MAX_BACKLOG && !*finished {
-                        match source.read(&mut buf) {
-                            Ok(0) => {
-                                *finished = true;
-                                media.send_data(&frame::end(transfer), now);
+                        // Exactly the offered octets: never more, and a file that shrank or
+                        // grew since the offer stops the transfer.
+                        let left = size.saturating_sub(done_bytes);
+                        if left == 0 {
+                            match source.read(&mut [0u8; 1]) {
+                                Ok(0) => {}
+                                Ok(_) => break 'run "the file changed while it was sent".into(),
+                                Err(e) => break 'run format!("cannot read the file: {e}"),
                             }
+                            *finished = true;
+                            machine.all_sent();
+                            media.send_data(&frame::end(transfer), now);
+                            break;
+                        }
+                        let want = usize::try_from(left).unwrap_or(CHUNK).min(CHUNK);
+                        match source.read(buf.get_mut(..want).unwrap_or_default()) {
+                            Ok(0) => break 'run "the file changed while it was sent".into(),
                             Ok(n) => {
                                 for f in frame::data(buf.get(..n).unwrap_or_default()) {
                                     media.send_data(&f, now);
@@ -401,9 +488,8 @@ fn run(
                             .map(str::to_string)
                             .unwrap_or_else(|| "file".into());
                         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-                        let target = free_path(&dir, &name);
-                        match std::fs::rename(&path, &target) {
-                            Ok(()) => {
+                        match publish(&path, &dir, &name) {
+                            Ok(target) => {
                                 let _ = events.send(FromFile::Saved(id, target));
                             }
                             Err(e) => break format!("cannot save the file: {e}"),
@@ -466,6 +552,9 @@ mod tests {
         assert_eq!(safe_name(".."), "file");
         assert_eq!(safe_name(""), "file");
         assert!(safe_name(&"x".repeat(500)).len() <= 200);
+        // Bidirectional overrides and zero-width characters are taken out.
+        assert_eq!(safe_name("x\u{202E}fdp.exe"), "xfdp.exe");
+        assert_eq!(safe_name("a\u{200B}b\u{2066}c\u{FEFF}.txt"), "abc.txt");
     }
 
     #[test]
@@ -473,8 +562,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cs-ft-{}", now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), b"x").unwrap();
-        assert_eq!(free_path(&dir, "a.txt"), dir.join("a (2).txt"));
-        assert_eq!(free_path(&dir, "b"), dir.join("b"));
+        // The part file is new and private.
+        let (part, mut f) = create_private(&dir, "a.txt.part").unwrap();
+        f.write_all(b"new").unwrap();
+        drop(f);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&part).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let (again, _) = create_private(&dir, "a.txt.part").unwrap();
+        assert_eq!(again, dir.join("a.txt (2).part"));
+        // Publishing takes the next free name and leaves the old file alone.
+        let target = publish(&part, &dir, "a.txt").unwrap();
+        assert_eq!(target, dir.join("a (2).txt"));
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"x");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(!part.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn oversized_files_are_refused() {
+        let dir = std::env::temp_dir();
+        assert!(fits(&dir, MAX_RECEIVE_BYTES + 1).is_err());
+        assert!(fits(&dir, u64::MAX).is_err());
+        assert!(fits(&dir, 1).is_ok());
     }
 }

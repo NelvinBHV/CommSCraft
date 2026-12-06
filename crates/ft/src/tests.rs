@@ -215,6 +215,7 @@ fn both_sides_run_the_observed_flow() {
     }
     assert_eq!(got, content);
     assert_eq!(r.outcome(), &Outcome::Done);
+    s.all_sent();
     let fin: Vec<Message> = progress.iter().flat_map(|m| s.on_message(m)).collect();
     assert_eq!(
         fin,
@@ -273,4 +274,29 @@ fn declines_and_oversized_data_end_the_transfer() {
         }
     ));
     assert_eq!(s.transfer(), None);
+}
+
+#[test]
+fn an_early_completion_report_fails_the_sender() {
+    use transfer::*;
+    let file = FileInfo {
+        id: "{X}".into(),
+        name: "a".into(),
+        size: 10,
+    };
+    let mut s = Sender::new(file.clone());
+    s.on_message(&Message::Download {
+        request: 2,
+        id: "{X}".into(),
+        name: "a".into(),
+    });
+    // The receiver claims the whole file before we sent it: no success, the transfer fails.
+    let out = s.on_message(&Message::Progress {
+        notify: 4,
+        transfer: 2,
+        from: 0,
+        to: 9,
+    });
+    assert!(out.is_empty());
+    assert!(matches!(s.outcome(), Outcome::Failed(_)));
 }
