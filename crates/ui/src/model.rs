@@ -479,6 +479,8 @@ impl FileTransfer {
 
 /// File transfers kept for the conversations (the oldest finished ones go first).
 pub const MAX_FILES: usize = 32;
+/// Earlier, not ended sessions kept per conversation (the oldest is forgotten first).
+pub const MAX_FORMER_SESSIONS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
@@ -487,6 +489,9 @@ pub struct Conversation {
     pub urgent: bool,
     /// The session's conversation ID once it is known.
     pub session: Option<u32>,
+    /// Earlier sessions with the same person that did not end (the other side vanished without
+    /// ending them): their messages still land here, our messages go through `session`.
+    pub former: Vec<u32>,
     pub title: String,
     /// One peer, or `None` for a group.
     pub peer: Option<String>,
@@ -1451,13 +1456,13 @@ impl AppState {
     fn by_session(&mut self, session: u32) -> Option<&mut Conversation> {
         self.conversations
             .iter_mut()
-            .find(|c| c.session == Some(session))
+            .find(|c| c.session == Some(session) || c.former.contains(&session))
     }
 
     pub fn key_of_session(&self, session: u32) -> Option<ConvKey> {
         self.conversations
             .iter()
-            .find(|c| c.session == Some(session))
+            .find(|c| c.session == Some(session) || c.former.contains(&session))
             .map(|c| c.key)
     }
 
@@ -1555,6 +1560,7 @@ impl AppState {
             key,
             urgent: false,
             session,
+            former: Vec::new(),
             title,
             peer,
             participants: Vec::new(),
@@ -1684,6 +1690,7 @@ impl AppState {
                         if matches!(conv.state, ConvState::Open | ConvState::Opening) {
                             conv.state = ConvState::Ended;
                         }
+                        conv.former.clear();
                         conv.typing = false;
                     }
                     let ids: Vec<u32> = self.calls.iter().map(|c| c.id).collect();
@@ -1899,13 +1906,27 @@ impl AppState {
                     }
                 }
                 // As in the Windows client: someone writing to us lands in the window we already
-                // have with them (not yet started, or ended) instead of a second one.
+                // have with them (not yet started, or ended) instead of a second one. One that is
+                // still open takes the new session too (the other side's old session vanished
+                // without ending, e.g. its client crashed); the old one stays known until it ends.
                 if incoming {
-                    if let Some(c) = self.conversations.iter_mut().find(|c| {
-                        c.peer.as_deref() == Some(peer.as_str())
-                            && c.room.is_none()
-                            && c.state != ConvState::Open
-                    }) {
+                    let mine = |c: &Conversation| {
+                        c.peer.as_deref() == Some(peer.as_str()) && c.room.is_none()
+                    };
+                    let at = self
+                        .conversations
+                        .iter()
+                        .position(|c| mine(c) && c.state != ConvState::Open)
+                        .or_else(|| self.conversations.iter().position(&mine));
+                    if let Some(c) = at.and_then(|i| self.conversations.get_mut(i)) {
+                        if c.state == ConvState::Open {
+                            if let Some(old) = c.session {
+                                if c.former.len() >= MAX_FORMER_SESSIONS {
+                                    c.former.remove(0);
+                                }
+                                c.former.push(old);
+                            }
+                        }
                         c.session = Some(session);
                         c.state = ConvState::Open;
                         return;
@@ -2130,8 +2151,13 @@ impl AppState {
             }
             AppEvent::ConversationEnded { session } => {
                 if let Some(c) = self.by_session(session) {
-                    c.state = ConvState::Ended;
-                    c.typing = false;
+                    // An earlier session ending leaves the current one open.
+                    if c.former.contains(&session) {
+                        c.former.retain(|s| *s != session);
+                    } else {
+                        c.state = ConvState::Ended;
+                        c.typing = false;
+                    }
                 }
             }
             // Handled by the interface (it opens the window).
