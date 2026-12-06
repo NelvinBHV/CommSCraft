@@ -1739,6 +1739,92 @@ pub(crate) fn call(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, id: u32) {
         });
 }
 
+/// Control of a screen shared with us over RDP ([MS-RDPEMC]): ask for it and give it back
+/// with the button at the picture's top right; while we have it, mouse and keyboard over the
+/// picture go to the sharer (the keyboard once the picture has the focus).
+fn remote_control(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    call: u32,
+    state: crate::model::RemoteControl,
+    shown: egui::Rect,
+) {
+    use crate::model::RemoteControl as Rc;
+    let t = app.t;
+    if state == Rc::Granted {
+        let id = egui::Id::unique(("remote-screen", call));
+        let r = ui.interact(shown, id, egui::Sense::click());
+        if r.clicked() || r.secondary_clicked() {
+            r.request_focus();
+        }
+        let keys = r.has_focus();
+        if keys {
+            // Tab, arrows and Escape go to the sharer, not to egui's focus navigation.
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                )
+            });
+        }
+        let events = ui.input(|i| i.events.clone());
+        let mut input = crate::remote_input::collect(&events, shown, keys, &mut app.remote_held);
+        if !keys {
+            input.extend(crate::remote_input::release(&mut app.remote_held));
+        }
+        if !input.is_empty() {
+            app.emit(UiIntent::RemoteInput { call, input });
+        }
+        ui.painter().rect_stroke(
+            shown,
+            egui::CornerRadius::ZERO,
+            egui::Stroke::new(2.0, pal.primary),
+            egui::StrokeKind::Outside,
+        );
+        ui.painter().text(
+            shown.left_top() + egui::vec2(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            t.remote_hint,
+            egui::FontId::proportional(13.0),
+            egui::Color32::WHITE,
+        );
+    }
+    let label = match state {
+        Rc::Offered => t.remote_ask,
+        Rc::Asked => t.remote_asked,
+        Rc::Granted => t.remote_give_back,
+    };
+    let size = egui::vec2(170.0, 28.0);
+    let at = egui::Rect::from_min_size(shown.right_top() + egui::vec2(-size.x - 10.0, 10.0), size);
+    let b = ui.put(
+        at,
+        egui::Button::new(label).sense(if state == Rc::Asked {
+            egui::Sense::hover()
+        } else {
+            egui::Sense::click()
+        }),
+    );
+    if b.clicked() {
+        match state {
+            Rc::Offered => app.emit(UiIntent::RemoteControl { call, on: true }),
+            Rc::Granted => {
+                let input = crate::remote_input::release(&mut app.remote_held);
+                if !input.is_empty() {
+                    app.emit(UiIntent::RemoteInput { call, input });
+                }
+                app.emit(UiIntent::RemoteControl { call, on: false });
+            }
+            Rc::Asked => {}
+        }
+    }
+}
+
 /// The dark stage of a call in its conversation window.
 const STAGE: egui::Color32 = egui::Color32::from_rgb(0x16, 0x18, 0x1c);
 
@@ -2069,6 +2155,9 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
                 egui::FontId::proportional(15.0),
                 light,
             );
+            if let Some(rc) = app.state.remote_control.get(&call.id).copied() {
+                remote_control(app, ui, pal, call.id, rc, shown);
+            }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(66));
         }

@@ -1120,6 +1120,69 @@ fn a_shared_screen_in_a_meeting_is_offered_for_viewing() {
     assert!(h.query_by_label_contains("gibt frei").is_none());
 }
 
+/// A screen shared with us over RDP: control is asked for from the stage; once granted, the
+/// pointer over the picture goes to the sharer; it is given back with the same button.
+#[test]
+fn control_of_a_shared_screen_is_asked_for_and_given_back() {
+    use commscraft_ui::model::{RemoteControl, RemoteInput};
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 4,
+        peer: "sip:anna@b.de".into(),
+        incoming: true,
+        at: NOW - 60,
+    });
+    ui.state.apply(AppEvent::CallConnected {
+        id: 4,
+        at: NOW - 50,
+    });
+    ui.state.apply(AppEvent::VideoFrame {
+        call: 4,
+        width: 160,
+        height: 90,
+        rgba: vec![40; 160 * 90 * 4],
+    });
+    ui.state.apply(AppEvent::RemoteControl {
+        call: 4,
+        state: Some(RemoteControl::Offered),
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    h.get_by_label("Steuerung anfordern").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::RemoteControl { call: 4, on: true })));
+    h.state_mut().ui.state.apply(AppEvent::RemoteControl {
+        call: 4,
+        state: Some(RemoteControl::Granted),
+    });
+    h.run();
+    let button = h.get_by_label("Steuerung abgeben").rect();
+    let over = egui::pos2(button.center().x, button.max.y + 40.0);
+    h.event(egui::Event::PointerMoved(over));
+    h.run();
+    assert!(h.state().intents.iter().any(|i| matches!(i,
+        UiIntent::RemoteInput { call: 4, input } if matches!(input[0], RemoteInput::Move { .. }))));
+    h.get_by_label("Steuerung abgeben").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::RemoteControl { call: 4, on: false })));
+    // The call ends: no control left.
+    h.state_mut().ui.state.apply(AppEvent::CallEnded {
+        id: 4,
+        status: 0,
+        at: NOW,
+    });
+    assert!(h.state().ui.state.remote_control.is_empty());
+}
+
 #[test]
 fn a_call_is_transferred_to_the_party_of_another_call() {
     use commscraft_ui::model::CallState;

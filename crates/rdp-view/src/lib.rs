@@ -16,8 +16,9 @@
 //! between viewer and the sharer's side (§1.5), and no Security Exchange PDU (§3.1.5, p. 9) – so
 //! we offer no encryption method and send none. The FriendlyName of [MS-RDPEMC] is the
 //! participants' SIP URI (§3.1, p. 9); the sharer sends it on the multiparty channel `encomsp`,
-//! which we join and whose data we take without acting on it (inference: viewing needs no
-//! control request).
+//! which we join. On it the viewer asks for control ([MS-RDPEMC] v20240423 §2.2.4.3, module
+//! `encomsp`); once the sharer lists us with MAY_INTERACT, mouse and keyboard go to the sharer
+//! as fast-path input ([MS-RDPBCGR] §2.2.8.1.2) – never before.
 //!
 //! Security by design: the input is hostile; PDUs are framed with IronRDP's length check and at
 //! most [`MAX_PDU`] bytes, the input buffer is bounded, every decode error ends the session, the
@@ -67,6 +68,8 @@ use ironrdp_session::{
 use ironrdp_svc::{StaticChannelSet, SvcClientProcessor, SvcMessage, SvcProcessor};
 use std::borrow::Cow;
 
+pub mod encomsp;
+
 /// Largest RDP PDU taken (design; [MS-RDPBCGR] PDUs are at most 16 bit long, fast-path 15 bit).
 pub const MAX_PDU: usize = 64 * 1024;
 /// Most bytes waiting for a whole PDU (design).
@@ -113,7 +116,55 @@ pub enum Event {
     },
     /// The sharer ended the session.
     Ended(String),
+    /// Our control level changed: we may (or may no longer) use mouse and keyboard on the
+    /// shared screen ([MS-RDPEMC] §2.2.4.1 MAY_INTERACT).
+    Control(bool),
+    /// The sharer answered our control request (its reason code, [MS-RDPEMC] §2.2.4.4).
+    ControlAnswer(u32),
 }
+
+/// A mouse button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+/// Mouse and keyboard input for the shared screen (screen coordinates of the sharer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserInput {
+    Move {
+        x: u16,
+        y: u16,
+    },
+    Button {
+        x: u16,
+        y: u16,
+        button: Button,
+        down: bool,
+    },
+    /// Wheel turned: positive away from the user, in units of 120 per notch.
+    Wheel {
+        x: u16,
+        y: u16,
+        delta: i16,
+    },
+    /// A key by its scan code ([MS-RDPBCGR] §2.2.8.1.2.2.1); `extended` for the E0 keys.
+    Key {
+        scancode: u8,
+        extended: bool,
+        down: bool,
+    },
+    /// A character as UTF-16 code unit ([MS-RDPBCGR] §2.2.8.1.2.2.2).
+    Unicode {
+        unit: u16,
+        down: bool,
+    },
+}
+
+/// Most `encomsp` PDUs kept until the viewer reads them (design).
+const MAX_ENCOMSP_PENDING: usize = 256;
 
 /// Settings of the viewer.
 #[derive(Debug, Clone)]
@@ -127,10 +178,11 @@ pub struct Config {
     pub client_name: String,
 }
 
-/// The `encomsp` channel: joined, its data taken without answer.
+/// The `encomsp` channel: its PDUs decoded and kept for the viewer ([MS-RDPEMC]).
 #[derive(Debug, Default)]
 struct Encomsp {
-    received: usize,
+    pending: Vec<encomsp::Pdu>,
+    broken: Option<encomsp::Error>,
 }
 
 impl_as_any!(Encomsp);
@@ -141,7 +193,16 @@ impl SvcProcessor for Encomsp {
     }
 
     fn process(&mut self, payload: &[u8]) -> ironrdp_pdu::PduResult<Vec<SvcMessage>> {
-        self.received = self.received.saturating_add(payload.len());
+        match encomsp::decode(payload) {
+            Ok(pdus) => {
+                let room = MAX_ENCOMSP_PENDING.saturating_sub(self.pending.len());
+                if pdus.len() > room {
+                    self.broken = Some(encomsp::Error::Length);
+                }
+                self.pending.extend(pdus.into_iter().take(room));
+            }
+            Err(e) => self.broken = Some(e),
+        }
         Ok(Vec::new())
     }
 }
@@ -308,6 +369,8 @@ pub struct Viewer {
     /// ([`STATIC_CHANNELS`]).
     static_channels: Vec<u16>,
     image: Option<DecodedImage>,
+    /// Our own entry in the participant list ([MS-RDPEMC] §2.2.4.1).
+    own: encomsp::Own,
 }
 
 /// The cookie's name: the first 9 characters of our SIP URI with its scheme, as the Windows
@@ -370,6 +433,7 @@ impl Viewer {
                 user_channel: 0,
                 static_channels: Vec::new(),
                 image: None,
+                own: encomsp::Own::default(),
             },
             bytes,
         ))
@@ -385,6 +449,113 @@ impl Viewer {
     /// Whether the session is active.
     pub fn active(&self) -> bool {
         matches!(self.state, State::Active(_))
+    }
+
+    /// Whether the sharer lets us use mouse and keyboard ([MS-RDPEMC] MAY_INTERACT).
+    pub fn has_control(&self) -> bool {
+        self.own.may_interact()
+    }
+
+    /// Asks the sharer for control (`true`) or gives it back (`false`): the Change Participant
+    /// Control Level PDU on `encomsp` ([MS-RDPEMC] §2.2.4.3), REQUEST_VIEW with or without
+    /// REQUEST_INTERACT. Needs an active session and our participant ID.
+    pub fn request_control(&mut self, on: bool) -> Result<Vec<u8>, Error> {
+        let id = self
+            .own
+            .id
+            .ok_or_else(|| Error::Protocol("no participant ID from the sharer yet".into()))?;
+        let State::Active(stage) = &self.state else {
+            return Err(Error::Protocol("session not active".into()));
+        };
+        let flags = if on {
+            encomsp::REQUEST_VIEW | encomsp::REQUEST_INTERACT
+        } else {
+            encomsp::REQUEST_VIEW
+        };
+        let message = SvcMessage::from(encomsp::control_change(flags, id));
+        stage
+            .process_svc_processor_messages(ironrdp_svc::SvcProcessorMessages::<Encomsp>::new(
+                vec![message],
+            ))
+            .map_err(|e| protocol("control request", with_sources(&e)))
+    }
+
+    /// Mouse and keyboard input as fast-path input PDUs ([MS-RDPBCGR] §2.2.8.1.2), only while
+    /// we have control; coordinates are kept inside the screen.
+    pub fn input(&mut self, events: &[UserInput]) -> Result<Vec<Vec<u8>>, Error> {
+        use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
+        use ironrdp_pdu::input::mouse::{MousePdu, PointerFlags};
+        if !self.own.may_interact() {
+            return Ok(Vec::new());
+        }
+        let (Some(image), State::Active(stage)) = (self.image.as_mut(), &mut self.state) else {
+            return Ok(Vec::new());
+        };
+        let (w, h) = (image.width(), image.height());
+        let clamp = |x: u16, y: u16| (x.min(w.saturating_sub(1)), y.min(h.saturating_sub(1)));
+        let mouse = |flags: PointerFlags, x: u16, y: u16, wheel: i16| {
+            let (x, y) = clamp(x, y);
+            FastPathInputEvent::MouseEvent(MousePdu {
+                flags,
+                number_of_wheel_rotation_units: wheel,
+                x_position: x,
+                y_position: y,
+            })
+        };
+        let list: Vec<FastPathInputEvent> = events
+            .iter()
+            .map(|e| match *e {
+                UserInput::Move { x, y } => mouse(PointerFlags::MOVE, x, y, 0),
+                UserInput::Button { x, y, button, down } => {
+                    let mut f = match button {
+                        Button::Left => PointerFlags::LEFT_BUTTON,
+                        Button::Right => PointerFlags::RIGHT_BUTTON,
+                        Button::Middle => PointerFlags::MIDDLE_BUTTON_OR_WHEEL,
+                    };
+                    if down {
+                        f |= PointerFlags::DOWN;
+                    }
+                    mouse(f, x, y, 0)
+                }
+                // The rotation is 9 bits, its sign in WHEEL_NEGATIVE, which IronRDP sets
+                // ([MS-RDPBCGR] §2.2.8.1.1.3.1.1.3).
+                UserInput::Wheel { x, y, delta } => {
+                    mouse(PointerFlags::VERTICAL_WHEEL, x, y, delta.clamp(-255, 255))
+                }
+                UserInput::Key {
+                    scancode,
+                    extended,
+                    down,
+                } => {
+                    let mut f = KeyboardFlags::empty();
+                    if !down {
+                        f |= KeyboardFlags::RELEASE;
+                    }
+                    if extended {
+                        f |= KeyboardFlags::EXTENDED;
+                    }
+                    FastPathInputEvent::KeyboardEvent(f, scancode)
+                }
+                UserInput::Unicode { unit, down } => FastPathInputEvent::UnicodeKeyboardEvent(
+                    if down {
+                        KeyboardFlags::empty()
+                    } else {
+                        KeyboardFlags::RELEASE
+                    },
+                    unit,
+                ),
+            })
+            .collect();
+        let outputs = stage
+            .process_fastpath_input(image, &list)
+            .map_err(|e| protocol("input", with_sources(&e)))?;
+        Ok(outputs
+            .into_iter()
+            .filter_map(|o| match o {
+                ActiveStageOutput::ResponseFrame(b) => Some(b),
+                _ => None,
+            })
+            .collect())
     }
 
     /// Takes bytes from the sharer (in order, as `media::data` hands them over).
@@ -832,6 +1003,20 @@ impl Viewer {
                     ended = true;
                 }
                 _ => {}
+            }
+        }
+        // What came on `encomsp`: our control level and the answers to our requests.
+        if let Some(channel) = stage.get_svc_processor_mut::<Encomsp>() {
+            if let Some(e) = channel.broken.take() {
+                return Err(protocol("multiparty channel", format!("{e:?}")));
+            }
+            for pdu in std::mem::take(&mut channel.pending) {
+                if self.own.take(&pdu) {
+                    out.push(Event::Control(self.own.may_interact()));
+                }
+                if let encomsp::Pdu::ControlResponse { reason, .. } = pdu {
+                    out.push(Event::ControlAnswer(reason));
+                }
             }
         }
         // The pipeline sits behind `GfxCodecIds`, so the active stage does not find it by its

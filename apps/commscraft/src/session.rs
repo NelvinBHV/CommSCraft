@@ -81,6 +81,16 @@ pub enum ToWorker {
     RefreshMeetings,
     /// Schedule the own static meeting ([MS-CONFPRO] addConference static="true").
     CreateStaticMeeting,
+    /// Ask for control of a screen shared with us over RDP, or give it back ([MS-RDPEMC]).
+    RemoteControl {
+        call: u32,
+        on: bool,
+    },
+    /// Mouse and keyboard for that screen.
+    RemoteInput {
+        call: u32,
+        input: Vec<rdp_call::RemoteInput>,
+    },
     CallUser {
         peer: String,
     },
@@ -2416,9 +2426,40 @@ impl Session {
                             id: call,
                             state: VideoState::Window,
                         });
+                        // A screen shared 1:1 over RDP: control can be asked for.
+                        if self.v.rdp.contains_key(&call) {
+                            out.event(AppEvent::RemoteControl {
+                                call,
+                                state: Some(commscraft_ui::model::RemoteControl::Offered),
+                            });
+                        }
                     }
                 }
                 out.notice(NoticeKind::Info, n);
+                Vec::new()
+            }
+            R::Control(rid, on) => {
+                if let Some(&call) = self.v.rdp_call_of.get(&rid) {
+                    use commscraft_ui::model::RemoteControl as Rc;
+                    out.event(AppEvent::RemoteControl {
+                        call,
+                        state: Some(if on { Rc::Granted } else { Rc::Offered }),
+                    });
+                }
+                Vec::new()
+            }
+            R::ControlRefused(rid, reason) => {
+                if let Some(&call) = self.v.rdp_call_of.get(&rid) {
+                    trace_line(&format!("control refused: reason {reason:#010x}"));
+                    out.event(AppEvent::RemoteControl {
+                        call,
+                        state: Some(commscraft_ui::model::RemoteControl::Offered),
+                    });
+                    out.notice(
+                        NoticeKind::Info,
+                        "control of the shared screen was declined – the presenter can still give you control from their sharing toolbar",
+                    );
+                }
                 Vec::new()
             }
             R::Ended(rid, why) => {
@@ -3191,6 +3232,26 @@ impl Session {
                 o
             }
             ToWorker::CreateStaticMeeting => self.engine.command(C::ScheduleStaticMeeting, t),
+            ToWorker::RemoteControl { call, on } => {
+                if let Some(h) = self.v.rdp.get(&call) {
+                    let _ = h.tx.send(rdp_call::ToRdp::Control(on));
+                    out.event(AppEvent::RemoteControl {
+                        call,
+                        state: Some(if on {
+                            commscraft_ui::model::RemoteControl::Asked
+                        } else {
+                            commscraft_ui::model::RemoteControl::Offered
+                        }),
+                    });
+                }
+                Vec::new()
+            }
+            ToWorker::RemoteInput { call, input } => {
+                if let Some(h) = self.v.rdp.get(&call) {
+                    let _ = h.tx.send(rdp_call::ToRdp::Input(input));
+                }
+                Vec::new()
+            }
             ToWorker::ViewMeetingScreen { session } => {
                 if self.v.sharing.contains(&session) && !self.v.screen_source.contains_key(&session)
                 {

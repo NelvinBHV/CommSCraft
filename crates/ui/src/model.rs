@@ -721,6 +721,58 @@ pub struct Meeting {
 /// Added to a call's ID for its self view (our own camera picture) in [`AppState::video`].
 pub const SELF_VIEW: u32 = 0x8000_0000;
 
+/// Control of a screen shared with us over RDP ([MS-RDPEMC] §2.2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteControl {
+    /// Viewing; control can be asked for.
+    Offered,
+    /// Asked for; the sharer decides.
+    Asked,
+    /// Mouse and keyboard go to the sharer.
+    Granted,
+}
+
+/// A mouse button on the shared screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteButton {
+    Left,
+    Right,
+    Middle,
+}
+
+/// Input for a shared screen; positions as fractions of the picture in units of 1/65 535
+/// (0 left or top, 65 535 right or bottom).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteInput {
+    Move {
+        x: u16,
+        y: u16,
+    },
+    Button {
+        x: u16,
+        y: u16,
+        button: RemoteButton,
+        down: bool,
+    },
+    /// Positive away from the user, 120 per notch.
+    Wheel {
+        x: u16,
+        y: u16,
+        delta: i16,
+    },
+    /// A key by its scan code (set 1); `extended` for the E0 keys.
+    Key {
+        scancode: u8,
+        extended: bool,
+        down: bool,
+    },
+    /// A typed character (UTF-16 code unit).
+    Unicode {
+        unit: u16,
+        down: bool,
+    },
+}
+
 /// The latest received picture of a call (RGBA), shown in its conversation window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoFrame {
@@ -1114,6 +1166,11 @@ pub enum AppEvent {
         session: u32,
         view: MeetingView,
     },
+    /// Control of the screen shared in a call (`None`: no RDP screen any more).
+    RemoteControl {
+        call: u32,
+        state: Option<RemoteControl>,
+    },
     /// A received picture of a call (RGBA).
     VideoFrame {
         call: u32,
@@ -1414,6 +1471,8 @@ pub struct AppState {
     pub history_open: Option<(String, Option<Result<String, String>>)>,
     /// The latest received picture per call.
     pub video: BTreeMap<u32, VideoFrame>,
+    /// Control of a screen shared with us over RDP, per call ([MS-RDPEMC]).
+    pub remote_control: BTreeMap<u32, RemoteControl>,
 }
 
 impl Default for AppState {
@@ -1457,6 +1516,7 @@ impl Default for AppState {
             mic_level: None,
             history: None,
             video: BTreeMap::new(),
+            remote_control: BTreeMap::new(),
             history_open: None,
             rate_call: None,
             appointments: None,
@@ -1712,6 +1772,7 @@ impl AppState {
         self.captions.remove(&id);
         self.video.remove(&id);
         self.video.remove(&(id | SELF_VIEW));
+        self.remote_control.remove(&id);
         if let Some(call) = self
             .calls
             .iter()
@@ -2447,6 +2508,14 @@ impl AppState {
                     c.meeting = Some(view);
                 }
             }
+            AppEvent::RemoteControl { call, state } => match state {
+                Some(st) if self.calls.iter().any(|c| c.id == call) => {
+                    self.remote_control.insert(call, st);
+                }
+                _ => {
+                    self.remote_control.remove(&call);
+                }
+            },
             AppEvent::VideoFrame {
                 call,
                 width,
