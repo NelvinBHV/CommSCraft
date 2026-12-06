@@ -117,7 +117,7 @@ pub const MAX_FIRST_MESSAGE: usize = 1024;
 
 /// The INVITE header that carries the first message of a 1:1 session, so the invited client can
 /// show it at once (`Ms-Text-Format: text/plain; charset=UTF-8; ms-body=<base64>`). Interop,
-/// `tested-in-lab`: the Windows client sends exactly this (plus HTML and RTF variants in
+/// observed in the lab: the Windows client sends exactly this (plus HTML and RTF variants in
 /// `Ms-Im-Format`) and still sends the message as MESSAGE after the session is set up; no Open
 /// Specification describes the header (open point). The text is made printable and bounded.
 pub fn first_message_header(m: &mut Message, text: &str) {
@@ -211,7 +211,7 @@ fn accepts(body: &[u8], kind: &str) -> bool {
 }
 
 /// A formatted message in Rich Text Format (`html::to_rtf`), `Content-Type: text/rtf` without
-/// parameters as with `text/html` (`tested-in-lab`).
+/// parameters as with `text/html` (observed in the lab).
 pub fn message_rtf(dialog: &mut Dialog, rtf: &str) -> Result<Message, Error> {
     if rtf.trim().is_empty() {
         return Err(Error::EmptyText);
@@ -227,7 +227,7 @@ pub fn message_rtf(dialog: &mut Dialog, rtf: &str) -> Result<Message, Error> {
 
 /// A formatted message (`text/html`), in the form the Windows client sends (`html::to_html`):
 /// `Content-Type: text/html` without parameters – with `; charset=UTF-8` the Windows client
-/// accepts the message (200) but does not show it (`tested-in-lab`).
+/// accepts the message (200) but does not show it (observed in the lab).
 pub fn message_html(dialog: &mut Dialog, html: &str) -> Result<Message, Error> {
     if html.trim().is_empty() {
         return Err(Error::EmptyText);
@@ -242,7 +242,7 @@ pub fn message_html(dialog: &mut Dialog, html: &str) -> Result<Message, Error> {
 }
 
 /// A high-priority message: the `Priority: urgent` header (RFC 3261 §20.26) the Windows client
-/// sets on the INVITE and every MESSAGE when "high priority" is chosen (`tested-in-lab`).
+/// sets on the INVITE and every MESSAGE when "high priority" is chosen (observed in the lab).
 pub fn is_urgent(m: &Message) -> bool {
     m.single("Priority")
         .ok()

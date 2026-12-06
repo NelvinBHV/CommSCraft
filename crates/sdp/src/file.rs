@@ -68,7 +68,7 @@ pub fn sender_offer(local: &Local, policy: Encryption) -> Result<String, Error> 
 
 /// Our answer as the receiver to a sender's offer (also to its final offer): `m=data` with our
 /// candidates of component 1 (only the passive TCP one when there is one, as for RDP:
-/// `tested-in-lab`), our key for the offered tag, `recvonly`, the offered extensions; every other
+/// observed in the lab), our key for the offered tag, `recvonly`, the offered extensions; every other
 /// line rejected with port 0.
 pub fn answer(
     offer: &[u8],

@@ -295,7 +295,7 @@ fn query_value(v: &str) -> String {
 /// The GetUserPhoto URL ([MS-OXWSPHOTO] §3.1.5.1.1, p. 9; example §4, p. 11): `base` is the
 /// photos URL or the EWS URL (the `Exchange.asmx` handler). K-EX-1: the document leaves open
 /// whether the photos URL already ends in the `/s` path segment; Exchange returns it with
-/// `/s` (`tested-in-lab`), the EWS URL comes without it – so `/s` is added only when missing.
+/// `/s` (observed in the lab), the EWS URL comes without it – so `/s` is added only when missing.
 pub fn photo_url(base: &str, email: &str, size: PhotoSize) -> Result<String, Error> {
     let email = mailbox(email)?;
     let base = base.trim().trim_end_matches('/');

@@ -4,7 +4,7 @@
 //!
 //! The service's Windows-authentication binding (`CertProvisioningServiceWin`: HTTP Negotiate or
 //! NTLM over HTTPS, at the `sts-uri` of the TLS-DSK challenge itself) needs no web ticket
-//! (inference from the service's metadata; `tested-in-lab`). The caller sends the request with
+//! (inference from the service's metadata; observed in the lab). The caller sends the request with
 //! its HTTP authentication and hands the answer to [`parse_certificate_answer`].
 //!
 //! Security by design: entity and device ID are checked and escaped; the answer is read with the
@@ -75,7 +75,7 @@ fn device_id(id: &str) -> Result<String, Error> {
 /// K-AW-2 (found 2026-11-09): the example's SOAP header (`To` and `Action` in the namespace
 /// `…/addressing/none`, `mustUnderstand="1"`) makes the service answer 400 without a body; without
 /// a header (the SOAPAction HTTP header names the operation) it issues the certificate
-/// (`tested-in-lab`). WS-Addressing 1.0 headers give 500. So the request has no SOAP header.
+/// (observed in the lab). WS-Addressing 1.0 headers give 500. So the request has no SOAP header.
 pub fn certificate_request(
     aor: &str,
     device: &str,

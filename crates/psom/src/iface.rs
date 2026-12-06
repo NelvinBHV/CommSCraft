@@ -6,7 +6,7 @@
 //! declaration" (§3.1.4.1.1, p. 28) and once "the alphabetic order, compared ordinally"
 //! (§3.1.4.1.2.1, p. 30). The ConnMgr examples follow the declaration (version 1, addProtocol 2,
 //! doneProtocols 3, lookup 5; pp. 94–96); the server calls the application objects in ordinal
-//! alphabetical order (`tested-in-lab`: ContentManager version 10 calls cContentAdded with 2,
+//! alphabetical order (observed in the lab: ContentManager version 10 calls cContentAdded with 2,
 //! as cAdvertiseContentCreationManifest sorts first although it is declared last). So ConnMgr
 //! counts in declaration order and every other interface alphabetically. A method the
 //! negotiated version does not declare ends the connection (§3.1.5, p. 51).
@@ -46,7 +46,7 @@ pub struct Version {
 impl Version {
     /// The hash in addProtocol: client plus server interface hash, 64-bit wrap-around
     /// (§3.2.3.1.3.1.2, p. 55; recomputed for ConnMgr, p. 95; the server announces exactly
-    /// these sums, `tested-in-lab`).
+    /// these sums, observed in the lab).
     pub fn sum(&self) -> i64 {
         self.client_hash.wrapping_add(self.server_hash)
     }
@@ -98,7 +98,7 @@ pub fn server_index_nth(kind: Kind, v: &Version, name: &str, nth: usize) -> Opti
 pub const CONNMGR_CLIENT_HASH: i64 = 8_322_047_979_521_208_965;
 pub const CONNMGR_SERVER_HASH: i64 = -8_221_414_758_688_209_204;
 
-/// K-PO-4 (`tested-in-lab`): for most interfaces the server announces exactly the sums of the
+/// K-PO-4 (observed in the lab): for most interfaces the server announces exactly the sums of the
 /// printed hashes – which confirms the table –, but two differ:
 /// - ContentUserManager: the document prints the same hash for the server and the client
 ///   interface; the server hash is confirmed by the Connect example (§4.3, p. 97), so the client

@@ -44,23 +44,20 @@ Source: [MS-ABS] "Address Book File Structure", edition 20250520, 79 pp. Product
   - An ABF_CONTACT_ATTRIBUTE has its Id first and a Length only for a binary attribute. The Id decides whether the Length is present; the examples carry no binary contact attribute.
   - Empty lines between normalization rule pairs are skipped, because an empty line is no regular expression.
 - **Use:** search by every word of the query in display name, SIP and mail address, given name and surname. Reverse lookup of a caller's number compares the digits of stored and normalized numbers (`tel:+…`, example §3.1.4.4).
-- **Status:** `tested-offline`, `tested-in-lab`.
 
 ## Implementation (2026-11-08, delta files, cache, normalization rules)
 - **Delta files (AB-10):** `book::Delta` reads delta and compact delta files. The header order is that of the field descriptions and the example §3.1.1 (bytes `10 0a 11 0a`: BaseCreationDate first). Deleted contacts stand in the same list as the changed ones, before the one sentinel (example §3.1.6.1: NumberOfAttributes 0, NumberOfDeletedAttributes 6). The trailer's NumberOfContacts does not count them (example §3.1.8: 2 and 1). In the example trailer the Hash comes before BaseFileHash (`db df d2 dd`). Recomputed: the published example parses to base 0x0A10, target 0x0A11, 20 attributes, a changed, a new and a deleted contact.
-- **Applying:** `AddressBook::apply` accepts a delta only for the file it was made from: same BaseCreationDate, and BaseFileHash equal to the full file's Hash (K-AB-3: compared, never recomputed). New and changed contacts replace the old ones; in a compact delta only their attributes, and an empty value removes one. Deleted contacts are removed, and the tables and the date are taken over. With real server files a cached F file plus the delta to the newest day gave the newest state (`tested-in-lab`).
-- **Server behaviour (`tested-in-lab`, no details):** the server keeps a delta from each kept full file to the newest one, so one delta brings a cached file of any kept day up to date.
+- **Applying:** `AddressBook::apply` accepts a delta only for the file it was made from: same BaseCreationDate, and BaseFileHash equal to the full file's Hash (K-AB-3: compared, never recomputed). New and changed contacts replace the old ones; in a compact delta only their attributes, and an empty value removes one. Deleted contacts are removed, and the tables and the date are taken over. With real server files a cached F file plus the delta to the newest day gave the newest state.
+- **Server behaviour (no details):** the server keeps a delta from each kept full file to the newest one, so one delta brings a cached file of any kept day up to date.
 - **Cache (design):** the newest full file is kept compressed, as sent, in the user's cache directory (directory 0700, file 0600, one per host). A fetch then loads the newest delta for it; without a delta it fetches a newer full file; if there is none, the cache is current. Since 2026-11-09 on by default (below); `--no-address-book-cache` keeps the book in memory only.
 - **Normalization rules (AB-11, AB-08):** compiled with the `regex` crate (linear time). A rule with a construct it lacks (look-around, back-references) is left out. .NET replacement syntax (`$n`, `${n}`, `${name}`, `$&`, `$$`) is translated.
   - **Inference, recomputed against the example:** a rule must match the whole number, and a result without `tel:` gets it in front. With the example's 18 rules every one of its 6 stored phone values gives exactly the normalized value stored next to it; unanchored, rule 10 would already match a part of `555-533-4312`. A replacement `null` (second example rule) leaves the number unnormalized.
   - **Use:** the reverse lookup also compares the caller's number in normalized form, and, when the server did not normalize (UseNormalizationRules 0), the address book's numbers normalized by the client.
-- **Status:** `tested-offline`, `tested-in-lab`.
 
 ## Implementation (2026-11-09, behaviour of the Windows client)
 - **Policy (RG-53, file 04):** endpointConfiguration `AbsUsage` decides. `WebSearchOnly`: no download, the cached copy is not used, `/addressbook` is refused. `FileDownloadOnly`: `/search` answers from the offline address book. `WebSearchAndFileDownload` or no value: both; when the web search fails, `/search` answers from the offline address book. An unknown value is rejected and counts as not sent (design).
 - **Schedule (AB-12, AB-13):** in `interactive` the cached copy is used right after provisioning, without network access. The first fetch follows at a random time within `--address-book-delay` minutes (default 60, 0 = at once, like `GalDownloadInitialDelay`), then every 24 hours; after a failed fetch again in an hour (design). `/addressbook` fetches at once.
 - **Disk cache:** on by default, as the Windows client keeps its copy. Directory 0700, file 0600, one compressed full file per host.
-- **Status:** `tested-offline`, `tested-in-lab` (all three policy values, the schedule and the cache); the answer from the offline book after a failed web search is `source-only`.
 
 ## Fixes (2026-11-09, issues #124 – #126)
 - **Cache per account (#124):** `$XDG_CACHE_HOME/CommSCraft/abs/ACCOUNT/HOST_PATH.lsabs` – one directory per signed-in account, one file per service URL; a file of the earlier layout (one per host) is removed.
@@ -68,5 +65,4 @@ Source: [MS-ABS] "Address Book File Structure", edition 20250520, 79 pp. Product
 - **Atomic delta application (#126):** the contact limit is checked before anything changes; a refused delta leaves the book as it was, and the cached book is then reported as "not updated", not as current.
 - **One-to-one cache names (#129):** account and service URL are encoded one-to-one (letters, digits, `@` and `-` stay, every other octet becomes `%XX`); a name over 200 octets means no cache instead of a shortened name. Directories of the earlier lossy names are removed.
 - **Download size (#130):** the 64 MiB bound of an address book file now holds in the HTTP reader as well (it refused responses over 256 KiB before).
-- **Status:** `tested-offline` (regression tests: a delta at the contact limit, 100 000 deletions and changes, colliding names), `tested-in-lab` (cache per account).
 

@@ -18,8 +18,7 @@ Sources (edition 20250520): [MS-RGSWS] "Response Group Service Web Service Proto
 ## Implementation (2026-11-09, response group agent, function 47)
 - **WS-01:** `rgs` builds the operations IsAgent, GetAgent, GetGroups, SignIn, SignOut and GetActiveResponseGroups (examples §4.1–4.3, pp. 34–35) and reads the answers: groups with ID, name, number of agents, whether they support sign-in (CanSignIn), the user's state, calls waiting and the longest wait; response groups with SIP URI, name, anonymity and outbound permission. The service URL comes from provisioning (`responseGroupServiceInternalURL`/`…ExternalURL`, MS-SIPREGE §2.2.2.5.1).
 - **Authentication:** per §1.5 (p. 11) with a web ticket (file 09: AW-01 … AW-05, `ocauthws::webticket`):
-  - the service's metadata (`mex?singleWsdl`) name only a web-ticket endpoint (`…/webticket_bearer`) and its issuer (`tested-in-lab`);
+  - the service's metadata (`mex?singleWsdl`) name only a web-ticket endpoint (`…/webticket_bearer`) and its issuer;
   - the client asks the issuer's Windows-authentication binding with NTLM for a ticket for that endpoint;
   - it sends the SAML assertion in the WS-Security header together with WS-Addressing Action, MessageID and To.
 - **CLI:** `/rgs` lists groups and response groups; `/rgs in|out GROUP-ID` signs in or out, then lists again.
-- **Status:** `tested-offline`, `tested-in-lab` (agent groups listed, sign-in and sign-out of a formal group, the served response group).

@@ -2,7 +2,7 @@
 //!
 //! [MS-PSOM] 20250520 §3.1.4.1.12 (pp. 45–46) names the properties (ANCHOR, EXTENT, DRAWINGTYPE,
 //! STROKE, STROKETHICKNESS, FILL, DATA, TEXT, FONTFACE, FONTSIZE, FONTCOLOR, …) but not their value
-//! formats. The formats below were observed in the lab (`tested-in-lab`, a Windows client drawing
+//! formats. The formats below were observed in the lab (observed in the lab, a Windows client drawing
 //! on a whiteboard): **observed**, not documented.
 //! - ANCHOR: `<AnnotationLocation xmlns="http://schemas.microsoft.com/2008/08/annotation-location">
 //!   <Type>Whiteboard</Type><WhiteboardAnnotationLocation X=".." Y=".." Page="0"/>

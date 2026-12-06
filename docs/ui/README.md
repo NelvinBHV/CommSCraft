@@ -18,11 +18,11 @@ apps/commscraft        window (eframe, OpenGL, Wayland/X11), system fonts, brand
 
 | Phase | Content | State |
 |---|---|---|
-| 1 | Shell and the three screens with demo data: chats (list, conversation, composer, group details), contacts and presence, calls (active call, controls, history), meetings, settings with the capability overview; keyboard, focus, scaling, high contrast, German and English | done (tested-offline) |
-| 2 | The session adapter: sign-in, contacts and presence, 1:1 and group chat, delivery, typing, audio calls, meetings, invitations | done (tested-offline; `tested-in-lab`: sign-in, contacts and presence, 1:1 and group chat both ways, outgoing calls with ringing, connected, hold, resume, hang-up; incoming calls answered and hung up) |
-| 3 | UX additions on existing data: favourites and display preferences kept locally, filters, the address book search on the server (settled text only), keyboard navigation | done (tested-offline; the address book search `tested-in-lab`) |
+| 1 | Shell and the three screens with demo data: chats (list, conversation, composer, group details), contacts and presence, calls (active call, controls, history), meetings, settings with the capability overview; keyboard, focus, scaling, high contrast, German and English | done |
+| 2 | The session adapter: sign-in, contacts and presence, 1:1 and group chat, delivery, typing, audio calls, meetings, invitations | done (: sign-in, contacts and presence, 1:1 and group chat both ways, outgoing calls with ringing, connected, hold, resume, hang-up; incoming calls answered and hung up) |
+| 3 | UX additions on existing data: favourites and display preferences kept locally, filters, the address book search on the server (settled text only), keyboard navigation | done (the address book search) |
 | 4 | QA against the specification and the reference images | done (see QA below; it checked the earlier three-pane layout) |
-| 5 | The window structure of the Windows client with an own look (main window with tabs, windows of their own for conversations and calls, notifications, menus, options) | done (tested-offline; `tested-in-lab`: sign-in, a conversation window with a delivered message, a call window for a call to the Windows client) |
+| 5 | The window structure of the Windows client with an own look (main window with tabs, windows of their own for conversations and calls, notifications, menus, options) | done (: sign-in, a conversation window with a delivered message, a call window for a call to the Windows client) |
 
 `commscraft --demo` shows the interface with made-up people at `beispiel.invalid` and never opens a
 network connection; every demo conversation, call and meeting carries a visible demo mark, and the
@@ -37,7 +37,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
 
 - **Sign-in:** the sign-in address and the password are enough, as with the Windows client: the
   user name is optional and defaults to the address (the user principal name, with an empty NTLM
-  domain; `tested-in-lab`); Autodiscover and DNS SRV like the
+  domain); Autodiscover and DNS SRV like the
   command-line tool (shared crate `commscraft-client`), NTLM with the password typed in the form, TLS always verified against the
   system trust store plus an optional `--ca-file`. A server outside the SIP domain is used only
   when its domain is trusted for this account (`~/.config/CommSCraft/trusted-domains.d/ACCOUNT`) or – for a server named by
@@ -52,7 +52,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
   the keyring*, and only after a successful sign-in: in the system's keyring (Secret Service over
   D-Bus, or the keyring portal in a sandbox) through `oo7` on zbus 6, one item per sign-in
   address; the next start offers the last address and may sign in with the field empty;
-  *Options → personal → remove the stored password* deletes it (`tested-in-lab`).
+  *Options → personal → remove the stored password* deletes it.
 - **Mapping:** engine events become typed `AppEvent`s (contacts, presence with the published
   display name, conversations, delivery, typing, roster, invitations, calls, meetings, notices);
   interface intents become engine commands. The interface's own conversation key is tied to the
@@ -74,7 +74,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
   maximized (square in its bar or a double click) and resized at its bottom right corner. The
   camera (`COMMSCRAFT_CAMERA`, else `/dev/video0`) is opened only once a video stream is
   negotiated. A viewed share shows *sharing connected* once its stream is negotiated (it has no
-  audio answer). `tested-in-lab`: video call out (the peer sees our camera), viewing a shared
+  audio answer). video call out (the peer sees our camera), viewing a shared
   desktop (video) and a shared window (RDP), the window's maximize.
 - **Address book search:** MS-DLX through the shared `commscraft-client::directory` with the
   registrar's NTLM; asked once the search text has rested for 600 ms; results are shown with
@@ -84,170 +84,161 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
   photo; with the photo policy *all photos* first Exchange's), so SIP never waits for HTTP; the
   NTLM step comes from the session worker over a channel. The photo is decoded there in pure Rust
   (JPEG with zune-jpeg, PNG; at most 1024 pixels a side) into a 96 × 96 thumbnail. *Options →
-  personal → show pictures of contacts* switches them off. `tested-in-lab`.
+  personal → show pictures of contacts* switches them off.
 - **Meeting audio:** the phone button of a meeting conversation joins its audio (a call to the
   A/V MCU through the signed-in session); the call window carries the meeting's name and offers
   no hold or transfer; the camera button joins with audio and video: the client asks the A/V MCU
   for a sending participant's video (CA-13) and moves on to the next sender when no picture
-  comes; the picture is shown in its own window. `tested-in-lab` (picture from another
-  participant's camera received).
+  comes; the picture is shown in its own window.
 - **Desktop integration:** *Options › Personal* starts CommSCraft with the desktop session (an
   XDG autostart entry, written only on request); *Options › Audio* chooses the speaker and the
   microphone for calls separately, as the Windows client does – each the system's default
   (PipeWire) or a device ALSA lists (`/proc/asound/pcm`, playback or capture). A chosen
-  microphone is opened also where PipeWire has no usable default source (`tested-in-lab`).
+  microphone is opened also where PipeWire has no usable default source.
 - **Appear offline:** the status menu offers *Appear offline*, a manual state in the offline class
   (18000) that the server's aggregation takes over ([MS-PRES] §3.8.5.1.2.2), so the others see
-  the user offline while signed in. `tested-in-lab`.
+  the user offline while signed in.
 - **Sorting:** contacts, the members of distribution groups and the groups are sorted
   alphabetically regardless of letter case and accents (umlauts with their base letter); "other
-  contacts" last. `tested-offline`.
+  contacts" last.
 - **Presence of distribution group members:** the members get presence also when the directory
   spells their address in other letter case; an opened group adds a presence subscription of its
-  own instead of renewing all of them. `tested-offline`.
+  own instead of renewing all of them.
 - **Contact photos over UCWA:** when the directory and Exchange give no photo, the desktop client
   asks the Skype for Business server (UCWA), which fetches the photo itself – the contact list's
   photo links, a distribution group's members' links when the group is opened, a search for anyone
-  else, the own photo. `tested-in-lab`. (`COMMSCRAFT_PHOTOS_UCWA_FIRST=1` skips the other paths,
+  else, the own photo. (`COMMSCRAFT_PHOTOS_UCWA_FIRST=1` skips the other paths,
   for diagnosis.)
 - **Copy contact to:** the contact menu puts a contact into a further group, keeping the others
   ([MS-SIP] §2.2.4.2: a contact's groups are a list; for a list kept in Exchange the added group
-  goes as a group change); the contact list shows it in each of its groups. `tested-in-lab`.
+  goes as a group change); the contact list shows it in each of its groups.
 - **Add menu:** as in the Windows client – *Add a contact in my organization* (the search,
   adding from its result), *Add a contact not in my organization › By address …*, *New group …*,
-  *Display options* (the contact list page of the options). `tested-offline`.
+  *Display options* (the contact list page of the options).
 - **End meeting:** a presenter's *More › End meeting …* asks first ("This ends the meeting for
   all participants. Continue?") and then sends deleteConference to the focus ([MS-CONFBAS]
   v20250520 §2.2.3.13, p. 44; §3.9, p. 107): the conference ends and everyone is ejected, the
-  meeting stays provisioned. `tested-in-lab`.
+  meeting stays provisioned.
 - **Contact card:** as in the Windows client, beside the main window (where the desktop lets
   windows be placed; under Wayland the compositor places it): picture, name, state and note,
   buttons for IM, call, video and e-mail, *More* with the contact menu, and the sections Contact,
-  Organization and Membership. `tested-in-lab`.
+  Organization and Membership.
 - **Emoticons:** the composer's *Emoticons* picker writes the common text codes (`:)`, `(y)`,
-  `<3` …), which the Windows client shows as its own pictures (`tested-in-lab`); in our
+  `<3` …), which the Windows client shows as its own pictures; in our
   conversations a code that stands alone is shown as its emoji from the bundled Noto Emoji face
   (craft-fonts has symbol faces but no emoji face). No images are shipped.
 - **Offline address book:** after provisioning the desktop client uses the cached address book
   file at once and brings it up to date in the background (delta or newest full file, [MS-ABS],
   the same code as the command-line client, now in `client::address_book`); the search asks it
-  first and the server's web search only when it finds nobody. `tested-in-lab`.
+  first and the server's web search only when it finds nobody.
 - **Device test:** *Options › Audio › Test the devices* plays a short tone (440 Hz, 0.8 s) on the
   chosen speaker and shows the chosen microphone's level for five seconds (peak, −60 to 0 dBFS);
   nothing is recorded or sent. In the lab it showed that a laptop's capture device delivers only
-  its noise floor (about −70 dBFS) even while the tone plays (`tested-in-lab`).
-  `tested-offline`.
+  its noise floor (about −70 dBFS) even while the tone plays.
 - **Calls:** *Transfer* offers a person (unattended) or, with a second connected call, its party
   (attended: the consultation call is replaced); after a connected call a bar asks for a rating
-  of one to five stars when the server names a quality service (sent as the rating report).
-  `tested-in-lab` (rating), attended transfer `tested-offline` in the interface.
+  of one to five stars when the server names a quality service (sent as the rating report)., attended transfer in the interface.
 - **Contact menu as in the Windows client:** besides IM, calls, groups and favourites: *Send an
   e-mail message* (the system's mail program through `xdg-open mailto:`, plain addresses only),
   *Copy* (name and address), *Find previous conversations* (the Exchange history filtered by the
   contact), *Tag for status change alerts* (a notice when a tagged contact becomes available,
-  kept in the preferences) and the privacy relationships with a description each. `tested-offline`.
+  kept in the preferences) and the privacy relationships with a description each.
 - **Reopen conversations:** the option *Reopen my conversations when I sign in* (off by default,
   as in the Windows client's IM options) keeps the addresses of the open 1:1 conversations – no
   content – in the preferences (at most 20) and opens them again after the next sign-in.
-  `tested-offline`.
 - **Join meeting audio:** joining a meeting (or its audio) asks how, as the Windows client does:
   the computer's audio, *Call me at* a phone number (the meeting's audio calls it, dial-out) or no
-  audio, with *Don't ask again*; the number is kept in the preferences. `tested-offline` (the
-  dial-out command itself is tested in the session).
+  audio, with *Don't ask again*; the number is kept in the preferences.
 - **Self view:** during a video call our own camera picture is shown small in the lower right
   corner of the stage, as in the Windows client (about five pictures a second, at most 320×180,
-  taken from the pictures the encoder gets anyway). `tested-in-lab`.
+  taken from the pictures the encoder gets anyway).
 - **Meeting entry info:** the conversation's *More* menu shows the meeting link (or the
-  conference URI) and the organizer, with *Copy all info*. `tested-offline`.
+  conference URI) and the organizer, with *Copy all info*.
   It also shows how to join by phone, as the Windows client does: the dial-in numbers of the
   region the conferencing service suggests (toll-free marked), the conference ID and a link to
   all numbers (getConferencingCapabilities, asked for once after sign-in).
 - **Call lines in the conversation:** as the Windows client does, a 1:1 call writes centred lines
   into its conversation – "Call connected." and "Call ended. N minutes" (rounded up) with the
-  time; previews of the conversation list and the tabs skip them. `tested-offline`.
+  time; previews of the conversation list and the tabs skip them.
 - **Tabbed conversations:** as in the Windows client, the open conversations are tabs of one
   window (option *Enable tabbed conversations*, on by default): from two on, a list on the left
   with picture, name, the last message, the unread count and a close button; closing the window
   with several tabs asks "close all tabs or the current tab?" (with *always close all tabs*).
-  `tested-offline`.
 - **Calls on the stage of the conversation window:** as in the Windows client, a call is shown
   above the IM of its conversation (a 1:1 call without one gets a conversation): the received
   video embedded (the sandboxed decoder process hands back pictures of at most 640×360 at 15 per
   second instead of opening a window of its own), name, state and duration, round buttons for
   the IM area, the microphone, hang up and the call controls (hold, transfer, dial pad); with the
   IM area hidden the stage fills the window. A shared window over RDP comes the same way.
-  `tested-in-lab`.
 - **Chats as in the Windows client:** a 1:1 conversation is set up with its first message, which
   the invitation carries (`Ms-Text-Format`, so the other side's notification shows the text); an
   invitation to a chat without audio is joined at once and its conversation appears unread; an
   invitation with audio is still asked. Own invitations announce audio only while the
-  conference's audio is in use. `tested-in-lab`.
+  conference's audio is in use.
 - **Conversation history in Exchange:** a finished IM conversation is saved in the user's
   Conversation History folder (EWS CreateItem, in the background thread) – as the server's
   archiving policy says, else as chosen in *Options › IM* (on by default). The conversations
   tab lists the folder's newest entries (FindItem) and shows one entry's text read-only (GetItem
-  with a text body). `tested-in-lab`.
+  with a text body).
 - **Shared screens in meetings:** when someone shares in a meeting, the conversation says so
   and offers *View*: a screen shared as video comes as receive-only video from the application
   sharing MCU (the sharer's source asked for), a shared window over RDP; both in the isolated
-  window. `tested-offline` (the lab check needs a sharing participant).
+  window.
 - **Planned meetings:** the meetings tab plans a meeting (subject, how long it stays usable, who
   does not wait in the lobby), and for a chosen meeting offers join, copy its link, change and
   cancel; the list reads each meeting's details (subject, expiry, link) and counts conferences
-  without a subject (from group conversations) instead of listing them. `tested-in-lab`.
+  without a subject (from group conversations) instead of listing them.
 - **Meeting options and participants as in the Windows client:** the participant list is grouped
   into presenters and attendees, each with symbols for what they take part in (IM, audio – struck
   through when muted –, video, sharing); a presenter's *Meeting options …* sets who skips the
   lobby, whether phone callers skip it, entry and exit announcements and who becomes a presenter
-  (the focus's options, reported back as the meeting's settings). `tested-offline` (the commands
-  themselves were tested in the lab through the command-line client).
+  (the focus's options, reported back as the meeting's settings).
 - **Meeting control:** a presenter sees the lobby in the participant list (admit, deny, admit
   all) and has a menu per participant (make presenter or attendee, mute or unmute, remove) and
   meeting commands in *More* (mute or unmute the audience, lock or unlock); the meetings tab
   joins a meeting by its https link (the join manager names the focus, in the background
-  thread). `tested-in-lab` (roles, lock, remove; the lobby and muting only offline).
+  thread).
 - **Own presence:** the status menu offers available, busy, do not disturb, be right back
   (12500), off work (away with the activity `off-work`) and appear away, and *Reset status*
   (the manual state removed, the server works it out again); the personal note is published when
   its field is left (`note` category, containers 200/300/400) and a note set elsewhere comes into
-  the field. Contacts show *be right back*, *off work* and *inactive* too. `tested-in-lab`.
+  the field. Contacts show *be right back*, *off work* and *inactive* too.
 - **Status automation:** after the idle minutes set in *Options › Status* (default 5) the
   endpoint's machine state becomes idle (5000, shown as *inactive*), after further minutes
   (default 5) away (15500); keyboard or mouse make it active again (3500). The idle time comes
   from the desktop session over D-Bus (GNOME's Mutter idle monitor, else
   `org.freedesktop.ScreenSaver`); without it nothing changes. The own state shown is the one the
-  server works out (the own address in the batch presence subscription). `tested-in-lab`.
+  server works out (the own address in the batch presence subscription).
 - **Editing the contact list:** add a person (the add button, the contact menu, search results,
   the *New* view), move a contact into another group, remove it; add, rename and delete groups
   (only empty ones). A list kept in Exchange is read and changed there (EWS UCS operations,
   shared `client::exchange`, in the background thread; Exchange's group kinds map to the default
   group, favourites and hidden groups); otherwise through the session's contact list changes.
   *New* lists people who added the user (acknowledged when added or ignored); the contact menu
-  sets the privacy relationship, blocking included. `tested-in-lab`.
+  sets the privacy relationship, blocking included.
 - **Distribution groups and favourites of the contact list:** a group the user added from the
   address book is shown as a distribution list (its `externalURI` names the list's mail address,
   `presence::group_extension`); opened, its members come from the address book (MS-DLX
   ExpandDistributionList, in the background thread) with their presence (a `WatchPresence` batch
-  subscription) and photos; the server's favourites group fills *Favourites*. `tested-in-lab`.
+  subscription) and photos; the server's favourites group fills *Favourites*.
 - **Appointments from Exchange:** the same thread asks for the user's appointments of four days
   (GetUserAvailability) and the automatic reply (GetUserOofSettings) through the shared
   `commscraft-client::exchange`, after sign-in and then every 15 minutes, as the server's calendar
   settings allow; the meetings tab shows them by day (subject and location only for appointments
-  that are not private) and says when automatic replies are on. `tested-in-lab`.
+  that are not private) and says when automatic replies are on.
 - **Persistent chat rooms:** offered only when provisioning names a persistent chat pool
   (otherwise *unavailable: disabled by the server*). *Rooms* in the chat list → *Load chat
   rooms* connects to the pool, lists the rooms the user is a member of, joins them and asks for
   each room's history once. A room is a conversation of its own kind – not an ad-hoc group: no
   typing notifications, no invitations, no "end". Our message is *sending* until the chat server
   sends it back (*delivered*); a refused or unsent one is *not delivered*. Messages that come
-  again with the history are shown once (by the server's message number). `tested-offline`:
-  Skype for Business Server 2019 has no persistent chat.
+  again with the history are shown once (by the server's message number). Skype for Business Server 2019 has no persistent chat.
 - **Meeting content:** in a meeting's group conversation, details → *Meeting content* → *Show
   content* joins the web conferencing server (PSOM over TLS, the shared
   `commscraft-client::meeting_content`): who presents and what, whiteboards with their number of
   annotations, slides with count and position, notes, files, and polls with question, choices,
   results, open or closed, and voting (*your vote* only once the server confirms it). Slides and
-  whiteboard ink are not drawn yet (said in the panel). `tested-in-lab`: joining, a whiteboard and
+  whiteboard ink are not drawn yet (said in the panel). joining, a whiteboard and
   a poll created on the Windows client, voting from the desktop client (the Windows client counted
   the vote).
 - **Invitations** to meetings wait under *Meetings*; the rail shows how many, the status bar names
@@ -368,9 +359,9 @@ reference designs (1440 × 900), with screenshots of the real build (above).
 | Security | no secrets in logs (the trace prints method or status and CSeq only), the password leaves the form once and is cleared, no TLS bypass, no end-to-end claim (the privacy text says TLS and SRTP are not end-to-end encryption), no chat content on disk |
 | Accessibility | labels on all interactive elements (the tests use them); contrast tested; the Linux screen reader bridge is still missing (AccessKit's adapter on zbus 5 is listed as unmaintained) |
 
-Open after phase 4 (in [`gaps.md`](../gaps.md) row 9): the screen reader bridge and drawing
-slides and whiteboard ink (viewing video and screens inside meetings was added later; a screen a Windows participant shares in a meeting is shown on the stage, `tested-in-lab`). Added after the QA: meeting content with polls and voting (`tested-in-lab`), video calls and viewing screens shared 1:1 (`tested-in-lab`), persistent chat rooms (tested offline), blind transfer and TLS-DSK sign-in (both
-`tested-in-lab`), Kerberos as an option of the sign-in (`tested-in-lab` only its fallback to NTLM:
+Open after phase 4 (in [`gaps.md`](./gaps.md) row 9): the screen reader bridge and drawing
+slides and whiteboard ink (viewing video and screens inside meetings was added later; a screen a Windows participant shares in a meeting is shown on the stage). Added after the QA: meeting content with polls and voting, video calls and viewing screens shared 1:1, persistent chat rooms (tested offline), blind transfer and TLS-DSK sign-in (both
+), Kerberos as an option of the sign-in (only its fallback to NTLM:
 the test host has no Kerberos configuration) and the trust dialog for a foreign server domain
 (tested offline: the lab's servers are in its domain).
 

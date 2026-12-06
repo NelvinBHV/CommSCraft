@@ -1,5 +1,5 @@
 //! Formatted messages: the `text/html` body the Windows client sends once the session's
-//! `a=accept-types` names `text/html` (interop, `tested-in-lab`: `<B><SPAN style='font-size:10pt;
+//! `a=accept-types` names `text/html` (interop, observed in the lab: `<B><SPAN style='font-size:10pt;
 //! font-family:Segoe UI; color:#000000;'>bold</SPAN></B><SPAN …> plain</SPAN>`; the first message
 //! of a session also comes as `ms-im-format: text/html; …; ms-body=<base64>` in the INVITE).
 //! [MS-CONFIM] 20250520 §2.2.5 (p. 14) only names the format; the body is not specified, so this
@@ -269,7 +269,7 @@ pub fn plain(spans: &[Span]) -> String {
 /// escaped with a backslash; `\par` a new paragraph; characters outside ASCII as `\uN?` with N
 /// the signed 16-bit UTF-16 unit and `?` the ANSI stand-in (`\uc1`)). The Windows client shows
 /// the colour of a message only from its RTF form, the text/html form only bold, italic and
-/// underline (`tested-in-lab`, 2026-11-23).
+/// underline (observed in the lab, 2026-11-23).
 pub fn to_rtf(text: &str, style: &Style) -> String {
     let mut body = String::with_capacity(text.len() + 16);
     let mut units = [0u16; 2];

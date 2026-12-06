@@ -25,9 +25,9 @@ Crafting Apps (WordCraft, GridCraft, DeckCraft).
   never evidence, and patent notes are not committed.
 - Every normative requirement maps to source path, test fixture and executed test result.
   Published test vectors (MS-NLMP, MS-SRTP, …) become automated tests.
-- Distinguish `source-only`, `tested-offline`, `tested-in-lab` (the owner's private lab) and
-  `verified-interoperable` status. Only the owner's
-  interop runs on authorized servers can grant `verified-interoperable`.
+- No test-status notes in the documents (no `tested-offline` or `tested-in-lab`): the owner tests
+  the client in production and reports problems as internal issues. Tests stay mandatory (see the
+  quality gates); lab runs are noted only in the gitignored `plan/`.
 
 ## Clean room
 - Never read, disassemble, decompile or copy anything from Microsoft client or server binaries.
@@ -80,8 +80,7 @@ sockets, the OS or the UI; transport and OS adapters are separate crates.
 - Interop testing: the owner operates an isolated lab; you may
   test against that lab on your own once its connections are set up. Never publish anything about
   the lab (hosts, addresses, captures, logs, results); keep notes in the gitignored `plan/`. Never
-  connect to any other real server. Public statuses may say `tested-offline` and `tested-in-lab`;
-  `tested-in-lab` only for what really ran there, and only the status, no details.
+  connect to any other real server.
 - Work on branches and open pull requests; never push to `main` directly. Merge your own pull
   requests into `main` regularly once CI is green. After changes land, publish a GitHub
   release with the Flatpak bundle (`docs/releases.md`): the version follows the measured feature

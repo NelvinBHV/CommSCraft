@@ -24,7 +24,7 @@ const DECISION_TIMEOUT_MS: u64 = 600_000;
 /// Longest silence once the file goes (design).
 const STALL_TIMEOUT_MS: u64 = 30_000;
 /// The file goes out once the peer's first RTCP came in, or this long after our final offer
-/// (design: the Windows viewer waits for RTCP, `tested-in-lab` for RDP).
+/// (design: the Windows viewer waits for RTCP, observed in the lab for RDP).
 const PEER_WAIT_MS: u64 = 3_000;
 /// We send more only while our TCP send buffer holds less than this (it drops at 64 KiB).
 const MAX_BACKLOG: usize = 16 * 1024;
@@ -253,7 +253,7 @@ fn run(
                             break 'run format!("data stream: {e}");
                         }
                         media.set_data_abs_send_time(data.abs_send_time);
-                        // The Windows clients' CNAME is their SIP URI (`tested-in-lab`, RDP).
+                        // The Windows clients' CNAME is their SIP URI (observed in the lab, RDP).
                         media.set_data_cname(sip_uri);
                         started_media = true;
                         controlling = c;

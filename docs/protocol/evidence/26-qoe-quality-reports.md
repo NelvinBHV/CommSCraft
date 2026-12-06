@@ -11,7 +11,7 @@ Source: [MS-QoE] "Quality of Experience Monitoring Server Protocol", edition 202
 | QE-05 | Strings over the length limit are truncated (exceptions: SessionId/Name/CallId ⇒ rejection); format values culture-invariant | §2.2, p. 13; §2.2.1.2.2, p. 16; §2.2.1.3.2, p. 17 |
 | QE-06 | Implementation (crate `qoe`, `session::qoe`, `media::Audio::quality`): after every call with media the client sends the VQReportEvent with one VQSessionReport: Endpoint Name, DialogInfo (CallId, From/To tags as the call's first INVITE had them, Start = when the call became active, End, From/To URIs, Caller, contacts, user agents, **LocalPAI = own address** so the From check of QE-04 also holds for incoming calls), the `main-audio` MediaLine with Security, Offerer, Transport, Local/RemoteAddr of the selected path and both streams (Network: Jitter/InterArrival(Max) in ms, PacketLoss/LossRate(Max), Delay/RoundTrip(Max) from LSR/DLSR (RFC 3550 §6.4.1), Utilization/Packets; Payload/Audio with codec and sample rate; no MOS, OB-47); element order of the schema; empty blocks left out. Call rating `/rate`: CallQualityFeedbackReport with ReportingUserURI, Rating 1–5, optional Feedback/Text (≤ 4000). 202 is quiet, other codes are reported | §2.2.1–2.2.2, pp. 13–78; §3.2, p. 79; RFC 3550 §6.4.1 |
 
-Status: tested-offline (report and rating documents, session flow; network figures measured from RTP/RTCP).
+
 
 ## Conflicts / gaps
 - K-QE-1: The Tokens schema (p. 77) defines only Id/Value (+xs:any); the example (pp. 84–85) additionally contains `<Tag>` (e.g. DistortedSpeech) – allowed via xs:any, meaning not specified. Also a schema typo `axOccurs` (p. 77, instead of maxOccurs).

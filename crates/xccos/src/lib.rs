@@ -6,7 +6,7 @@
 //! §2.2.2.2.4 (p. 38), errors §2.2.2.2.6 (p. 41), chat §2.2.2.2.9 (p. 42), transactions
 //! §3.1.2.1 (pp. 44–45), the client flows §3.1.3–3.1.14 (pp. 46–56) and the examples §4
 //! (pp. 73–76). Skype for Business Server 2019 no longer offers persistent chat, so this is
-//! `tested-offline` only.
+//! covered by offline tests only.
 
 use commscraft_xml::{escape, parse, Element, Limits};
 use std::collections::BTreeMap;

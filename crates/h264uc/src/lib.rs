@@ -683,7 +683,7 @@ impl Depacketizer {
             // early indication – a decoder "MUST NOT rely on this property" – so an access unit
             // without gaps, without an open fragment and with a slice ends here as well (K-PL-1:
             // the Windows sharer of a screen sends its key frames without the marker,
-            // `tested-in-lab`). The sequence number of the next packet says nothing: FEC packets
+            // observed in the lab). The sequence number of the next packet says nothing: FEC packets
             // of the same stream (PL-06) lie in between.
             if let Some(c) = self.cur.take() {
                 let has_slice = c.nals.iter().any(|n| nal_type(n).is_some_and(is_vcl));
@@ -795,7 +795,7 @@ impl Depacketizer {
             // §3.2.5.1: a full layout must be known, and this layer must be described in it.
             // K-PL-2: §3.2.5.1 also asks for the layer's presence bit, but the application
             // sharing MCU describes layers 0 and 2, sets only bit 0 and then sends layer 2
-            // (`tested-in-lab`); a described layer is therefore taken without its bit.
+            // (observed in the lab); a described layer is therefore taken without its bit.
             let known = self
                 .layout
                 .as_ref()

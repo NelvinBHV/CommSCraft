@@ -8,7 +8,7 @@
 //! The 6-byte packet header (CP-05): the flags in the high nibble of the first byte (the bit
 //! diagram of §2.2.4, p. 10), type 0 in the low nibble, three reserved bytes and the uncompressed
 //! size as a 16-bit number, most significant byte first. The text leaves the byte order open
-//! (O-CP-1); it was settled by an interop run (`tested-in-lab`), which also showed that a packet
+//! (O-CP-1); it was settled by an interop run (observed in the lab), which also showed that a packet
 //! sent without compression carries PACKET_FLUSHED – as the expansion rule of §3.2.5.1.1 (p. 15)
 //! does – and that the server refuses compressed client packets before it sent one itself (CP-04).
 //!
@@ -342,7 +342,7 @@ impl Decompressor {
     /// A copy-tuple. The history is addressed as a ring: after PACKET_AT_FRONT a copy at the
     /// front may reach back into data left at the end of the buffer by earlier packets. Neither
     /// MS-SIPCOMP nor RFC 2118 says so; the server's packets were only decodable this way
-    /// (interop, `tested-in-lab`). A copy never reads where no data was written since the last
+    /// (interop, observed in the lab). A copy never reads where no data was written since the last
     /// flush.
     fn copy(
         &mut self,

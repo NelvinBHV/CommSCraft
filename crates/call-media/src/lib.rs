@@ -206,7 +206,7 @@ impl TcpConn {
 /// The TCP host candidates of an application sharing stream (function 43: RDP runs over TCP
 /// only, [MS-RTASPF] §1.7): the active one connects to the peer's passive candidates on demand,
 /// the passive one takes the peer's connections. The Windows sharer gives up at once when it
-/// finds no candidate to connect to (`tested-in-lab`), so both are offered, as it does itself.
+/// finds no candidate to connect to (observed in the lab), so both are offered, as it does itself.
 struct TcpHost {
     conns: Vec<TcpConn>,
     listener: Option<TcpListener>,
@@ -761,7 +761,7 @@ impl CallMedia {
             },
             // ICE-19 §15.1: server-reflexive and relayed candidates carry raddr/rport. The Windows
             // client refuses an offer whose relay candidates lack them (488, "Unsupported session
-            // description", `tested-in-lab`); as in its own offer ([MS-SDPEXT] 20250520 §4.1.3,
+            // description", observed in the lab); as in its own offer ([MS-SDPEXT] 20250520 §4.1.3,
             // p. 54) a relayed candidate names its own address and port.
             related: match c.kind {
                 ice::Kind::ServerReflexive => Some((c.base.ip(), c.base.port())),
@@ -823,7 +823,7 @@ impl CallMedia {
         // carries the selected pair, the final offer names the connection's real source port:
         // the peer binds its receive side to the address in the final offer, and the
         // application sharing MCU refused port 9 with a media connectivity failure
-        // (`tested-in-lab`, like the Windows clients do).
+        // (observed in the lab, like the Windows clients do).
         let keep: Vec<(SocketAddr, ice::Transport)> = keep
             .into_iter()
             .enumerate()
@@ -864,7 +864,7 @@ impl CallMedia {
         let rtcp_remote = rtcp.map(|(_, r)| r).or_else(|| over_tcp.then_some(rtp_r));
         // The remote-candidates name the peer's end as ICE saw it – for a peer that opened the
         // TCP connection to our passive candidate its connection's source port, as the Windows
-        // client names ours (`tested-in-lab`); over TCP both components share the connection,
+        // client names ours (observed in the lab); over TCP both components share the connection,
         // so RTCP names it too when no RTCP pair was nominated.
         d.remote_candidates = std::iter::once((1, rtp_r))
             .chain(rtcp_remote.map(|r| (2, r)))
@@ -952,7 +952,7 @@ impl CallMedia {
             Some(media::data::Data::new(key, remote_key, random).map_err(|e| format!("{e:?}"))?);
         self.remote_key = remote_key.cloned();
         // RTCP runs on the RTP connection (`a=rtcp-mux`, always offered for RDP): the sharer
-        // nominates only component 1 (`tested-in-lab`), so its component 2 candidates are left
+        // nominates only component 1 (observed in the lab), so its component 2 candidates are left
         // out and no RTCP pair is waited for.
         let remote_ice = remote_ice.clone().map(|mut ice| {
             ice.candidates.retain(|c| c.component == 1);

@@ -4899,7 +4899,7 @@ a=x-applicationsharing-role:sharer\r\na=x-applicationsharing-media-type:rdp\r\n"
     );
     assert!(!body.contains("m=audio"));
     // Once the viewing call has ended, the conference can be viewed again (the conference
-    // kept the ended call and answered "already viewing", `tested-in-lab`).
+    // kept the ended call and answered "already viewing", observed in the lab).
     let out = e.command(Command::Hangup { call }, NOW);
     assert!(sends(&out).iter().any(|m| m.method() == Some("BYE")));
     let out = e.command(
@@ -5734,7 +5734,7 @@ fn video_added_to_an_audio_call_and_stopped() {
 }
 
 /// A formatted message goes as `text/rtf` where the peer's session accepts it (the Windows client
-/// shows the colour only from RTF, `tested-in-lab`), as `text/html` where only that, plain text
+/// shows the colour only from RTF, observed in the lab), as `text/html` where only that, plain text
 /// otherwise.
 #[test]
 fn formatted_messages_prefer_rtf() {

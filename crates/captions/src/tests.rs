@@ -244,7 +244,7 @@ fn mel_filters_against_reference_file() {
     assert!(worst < 1e-6, "{worst}");
 }
 
-/// Descriptions of sounds are not captions (tested-in-lab: "[Klicken]" for a click).
+/// Descriptions of sounds are not captions (observed in the lab: "[Klicken]" for a click).
 #[test]
 fn sound_descriptions_are_dropped() {
     assert_eq!(without_annotations("[Klicken]"), "");

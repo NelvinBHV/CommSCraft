@@ -639,7 +639,7 @@ fn video_line_candidates_of_an_offer() {
 }
 
 /// Function 43: a sharer's offer in the shape the Windows client sends for desktop sharing
-/// (`tested-in-lab`, addresses and keys replaced): an RDP line (SD-80/81) and the screen video
+/// (observed in the lab, addresses and keys replaced): an RDP line (SD-80/81) and the screen video
 /// line (CS-03). The viewer takes the video line receive-only with the screen label and rejects
 /// the RDP line with port 0, in the offer's order.
 const SHARER_OFFER: &str = "v=0\r\no=- 0 1 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nb=CT:99980\r\nt=0 0\r\n\
@@ -710,7 +710,7 @@ fn screen_viewer_offer() {
     assert!(o.contains("a=recvonly\r\n"));
 }
 
-/// Function 43 over RDP: a sharer's window-sharing offer (RDP only, `tested-in-lab` shape,
+/// Function 43 over RDP: a sharer's window-sharing offer (RDP only, observed in the lab shape,
 /// addresses and keys replaced) answered as viewer.
 #[test]
 fn rdp_viewer_answer() {

@@ -201,7 +201,7 @@ impl Data {
     }
 
     /// Whether the peer's RTCP came in: the Windows viewer starts RDP only after the first
-    /// reports went both ways (`tested-in-lab`).
+    /// reports went both ways (observed in the lab).
     pub fn peer_heard(&self) -> bool {
         self.peer_heard
     }

@@ -29,7 +29,7 @@ impl NewContent {
     /// The title as it is reserved and put into the manifest: the server uses it as a file name
     /// and refuses unsupported characters (FailedInvalidTitle, §3.1.4.1.4: "a chosen value" of
     /// length, characters not supported) – those of Windows file names are left out (inference,
-    /// `tested-in-lab`: a "?" was refused), at most 64 characters (design).
+    /// observed in the lab: a "?" was refused), at most 64 characters (design).
     pub fn title(&self) -> String {
         let raw = match self {
             NewContent::Whiteboard { title } | NewContent::Poll { title, .. } => title,

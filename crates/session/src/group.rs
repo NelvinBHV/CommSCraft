@@ -534,7 +534,7 @@ impl<R: Random> Engine<R> {
     /// does it. The IM MCU's dial-out (addUser, CB-37) is not sent along any more: the Windows
     /// client rejects it once it has the invitation (`52010`, "Reject the incoming dial out
     /// from MCU"), and the failed addUser read as a declined invitation although the invitee
-    /// joined (`tested-in-lab`). Queued until the conference and its roster are known, which
+    /// joined (observed in the lab). Queued until the conference and its roster are known, which
     /// tells whether audio is offered.
     pub(crate) fn invite_participant(
         &mut self,
@@ -571,7 +571,7 @@ impl<R: Random> Engine<R> {
         };
         // Audio is announced only when the conference's audio is in use (we are in it): a chat
         // with an A/V MCU in reserve is shown by the invitee as a chat, as the Windows client
-        // does it (interop, `tested-in-lab`: an invitation with `audio` is shown as a call).
+        // does it (interop, observed in the lab: an invitation with `audio` is shown as a call).
         let audio = !g.chat_only && g.roster.av_uri.is_some() && g.av_call.is_some();
         self.send_invitation(&focus, &invitee, audio, now, out);
     }

@@ -36,9 +36,7 @@ distributionGroup, expandDistributionGroup.
   `Redirect` of the User resource (at most three, only to hosts in the SIP domain or trusted, a new
   token per pool) and takes the UCWA service of the access location first, trying the next one
   when it cannot be reached (UW-11); before, the internal service was always first, which a client
-  outside the company network cannot reach. Redirect and external access `tested-offline` (the
-  lab has one front end and no edge); the lab path still `tested-in-lab`.
-- Status: `tested-offline`, `tested-in-lab` (token over NTLM, application, own photo, a contact's
+  outside the company network cannot reach. Redirect and external access; the lab path still.
   photo, a search hit's photo, members of an expanded distribution group; the server took about
   20 s to create the application).
 - 2026-11-23 (owner: outside the company network, without VPN, no contact photos any more;
@@ -49,7 +47,6 @@ distributionGroup, expandDistributionGroup.
   account (`$XDG_CACHE_HOME/CommSCraft/photos/<account>/shown/`, 0600) and shown at once on the
   next start, asked for again after a day; a photo that could not be fetched is asked for again
   later (2 minutes, doubled, at most an hour, eight times) instead of never in that session.
-  Password grant, application and photos `tested-in-lab` (Windows grant skipped with
-  `COMMSCRAFT_UCWA_GRANT=password`); the external path needs the owner's confirmation.
+  Password grant, application and photos; the external path needs the owner's confirmation.
 - 2026-11-28 (owner, production outside the company network): token, application and the photo request work, but the server answers the photo with HTTP 500 (`ServiceFailure`, error details naming an Exchange front end) – the Skype for Business server could not get the photo from Exchange in that size. After an HTTP 500 the photo is now asked for once more in the documented default size `HR48X48` (UW-07). Built, not yet reproduced (the lab's server gives HR96X96). The Exchange Autodiscover attempts now log their outcome (not reached and why, HTTP status, unusable answer).
 - 2026-11-28 (later): the HTTP 500 stays for every size and without `size`, with the password grant and with a minimum resource version (diagnosis switches); it comes from the server's request to Exchange, not from the client's request. Outside the company network the photos then come from the Exchange address in the contacts' contactCard (file 07, file 37) where that address can be reached.

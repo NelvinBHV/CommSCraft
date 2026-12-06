@@ -236,7 +236,7 @@ fn oversized_packet() {
 
 #[test]
 fn packet_header_layout() {
-    // flags in the high nibble, size most significant byte first (O-CP-1, tested-in-lab)
+    // flags in the high nibble, size most significant byte first (O-CP-1, observed in the lab)
     assert_eq!(header(PACKET_FLUSHED, 0x023b), [0x80, 0, 0, 0, 0x02, 0x3b]);
     assert_eq!(
         parse_header(&[0x60, 0, 0, 0, 0x03, 0x38]),

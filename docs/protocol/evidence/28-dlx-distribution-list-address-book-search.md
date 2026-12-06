@@ -26,14 +26,12 @@ Source: [MS-DLX] "Distribution List Expansion Protocol", edition 20250520, 70 pp
 - O-DL-1 **closed** (OB-44, normative): the provisioned `dlx*`/`abwq*` URLs are the MS-DLX endpoint (MS-SIPREGE §2.2.2.5.1, pp. 27–28). K-DL-1 resolved: the `AddressBookWinNegotiate` binding (p. 65) prints `DistributionListExpander/ExpandDistributionList` without the space.
 
 ## Implementation (2026-11-08, ExpandDistributionList)
-- **Request (DL-04):** `dlx::expand_request` with exactly one escaped `groupMailAddress`, SOAPAction `"DistributionListExpander/ExpandDistributionList"` (K-DL-1, also `tested-in-lab`).
+- **Request (DL-04):** `dlx::expand_request` with exactly one escaped `groupMailAddress`, SOAPAction `"DistributionListExpander/ExpandDistributionList"` (K-DL-1).
 - **Answer:** `parse_expand_response` reads ResponseStatus (unknown values count as Invalid), Users and NestedGroups with displayName, mail, mailNickname and a checked `sipUri`. At most 1000 members are read; text is cleaned.
 - **CLI:** `/expand LIST@DOMAIN`, over the same NTLM/HTTP call as the search.
-- **Status:** `tested-offline`, `tested-in-lab`.
 
 ## Implementation (2026-11-08, contact photos)
 - **Photo attributes (DL-06):** the search asks for `PhotoRelPath`, `PhotoHash` and `PhotoSize`. The path is accepted only as one file name of letters, digits, `.`, `-` and `_` without a leading dot; the hash only with letters, digits and `-`. The example of §4.9 (p. 47) prints the path with a leading space, which is trimmed.
-- **Fetching (inference from DL-06 and [MS-ABS] §1.3):** "relative to the file system folder" of the address book files, so the photo is fetched as the provisioned address book base URL plus the path, with NTLM as for the address book files (also `tested-in-lab`).
+- **Fetching (inference from DL-06 and [MS-ABS] §1.3):** "relative to the file system folder" of the address book files, so the photo is fetched as the provisioned address book base URL plus the path, with NTLM as for the address book files.
 - **Checks (design):** the size must match PhotoSize and stay within `MaxPhotoSizeKB` (RG-52, at most 1 MiB); only JPEG and PNG are kept. The file goes to the user's cache directory, named by the photo hash, so an unchanged photo is not fetched again.
-- **Status:** `tested-offline`, `tested-in-lab`. Photos from Exchange (MS-OXWSPHOTO): file 37.
 

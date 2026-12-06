@@ -586,7 +586,7 @@ impl Agent {
 
     /// Consent from authenticated media of the peer on the selected path (design, for the
     /// application sharing stream: the Windows sharer answers no consent check after it
-    /// nominated the pair, `tested-in-lab`, but sends SRTCP reports on the TCP connection it
+    /// nominated the pair, observed in the lab, but sends SRTCP reports on the TCP connection it
     /// opened itself – an authenticated packet on that path shows the same will to receive as
     /// a consent response, RFC 7675 §1).
     pub fn refresh_consent(&mut self, now: u64) {
@@ -782,7 +782,7 @@ impl Agent {
         let remote_has_rtcp = self.remotes.iter().any(|r| r.component == 2);
         // Over TCP, RTP and RTCP share the connection ([MS-ICE2] §3.1.4.8.1.3: "MUST multiplex
         // RTP and RTCP on the same port"); the Windows client checks only component 1 there
-        // (`tested-in-lab`), so the RTP pair carries RTCP too.
+        // (observed in the lab), so the RTP pair carries RTCP too.
         let over_tcp = self
             .pairs
             .get(rtp)

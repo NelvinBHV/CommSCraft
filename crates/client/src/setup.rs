@@ -289,7 +289,7 @@ pub fn discover(
     // The media relay to try first follows where the client signed in (calls::relay_from). Only
     // the sign-in decides: the lookups for photos and UCWA may go the external way inside the
     // company network too, and must not move calls to the internet relay (whose name resolves
-    // to an internal host without a relay there, `tested-in-lab`).
+    // to an internal host without a relay there, observed in the lab).
     crate::calls::OUTSIDE.store(
         outcome
             .as_ref()
