@@ -24,7 +24,7 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
 - L-12: The actual screen/application transfer needs a complete **RDP implementation** (MS-RDPBCGR, MS-RDPEMC, possibly MS-RDPEGFX/RDPRFX); these Windows specifications are available and documented separately (file 36).
 
 ## Implementation (2026-11-09, viewing a screen shared 1:1, function 43)
-- **Offer (`tested-in-lab`, details private):** for desktop sharing in a 1:1 conversation the Windows client sends an INVITE with `multipart/alternative`. Both parts carry an `m=applicationsharing` line (RDP, `a=x-applicationsharing-role:sharer`, SD-80/81); the preferred part also carries the screen video line of CS-03:
+- **Offer (details private):** for desktop sharing in a 1:1 conversation the Windows client sends an INVITE with `multipart/alternative`. Both parts carry an `m=applicationsharing` line (RDP, `a=x-applicationsharing-role:sharer`, SD-80/81); the preferred part also carries the screen video line of CS-03:
   - `m=video … RTP/AVP 122 123`, H.264 UC with ULPFEC, `a=label:applicationsharing-video`, `a=sendonly`;
   - `a=x-mediasettings:applicationsharing-video=required`;
   - session-level `a=x-mediabw:applicationsharing-video`.
@@ -32,23 +32,21 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   - the video line receive-only with the same label, the RDP line declined with port 0 (RFC 3264 §6);
   - the final re-INVITE after ICE gets the same answer;
   - `/hangup N` while it rings declines with 603.
-- **Video:** the stream is a video call's receive path (ICE, SRTP, H.264 UC, decoder, window) without a camera. The request (VSR, RT-25) asks for up to 1920×1200 at 7.5 or 15 frames per second; the sharer adapts its picture to it (`tested-in-lab`). Until the first sequence parameter set arrives, the viewer asks for a key frame once a second (RTCP PLI and SIP INFO picture_fast_update).
+- **Video:** the stream is a video call's receive path (ICE, SRTP, H.264 UC, decoder, window) without a camera. The request (VSR, RT-25) asks for up to 1920×1200 at 7.5 or 15 frames per second; the sharer adapts its picture to it. Until the first sequence parameter set arrives, the viewer asks for a key frame once a second (RTCP PLI and SIP INFO picture_fast_update).
 - **K-PL-1 (found 2026-11-09):** see file 17; key frames come without the marker bit.
 - **Not yet:** viewing in meetings (the application sharing MCU, CS-01 … CS-11) and RDP-based sharing (L-12).
-- **Status:** `tested-offline`, `tested-in-lab` (the Windows client's desktop seen in CommSCraft's video window: about 300 pictures in 35 s, none lost).
 
 ## Implementation (2026-11-09, viewing in meetings, function 43)
 - **MCU (CS-01):** the roster's `conf-uris` entry with purpose `applicationsharing` (`conf::Roster::as_uri`).
-- **Sharer (CS-10):** the endpoint whose `applicationsharing` media has status `sendonly`. Its screen video – media `video` labelled `applicationsharing-video`, `sendonly` – carries a media source ID (`tested-in-lab`); the CLI announces the sharer once and `/viewconf N` views.
+- **Sharer (CS-10):** the endpoint whose `applicationsharing` media has status `sendonly`. Its screen video – media `video` labelled `applicationsharing-video`, `sendonly` – carries a media source ID; the CLI announces the sharer once and `/viewconf N` views.
 - **Viewer offer (CS-02, CS-03; `sdp::screen::viewer_offer`):**
   - `m=applicationsharing` in the viewer role with content flow `inactive`, disabled with port 0 (no RDP viewer yet);
   - `m=video` receive-only, labelled `applicationsharing-video`, H.264 UC with ULPFEC;
   - session-level `a=x-mediabw:applicationsharing-video`.
-- **MCU's answer (`tested-in-lab`):** it keeps the RDP line at port 0 and answers the video line `sendonly`. The final offer after ICE goes out as re-INVITE with the same shape and is answered in the same way.
-- **Source:** the video request (VSR, CA-13) names the sharer's media source ID; without it nothing arrives (`tested-in-lab`).
+- **MCU's answer:** it keeps the RDP line at port 0 and answers the video line `sendonly`. The final offer after ICE goes out as re-INVITE with the same shape and is answered in the same way.
+- **Source:** the video request (VSR, CA-13) names the sharer's media source ID; without it nothing arrives.
 - **K-PL-2:** see file 17.
 - **Ad-hoc conferences:** they now include the application sharing MCU (file 19, PV-12), so that the conference can carry a shared screen. Open: O-CS-1 (in a conference created by CommSCraft the invited Windows client offers no desktop sharing).
-- **Status:** `tested-offline`, `tested-in-lab` (a desktop shared in a meeting by the Windows client seen in CommSCraft: 577 pictures, 2 lost).
 
 ## Implementation (2026-11-23, sharing in meetings, function 43)
 - **Sharer (CS-01 … CS-03, `session::share_conference_screen`):** an INVITE to the conference's
@@ -59,5 +57,4 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   sharer before us gets a BYE from the MCU (CS-07).
 - **Desktop client:** Present → share desktop or a window in a meeting; the share is a call of
   its own with its own window and "stop presenting", not on the meeting's stage.
-- **Status:** `tested-offline` (session test `meeting_screen_sharing`); the lab run needs the
   desktop's screen dialog answered by the owner.

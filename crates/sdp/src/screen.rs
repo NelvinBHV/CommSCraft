@@ -15,7 +15,7 @@ use super::*;
 /// The label of the video stream of video-based screen sharing (CS-03).
 pub const SCREEN_VIDEO_LABEL: &str = "applicationsharing-video";
 /// Our receive bandwidth for the shared screen in kbit/s, declared at session level (SD-61;
-/// design: the Windows sharer declared 12000 in its offer, `tested-in-lab`).
+/// design: the Windows sharer declared 12000 in its offer, observed in the lab).
 pub const SCREEN_MEDIABW_KBPS: u32 = 12_000;
 
 fn screen_line(s: &Session) -> Option<&Media> {
@@ -90,7 +90,7 @@ pub fn answer(
 /// §3.2.5.1.2, pp. 15–16): the screen video line receive-only with the screen label and, as
 /// the MCU expects an application sharing line, `m=applicationsharing` in the viewer role,
 /// disabled with port 0 (no RDP viewer yet; inference – whether the MCU takes it is shown by
-/// `tested-in-lab`).
+/// observed in the lab).
 pub fn viewer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Error> {
     let proto = match policy {
         Encryption::Required => "RTP/SAVP",
@@ -117,7 +117,7 @@ pub fn viewer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
 }
 
 /// Our offer as sharer of the own screen, 1:1 (video-based screen sharing, function 43): as the
-/// Windows client offers it (`tested-in-lab`, L-107) – the screen video line send-only with the
+/// Windows client offers it (observed in the lab, L-107) – the screen video line send-only with the
 /// screen label, required (`x-mediasettings`), bandwidth at session level – with the
 /// application sharing line disabled (we share no RDP), port 0, role sharer.
 pub fn sharer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Error> {
@@ -156,12 +156,12 @@ pub struct NegotiatedRdp {
     pub remote_rtp: Endpoint,
     pub session_id: Option<String>,
     /// The ID of the RTP header extension `abs-send-time` both sides use ([RFC8285]): the
-    /// Windows clients send every RDP packet with it (`tested-in-lab`).
+    /// Windows clients send every RDP packet with it (observed in the lab).
     pub abs_send_time: Option<u8>,
 }
 
 /// The URI of the absolute send time extension as the Windows clients write it (with
-/// backslashes, `tested-in-lab`); compared without regard to the slashes' direction.
+/// backslashes, observed in the lab); compared without regard to the slashes' direction.
 const ABS_SEND_TIME: &str = "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time";
 
 /// The offered `a=extmap` of `abs-send-time`: its ID (1 … 14, the one-byte form) and the line.
@@ -186,11 +186,11 @@ fn rdp_line(s: &Session) -> Option<&Media> {
 }
 
 /// Our answer as RDP viewer to a sharer's offer without screen video (window sharing sends only
-/// RDP, `tested-in-lab`): `m=applicationsharing` over TCP with our ICE candidates (an active TCP
+/// RDP, observed in the lab): `m=applicationsharing` over TCP with our ICE candidates (an active TCP
 /// host candidate) and key, role viewer and content flow recvonly (SD-81, CS-02), RTCP on the
 /// same port (`a=rtcp-mux`, as offered); the SDES key, no fingerprint (so no DTLS-SRTP even
 /// with `a=setup`, [RFC5763] §5); the TCP connection comes from ICE.
-/// As the Windows viewer answers (`tested-in-lab`): `TCP/RTP/SAVP` when encrypted, the offered
+/// As the Windows viewer answers (observed in the lab): `TCP/RTP/SAVP` when encrypted, the offered
 /// `a=extmap` lines and `a=x-bwealgorithm:packetpair` taken over. Every other line is rejected
 /// with port 0.
 pub fn answer_rdp(
@@ -250,15 +250,15 @@ pub fn answer_rdp(
     };
     let mut section = format!("m=applicationsharing {} {proto} 127\r\n", local.rtp_port);
     // RTCP shares the connection (`a=rtcp-mux`): candidates of component 1 only, no `a=rtcp`,
-    // as the Windows viewer answers (`tested-in-lab`). Only the passive TCP candidate when
+    // as the Windows viewer answers (observed in the lab). Only the passive TCP candidate when
     // there is one: the Windows sharer connects to it, and it takes the first remote candidate
     // it can use as the only source of the RTP it accepts – with our active candidate (port 9)
-    // listed, it bound its receiver to that port and dropped all our RTP (`tested-in-lab`).
+    // listed, it bound its receiver to that port and dropped all our RTP (observed in the lab).
     let mut one = local.clone();
     // The sharer's final offer after ICE names our candidate in `a=remote-candidates`; the
     // Windows viewer then answers with the sharer's candidate as its remote candidate for both
     // components and `a=setup:passive`, and only with that answer the sharer's transport
-    // becomes connected and its receiver takes RTP (`tested-in-lab`).
+    // becomes connected and its receiver takes RTP (observed in the lab).
     let final_offer = m.attr("remote-candidates").is_some();
     if final_offer {
         let theirs = ice_of(m).and_then(|i| {
@@ -339,7 +339,7 @@ pub fn offered_rdp_sharer(offer: &[u8]) -> bool {
     parse(offer).ok().is_some_and(|s| rdp_line(&s).is_some())
 }
 
-/// The `abs-send-time` element we offer, in the form the Windows clients write (`tested-in-lab`).
+/// The `abs-send-time` element we offer, in the form the Windows clients write (observed in the lab).
 pub(crate) const ABS_SEND_TIME_OFFER: &str =
     "a=extmap:1 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\n";
 
@@ -347,7 +347,7 @@ pub(crate) const ABS_SEND_TIME_OFFER: &str =
 /// (no screen video; [MS-CONFAS] §3.2.5.1.2, pp. 15–16; MS-SDPEXT §3.1.5.18): only
 /// `m=applicationsharing` over TCP in the viewer role, content flow recvonly, with our ICE
 /// candidates – the passive one first, as the Windows sharer took the first remote candidate it
-/// could use as the only source of RTP (`tested-in-lab`, 1:1) –, our key, RTCP on the same
+/// could use as the only source of RTP (observed in the lab, 1:1) –, our key, RTCP on the same
 /// connection and the send time extension the Windows clients use (inference: as in 1:1). The
 /// final offer after ICE carries `local.remote_candidates` and `a=connection:existing`.
 pub fn rdp_viewer_offer(local: &Local, policy: Encryption) -> Result<String, Error> {

@@ -906,7 +906,7 @@ mod client_flow {
 }
 
 /// K-PO-1: ConnMgr counts its methods in declaration order (the examples), every application
-/// interface in ordinal alphabetical order (`tested-in-lab`).
+/// interface in ordinal alphabetical order (observed in the lab).
 #[test]
 fn method_indices() {
     use crate::iface::{client_method, interface, server_index, Kind};

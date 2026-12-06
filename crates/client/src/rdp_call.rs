@@ -105,7 +105,7 @@ fn run(
         return format!("data stream: {e}");
     }
     media.set_data_abs_send_time(rdp.abs_send_time);
-    // The Windows clients' CNAME is their SIP URI (`tested-in-lab`).
+    // The Windows clients' CNAME is their SIP URI (observed in the lab).
     media.set_data_cname(&sip_uri);
     let (mut viewer, first) = match rv::Viewer::new(rv::Config {
         width: 1920,
@@ -176,8 +176,8 @@ fn run(
             break "data lost (MS-RTASPF: the stream ends at a loss)".into();
         }
         // The first RDP bytes once ICE selected the path, the peer's first RTCP came in (as the
-        // Windows viewer does it, `tested-in-lab`) and, when we answered, the sharer's final
-        // offer was answered too (`tested-in-lab`); when we offered, our final offer went out.
+        // Windows viewer does it, observed in the lab) and, when we answered, the sharer's final
+        // offer was answered too (observed in the lab); when we offered, our final offer went out.
         if first.is_some()
             && selected
             && media.data_peer_heard()

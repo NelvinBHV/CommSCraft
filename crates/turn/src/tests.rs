@@ -363,7 +363,7 @@ fn bandwidth_admission_requests() {
     assert!(c.relayed().is_some());
 }
 
-/// TU-30/TU-31 (A/V Edge, `tested-in-lab`): the user name goes out as the decoded bytes; the
+/// TU-30/TU-31 (A/V Edge, observed in the lab): the user name goes out as the decoded bytes; the
 /// realm comes quoted (`"rtcmedia"`) and is echoed as received, but the key takes it without its
 /// quotes (`unq(REALM-value)`, IETFDRAFT-TURN-08 §7.1) – for HMAC-SHA256 and HMAC-SHA1. A final
 /// error after the authenticated retry (436, 431) ends the allocation at once with its code.

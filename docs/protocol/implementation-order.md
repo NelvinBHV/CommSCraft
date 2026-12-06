@@ -1,6 +1,6 @@
 # Implementation order (derived from the evidence dependencies)
 
-The milestones in [`../roadmap.md`](../roadmap.md) follow this order. Each stage ends offline (`tested-offline`); interop tests are run by the owner, lab runs stay private.
+The milestones in [`../roadmap.md`](../roadmap.md) follow this order. Each stage ends offline; interop tests are run by the owner, lab runs stay private.
 
 | Stage | Content | Basis (evidence IDs) | Checkable without a server by |
 |---|---|---|---|

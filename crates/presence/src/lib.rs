@@ -527,11 +527,11 @@ pub struct SelfRouting {
 
 /// The contactCard instance a client publishes the picture choice in (`displayADPhoto`; observed
 /// in the lab from the Windows client – [MS-PRES] §2.2.2.7.5 names the element, not the
-/// instance: `tested-in-lab`).
+/// instance: observed in the lab).
 pub const PICTURE_CARD_INSTANCE: u32 = 6;
 
 /// The containers the Windows client keeps the picture card in (observed in its self document:
-/// 100, 200, 300, 400 and the user's own 32000; `tested-in-lab`).
+/// 100, 200, 300, 400 and the user's own 32000; observed in the lab).
 pub const PICTURE_CARD_CONTAINERS: [u32; 5] = [100, 200, 300, 400, 32000];
 
 /// Publishes whether others see the user's picture: the picture card with `displayADPhoto`
@@ -1537,7 +1537,7 @@ pub struct Group {
 
 /// What a group's `externalURI` says about it. [MS-SIP] §2.2.4.1 (p. 18) leaves its content
 /// open ("auxiliary resources for the group"); the Skype for Business server writes a
-/// `groupExtension` element there (interop, `tested-in-lab`): `groupType="dg"` with the list's
+/// `groupExtension` element there (interop, observed in the lab): `groupType="dg"` with the list's
 /// mail address for a distribution group the user added, `groupType="pinnedGroup"` for the
 /// favourites. The value is parsed with the bounded XML reader; a `groupExtension` of another
 /// type is another special group, anything else a plain group.

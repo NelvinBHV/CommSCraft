@@ -7,7 +7,7 @@
 //!
 //! K-AW-4 (found 2026-11-09): the service's policy names KeyType `…/Bearer` in its
 //! `RequestSecurityTokenTemplate`, but the issuer refuses a bearer request ("Unsupported key type
-//! in web ticket request", `tested-in-lab`). The request is therefore the one of the example
+//! in web ticket request", observed in the lab). The request is therefore the one of the example
 //! §4.2.1: KeyType SymmetricKey with at least 128 bits of client entropy (AW-03).
 //!
 //! Security by design: the assertion is copied byte for byte from the answer (never rebuilt,

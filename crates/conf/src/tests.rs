@@ -950,7 +950,7 @@ fn video_sources_from_roster() {
 }
 
 /// Function 43: the application sharing MCU from `conf-uris` (CS-01), the sharer and its screen
-/// video source from the roster (CS-10; the shape the server sends, `tested-in-lab`).
+/// video source from the roster (CS-10; the shape the server sends, observed in the lab).
 #[test]
 fn roster_screen_sharing() {
     let xml = format!(

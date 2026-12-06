@@ -5,7 +5,7 @@ For every open point of the conflict/gap list the search went in this order:
 2. **official**: Microsoft documentation outside the Open Specifications (Microsoft Learn, Lync 2013 SDK reference, Download Center), ITU-T,
 3. **secondary**: open-source implementations or observation notes (reverse engineering). These are **not specifications**. They confirm or refute an inference and stay "secondary evidence" until the owner's interop test. **No code was taken** from them, only behaviour described.
 
-Downloaded documents and source archives are kept outside the repository; their SHA-256 values are in [`../sources-secondary.tsv`](../sources-secondary.tsv). Patent texts were read for understanding only and are not published.
+Downloaded documents and source archives are kept outside the repository; their SHA-256 values are in [`./sources-secondary.tsv`](./sources-secondary.tsv). Patent texts were read for understanding only and are not published.
 
 ## Sources of this file
 
@@ -102,12 +102,12 @@ Every remaining open point was checked again against the full text of all 865 Mi
 Specifications PDFs of the package (current editions), this time looking for rules that make the
 open detail irrelevant for a client, not only for the detail itself. Points that still depend on
 the behaviour of a real server or of the Windows client are now interop test cases for the owner
-([`../../interop-tests.md`](../../interop-tests.md)); nothing is left as open research.
+([`././interop-tests.md`](././interop-tests.md)); nothing is left as open research.
 
 | ID | Point | Statement | Source (location) | Kind | Result |
 |---|---|---|---|---|---|
 | OB-39 | O-AW-1 | A service that accepts a web ticket publishes the policy `WS2007FedHttpBinding_WebTicketBearerTokenAuth_IAuthBroker_policy`: `sp:TransportBinding` (HttpsToken, Basic256, Layout Strict, **no** IncludeTimestamp), `sp:SignedSupportingTokens` with an `sp:IssuedToken` (IncludeToken AlwaysToRecipient; template TokenType SAML 1.1, **KeyType Bearer**; RequireInternalReference), `sp:Wss11`, `sp:Trust13` (client and server entropy), `wsaw:UsingAddressing`. The client "MUST attach the Web ticket, as it would a SAML token"; it can be a signed security token or a proof-of-possession token. The MS-DLX binding is named `AddressBookWebTicketBearer`. Non-web services take the header `X-MS-WebTicket: opaque=<base64 SAML>` | [MS-OCAUTHWS] 20250520 §6.3, p. 81; §3.2 "Sending the Web Ticket as Credentials …", p. 32; [MS-DLX] 20250520 §6, p. 64 | normative | **closed**: under TLS the SAML assertion goes into `wsse:Security` as a bearer token, together with WS-Addressing headers; the proof-of-possession variant (OB-08) is not required by these bindings |
-| OB-40 | O-CP-1, O-CP-3 | "The NEGOTIATE is always sent from the protocol client to the server. The server MUST NOT start compression negotiation"; a client participates in compression only if it sends NEGOTIATE | [MS-SIPCOMP] 20250520 §3.1.4.1 and §3.1.5, p. 11 | normative | **not needed**: compression happens only on the client's request. CommSCraft does not negotiate it; the `sipcomp` crate stays a `tested-offline` library until a capture settles the header byte order (interop test IT-12, optional) |
+| OB-40 | O-CP-1, O-CP-3 | "The NEGOTIATE is always sent from the protocol client to the server. The server MUST NOT start compression negotiation"; a client participates in compression only if it sends NEGOTIATE | [MS-SIPCOMP] 20250520 §3.1.4.1 and §3.1.5, p. 11 | normative | **not needed**: compression happens only on the client's request. CommSCraft does not negotiate it; the `sipcomp` crate stays a library until a capture settles the header byte order (interop test IT-12, optional) |
 | OB-41 | O-TU-1 | "Any other attributes from the optional attribute space SHOULD be ignored" (0x8000–0xFFFF; only 0x8008 MS-Version is listed) | [MS-TURN] 20250520 §2.2.2, p. 22 | normative | **closed**: the handling of 0x8006 is documented (ignore); its meaning is not needed |
 | OB-42 | O-IC-1 | IMPLEMENTATION-VERSION "MUST be added to all STUN binding request and response messages"; only Office Communicator 2007 / OCS 2007 do not support it (<3>). The duplicate check with the printed CRC table is sent and accepted only towards a peer that has **not** sent IMPLEMENTATION-VERSION; Lync 2013 / Skype for Business send no duplicates for IPv6 pairs (<11>) | [MS-ICE2] 20250520 §2.2.2, p. 17; §3.1.4.8.2, pp. 25–26; <3> and <11>, p. 39 | normative | **closed for the target servers** (Lync Server 2013 and later, whose endpoints send IMPLEMENTATION-VERSION). The duplicate (OB-09) only matters for 2007-generation peers and is not planned |
 | OB-43 | O-NL-1 | MS-SIPAE requests the NTLM parameters Datagram, Identify and Integrity (connectionless NTLM, flags DATAGRAM, IDENTIFY, SIGN). In connectionless mode the AUTHENTICATE_MESSAGE NegotiateFlags are "the choices the client has made from the options the server offered in the CHALLENGE_MESSAGE"; the client processing and the key derivation for every flag combination (ESS, KEY_EXCH, 128/56, NTLMv1/v2) are specified | [MS-SIPAE] 20250520 §3.2.5.1 step 5, p. 25; [MS-NLMP] 20260330 §2.2.1.3, p. 29; §3.1.1.2, p. 43; §3.1.5.2, p. 48 | normative | **closed**: the client behaviour is defined for any server offer, so the server's choice is not a gap. Design (inference, security): CommSCraft accepts only NTLMv2 with EXTENDED_SESSIONSECURITY and fails closed otherwise; OB-11 shows OCS 2007 R2 already offers this |
@@ -124,7 +124,7 @@ the behaviour of a real server or of the Windows client are now interop test cas
 
 Everything that is still uncertain is an observable behaviour of a server or of the Windows client,
 not a missing document: interop test cases IT-01 … IT-13 in
-[`../../interop-tests.md`](../../interop-tests.md). The earlier list of this section is kept below
+[`././interop-tests.md`](././interop-tests.md). The earlier list of this section is kept below
 for the record.
 
 ### Status before the fourth search (2026-10-26)

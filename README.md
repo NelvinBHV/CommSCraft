@@ -9,10 +9,8 @@ Recommendations. It follows the conventions of the [storytold Crafting Apps](htt
 application, a ranked work list, and nothing copied from Microsoft products.
 
 > **Stage: M1 (sign-in), M4, M5 (video), M6 (viewing shared screens) and M7 (Exchange and extras) closed, pre-alpha.** Sign-in, presence, instant messaging (1:1 and group),
-> address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist as building
-> blocks that pass offline tests and whose main flows also ran in the owner's private lab (58 crates,
-> 915 tests) and can be used through the command-line tool `commscraft-cli`. `verified-interoperable` stays reserved
-> for the owner's runs on authorized servers. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also `tested-in-lab`; persistent chat rooms tested offline; meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
+> address book search, audio and video calls (with transfer, forwarding, team and delegate calls) and meetings exist
+> (58 crates, 915 tests) and can be used through the command-line tool `commscraft-cli`. The desktop client `commscraft` (egui) signs in and offers chat (1:1 and group), presence, audio and video calls and viewing shared screens through the same session engine, also persistent chat rooms and meeting content with polls and voting. Read [`ROADMAP.md`](ROADMAP.md)
 > for where the project stands.
 
 CommSCraft is not affiliated with, endorsed by or sponsored by Microsoft. "Skype for Business",
@@ -49,7 +47,7 @@ functions, 37 are implemented and tested offline as a whole, 6 in parts, 0 not s
 | Presence and contacts | own state, contacts' presence (live), contact list (read and edit, on the server or in Exchange), privacy relationships and blocking, address book search, distribution lists, offline address book, contact photos (directory and Exchange), the people whose calls the user manages (listed first, as in the Windows client) and telling one's own delegates, "Mobile" and "Video capable" after a contact's status | calendar and out-of-office state |
 | Instant messaging | 1:1 with typing indicator, group conversations (ad-hoc conference, invitations, delivery reports), persistent chat rooms in the CLI and the desktop client (tested offline; Skype for Business Server 2019 has none) | rich text |
 | Audio calls | G.722 and G.711, SRTP, ICE, MS-TURN relay over UDP (IPv4 and IPv6) and over TCP 443 (pseudo-TLS), DTMF, mute, hold/resume, early media, call admission control, ALSA/PipeWire devices; ringing, notification sound and music on hold (the approved CommSCraft sound pack, or a WAV file of the user's; `off` and a volume per sound) | – |
-| Meetings | schedule, join by address or meeting link, lobby, roster, audio and video in the A/V MCU (SRTP/SSRTP), mute yourself; view what others share (screen or window); whiteboards (shown and drawn on: pen, highlighter, line, text, eraser), polls (created, with voting) and slides of the meeting (count and position); new whiteboards and polls; as presenter: admit, roles, lock, remove, mute others or the audience; share your own screen or a window (`tested-in-lab`) | — |
+| Meetings | schedule, join by address or meeting link, lobby, roster, audio and video in the A/V MCU (SRTP/SSRTP), mute yourself; view what others share (screen or window); whiteboards (shown and drawn on: pen, highlighter, line, text, eraser), polls (created, with voting) and slides of the meeting (count and position); new whiteboards and polls; as presenter: admit, roles, lock, remove, mute others or the audience; share your own screen or a window | — |
 | Call features | call back, anonymous callers, calls from gateways shown with the caller's number, early media, call transfer (blind and with consultation), call forwarding and simultaneous ring to SIP addresses, team and delegate calls | – (telephony with phone numbers is no goal: no dialling of numbers, emergency calls, voicemail, call park or response groups) |
 | Video, screen sharing | video calls and meeting video (H.264), viewing shared screens (1:1 and in meetings) and windows shared over RDP (1:1 and in meetings), sharing one's own screen or a window 1:1 | sharing one's own screen in meetings |
 | Exchange | contact photos, contact list (unified contact store), calendar state and out-of-office note (own and contacts'), conversation history | – |
@@ -58,25 +56,24 @@ functions, 37 are implemented and tested offline as a whole, 6 in parts, 0 not s
 figures): the connection quality of a running audio call – loss and jitter both ways, round
 trip, codec, path and encryption, rated good / fair / poor with hints in plain language, measured
 on the device from RTP/RTCP (desktop client: bars in the call window, details on click; CLI
-`/quality`; `tested-in-lab`); voice enhancement of the microphone – echo cancellation (on by
+`/quality`); voice enhancement of the microphone – echo cancellation (on by
 default), noise suppression in three levels and automatic gain control, computed on the device
-with `sonora`, a pure Rust port of WebRTC's audio processing (options: audio device; CLI `/voice`;
-`tested-in-lab` with the Windows client); the search also finds the messages of this session's
+with `sonora`, a pure Rust port of WebRTC's audio processing (options: audio device; CLI `/voice`; with the Windows client); the search also finds the messages of this session's
 conversations and the loaded Exchange history, without fetching or storing anything for it
-(`tested-offline`); the camera's background blurred or replaced by a picture, with an on-device
+; the camera's background blurred or replaced by a picture, with an on-device
 person segmentation (MediaPipe Selfie Segmentation through tract, bundled), shown in the
 preview, switchable during a call, and no camera picture is sent if the effect fails (options:
-video device; CLI `/background`; `tested-in-lab` with the Windows client); an **avatar instead
+video device; CLI `/background`; with the Windows client); an **avatar instead
 of the camera** – a drawn head and shoulders with skin tone, hair colour and style, top and
 background to choose, whose mouth moves with the own voice (never while muted), sent as ordinary
 video without opening the camera, marked "Avatar" at the own picture in a call (options: video
-device; CLI `/background avatar`; `tested-offline`); live captions of the
+device; CLI `/background avatar`); live captions of the
 other side, written out on the device with OpenAI's Whisper run by tract (call window: More →
-Live captions; CLI `/captions on|off [de|en|auto]`; `tested-in-lab`). Where a GPU helps, Whisper
+Live captions; CLI `/captions on|off [de|en|auto]`). Where a GPU helps, Whisper
 runs on it (own compute shaders over Vulkan, AMD, Intel and NVIDIA): the first utterances are
 timed on the GPU and on the CPU, and the encoder and the decoder each keep the faster side, since
 a weak integrated GPU is slower than the CPU (`COMMSCRAFT_MODELS_GPU=cpu` keeps the CPU,
-`renderD129` forces that GPU; `tested-in-lab`). The Whisper model is not
+`renderD129` forces that GPU). The Whisper model is not
 bundled: a **setup assistant** at the first start (later in Options, page Audio device, "Local
 models") offers it per function with its size, licence and source, downloads it only after
 your confirmation from
@@ -86,26 +83,26 @@ revision this release names (about 1.5 GB), checks every file (SHA-256) and inst
 a new release offers an update. On the command line: `commscraft-cli models list|install|remove`.
 The captions can be translated (German to English, English to German) with OPUS-MT of the
 University of Helsinki, also run by tract and set up by the assistant (about 0.6 GB per pair;
-call window More → translate captions; CLI `/translate off|en|de`; `tested-in-lab`). A
+call window More → translate captions; CLI `/translate off|en|de`). A
 **transcript** of the captions is saved only with the consent of all participants: CommSCraft
 asks in the call's chat – in a meeting with a poll –, writes only while everyone present has
 agreed (someone joining later pauses it), a "no" or "stopp"/"stop" from anyone ends it and
 discards the file; the
 captions of all speakers (the others and your own microphone) go with time and speaker to
-`Documents/CommSCraft` (call window More → Save a transcript; `tested-in-lab`). Ctrl+M mutes
+`Documents/CommSCraft` (call window More → Save a transcript). Ctrl+M mutes
 or unmutes the call; **push-to-talk** keeps a call muted and speaks only while the space bar is
 held; both also as the desktop's global shortcuts through the GlobalShortcuts portal, confirmed in
-the desktop's own dialog (options: audio device; `tested-offline`). Speaker and microphone can be
+the desktop's own dialog (options: audio device). Speaker and microphone can be
 **switched during a call** (the devices open again, the call goes on), also from the footer;
 a chosen device that is unplugged leaves the call on the default device until it is back
-(`tested-offline`). The camera picture can be **framed automatically** (you stay in the middle,
+. The camera picture can be **framed automatically** (you stay in the middle,
 zoomed in at most 1.6 times, eased) and **brightened** when it is dark, both from the person
-segmentation on the device (options: video device; CLI `/improve`; `tested-offline`). A **data
+segmentation on the device (options: video device; CLI `/improve`). A **data
 saver** for weak connections keeps the own video to one stream of at most 250 kbit/s at 15
 frames/s and asks the others for a smaller picture – only settings CommSCraft controls itself
-(options: video device; `tested-offline`). **Conversations can be pinned** to the top of the
+(options: video device). **Conversations can be pinned** to the top of the
 list (kept on this device), and a **command palette** (Ctrl+Shift+P) finds views, status,
-options, call actions and people to chat with (`tested-offline`).
+options, call actions and people to chat with.
 
 ## Building and running
 
@@ -154,7 +151,7 @@ bundled Lucide subset. Screens and the capability gates are described in
 |---|---|
 | [`ROADMAP.md`](ROADMAP.md) | Stage, headline numbers, progress log |
 | [`docs/roadmap.md`](docs/roadmap.md) | Milestones, current focus, alpha gate |
-| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 93 %, version 0.93.8), Flatpak bundle and how to install it |
+| [`docs/releases.md`](docs/releases.md) | Releases: version from the measured feature parity with the Windows client (now 93 %, version 0.93.9), Flatpak bundle and how to install it |
 | [`docs/gaps.md`](docs/gaps.md) | Ranked list of everything missing or unresolved |
 | [`docs/interop-tests.md`](docs/interop-tests.md) | Test cases only the owner runs against a real server, each with a default |
 | [`docs/security.md`](docs/security.md) | Security by design: threat model and the rules every crate follows |

@@ -95,7 +95,7 @@ pub struct Persona {
     pub email: Option<String>,
     /// The contact items behind the persona (Attributions/Attribution/SourceId, §2.2.4.1 of
     /// [MS-OXWSPERS]). K-EX-2: the groups' MemberCorrelationKey names these items, not the
-    /// PersonaId (`tested-in-lab`); they are also the ContactId of the contact operations.
+    /// PersonaId (observed in the lab); they are also the ContactId of the contact operations.
     pub sources: Vec<ItemId>,
 }
 

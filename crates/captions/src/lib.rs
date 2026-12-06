@@ -693,7 +693,7 @@ impl Transcriber {
 }
 
 /// The text without Whisper's descriptions of sounds – "[Klicken]", "[Musik]", "(Lachen)",
-/// "*Applaus*" – which are not speech (tested-in-lab: "[Klicken]" for a click). Bracketed parts
+/// "*Applaus*" – which are not speech (observed in the lab: "[Klicken]" for a click). Bracketed parts
 /// are removed, a line of nothing else becomes empty; whitespace is tidied.
 pub fn without_annotations(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

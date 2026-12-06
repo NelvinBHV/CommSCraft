@@ -434,7 +434,7 @@ fn wanted_full((width, height): (u32, u32)) -> feedback::VsrEntry {
 
 /// What we ask a screen sharer for (function 43): up to 1920×1200 (a desktop, not a camera
 /// picture), about 1.5 Mbit/s, 15 or 7.5 frames per second (design; the sharer adapts its
-/// picture to the request, `tested-in-lab`).
+/// picture to the request, observed in the lab).
 fn wanted_screen() -> feedback::VsrEntry {
     let (width, height) = (1920u32, 1200u32);
     feedback::VsrEntry {

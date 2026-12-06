@@ -8,7 +8,7 @@
 //! once), Demand/Confirm Active and the finalization. After that IronRDP's active stage decodes
 //! the screen updates into an RGBA image. The Windows sharer draws through the graphics
 //! pipeline ([MS-RDPEGFX]) on the dynamic channels (`drdynvc`), not with bitmap updates
-//! (`tested-in-lab`): we ask for `drdynvc` as the Windows viewer does and offer the pipeline's
+//! (observed in the lab): we ask for `drdynvc` as the Windows viewer does and offer the pipeline's
 //! capability sets without AVC (H.264), so RemoteFX, planar and ClearCodec are decoded in
 //! IronRDP's Rust code.
 //!
@@ -160,7 +160,7 @@ const CODEC_CAVIDEO: u16 = 0x0003;
 /// The codec ID the application sharing MCU puts on RemoteFX tiles: not in the list of
 /// [MS-RDPEGFX] §2.2.2.1, but its bitmap data is a RemoteFX stream, starting with TS_RFX_SYNC
 /// (block type 0xCCC0, magic 0xCACCACCA, version 0x0100; [MS-RDPRFX] 20240423 §2.2.2.2.1,
-/// p. 20) (`tested-in-lab`, inference from the observed bytes).
+/// p. 20) (observed in the lab, inference from the observed bytes).
 const CODEC_MCU_REMOTEFX: u16 = 0x0005;
 
 /// Rewrites the MCU's RemoteFX codec ID to RDPGFX_CODECID_CAVIDEO in every
@@ -311,7 +311,7 @@ pub struct Viewer {
 }
 
 /// The cookie's name: the first 9 characters of our SIP URI with its scheme, as the Windows
-/// viewer sends it (for sip:alice@contoso.com: `Cookie: mstshash=sip:alice`, `tested-in-lab`); printable characters only.
+/// viewer sends it (for sip:alice@contoso.com: `Cookie: mstshash=sip:alice`, observed in the lab); printable characters only.
 fn cookie_name(sip_uri: &str) -> String {
     let uri = sip_uri.trim();
     let uri = if uri.starts_with("sip:") {
@@ -354,7 +354,7 @@ impl Viewer {
     pub fn new(config: Config) -> Result<(Viewer, Vec<u8>), Error> {
         let request = ConnectionRequest {
             // The routing cookie `mstshash` ([MS-RDPBCGR] §2.2.1.1) as the Windows viewer
-            // sends it (`tested-in-lab`).
+            // sends it (observed in the lab).
             nego_data: Some(NegoRequestData::cookie(cookie_name(&config.sip_uri))),
             flags: RequestFlags::empty(),
             protocol: SecurityProtocol::empty(),
@@ -595,7 +595,7 @@ impl Viewer {
                 encryption_methods: EncryptionMethod::empty(),
                 ext_encryption_methods: 0,
             },
-            // As the Windows viewer asks for them (`tested-in-lab`): the dynamic channels, which
+            // As the Windows viewer asks for them (observed in the lab): the dynamic channels, which
             // carry the graphics pipeline the sharer draws with, then the multiparty channel.
             network: Some(ClientNetworkData {
                 channels: vec![

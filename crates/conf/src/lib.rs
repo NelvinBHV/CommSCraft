@@ -144,7 +144,7 @@ impl McuType {
 /// policy `openAuthenticated` as in the example. Authenticated users of the organization are
 /// promoted to presenters on joining (`autopromote` 0x8000, [MS-CONFPRO] 20250520 §2.2.1.2,
 /// p. 15): without it the default is nobody, and an invited Windows client offers no screen or
-/// window sharing in the conversation, since only presenters share (`tested-in-lab`). The
+/// window sharing in the conversation, since only presenters share (observed in the lab). The
 /// example promotes everyone; we stay with the organization (design), the organizer can widen
 /// it with the meeting options. The element follows two separators ([MS-CONFBAS] 20250520
 /// §6.3.1, p. 202).
@@ -357,7 +357,7 @@ pub fn set_lobby_access(
 
 /// modifyUserRoles ([MS-CONFBAS] §2.2.3.7 with its example): exactly one role. `user-roles`
 /// and its `entry` are in the conference-info namespace (RFC 4575 §5.6.2 `user-roles-type`;
-/// interop, `tested-in-lab`: the focus answers 400 to entries in the C3P namespace; secondary
+/// interop, observed in the lab: the focus answers 400 to entries in the C3P namespace; secondary
 /// confirmation SIPE `sipe-conf.c`, read only).
 pub fn modify_user_roles(
     request_id: u32,
@@ -774,7 +774,7 @@ impl DataConnection {
         }
         let uri = get("pwrpc.pwsURI").ok_or(Error::BadValue("pwrpc.pwsURI"))?;
         // The document gives "[fqdn]:[port]" ([MS-PSOM] §3.2.3.1.1.1, p. 53); the server sends
-        // it with an `https://` scheme in front (`tested-in-lab`), which is taken off.
+        // it with an `https://` scheme in front (observed in the lab), which is taken off.
         let uri = uri
             .get(..8)
             .filter(|s| s.eq_ignore_ascii_case("https://"))
@@ -859,7 +859,7 @@ pub struct Endpoint {
     /// `applicationsharing` with status `sendonly`, the sharer) or views.
     pub sharing: Option<bool>,
     /// The media source ID of the shared screen's video (media `video` labelled
-    /// `applicationsharing-video` with status `sendonly`; `tested-in-lab`): the source a
+    /// `applicationsharing-video` with status `sendonly`; observed in the lab): the source a
     /// viewer asks the MCU for (CA-13).
     pub screen_source: Option<u32>,
 }

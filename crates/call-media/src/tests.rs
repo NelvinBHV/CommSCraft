@@ -878,7 +878,7 @@ fn video_stream_bandwidth_reservation() {
 
 /// Two data streams over loopback TCP (passive and active host candidates): once ICE has
 /// selected, a final offer naming an active candidate gives the connection's real source port,
-/// not port 9 (the MCU refused port 9 with a media connectivity failure, `tested-in-lab`).
+/// not port 9 (the MCU refused port 9 with a media connectivity failure, observed in the lab).
 #[test]
 fn final_offer_names_active_source_port() {
     let ip: IpAddr = "127.0.0.1".parse().unwrap();

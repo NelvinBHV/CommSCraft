@@ -744,7 +744,7 @@ fn keys_of(m: &Media) -> Vec<Key> {
 
 /// SRTP media: RTP/SAVP, or TCP/RTP/SAVP once ICE selected a TCP pair – [MS-SDPEXT] §3.1.5.9
 /// (p. 26) allows a connection-oriented transport only in a later offer/answer; the Windows
-/// client answers the final offer of a TCP pair with it (`tested-in-lab`).
+/// client answers the final offer of a TCP pair with it (observed in the lab).
 fn is_savp(proto: &str) -> bool {
     proto.eq_ignore_ascii_case("RTP/SAVP") || proto.eq_ignore_ascii_case("TCP/RTP/SAVP")
 }

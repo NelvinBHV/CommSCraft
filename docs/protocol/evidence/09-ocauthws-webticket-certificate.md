@@ -50,16 +50,14 @@ Dependencies: SOAP 1.1/1.2, WS-Trust 1.3, WS-Security, WS-MetadataExchange, SAML
 - **Request:** the adapter `tlsdsk` makes an RSA 2048 key pair and a PKCS#10 request with CN = entity, key usage digital signature and key encipherment, and extended key usage client authentication, signed with SHA-256 by `ring`.
 - **Check:** the issued certificate must carry the requested public key and be valid now.
 - **Storage:** the CLI keeps certificate and key in `$XDG_DATA_HOME/CommSCraft/tlsdsk/<account>` (directory 0700, files 0600) and asks again a day before the certificate ends.
-- **No web ticket (inference from the service metadata, `tested-in-lab`):** the service at the challenge's `sts-uri` has a Windows-authentication binding (`CertProvisioningServiceWin`: HTTP Negotiate/NTLM over HTTPS) next to the web-ticket bindings, so the client sends the request with its NTLM HTTP authentication.
+- **No web ticket (inference from the service metadata):** the service at the challenge's `sts-uri` has a Windows-authentication binding (`CertProvisioningServiceWin`: HTTP Negotiate/NTLM over HTTPS) next to the web-ticket bindings, so the client sends the request with its NTLM HTTP authentication.
 - **K-AW-2 (found 2026-11-09):** the example request §4.1.1 (p. 60) carries a SOAP header with `To` and `Action` in the namespace `…/addressing/none` (`mustUnderstand="1"`).
   - With it the service answers 400 without a body; with WS-Addressing 1.0 headers it answers 500.
-  - Without a header (the SOAPAction HTTP header names the operation) it issues the certificate (`tested-in-lab`).
+  - Without a header (the SOAPAction HTTP header names the operation) it issues the certificate.
   - The client therefore sends no SOAP header.
-- **Status:** `tested-offline`, `tested-in-lab`.
 
 ## Implementation (2026-11-09, web tickets)
 - **AW-01:** `ocauthws::webticket::parse_metadata` reads a service's WSDL: per port the HTTPS address and the issuer address of the binding's policy (`sp:IssuedToken/sp:Issuer/wsa:Address`).
-- **AW-03/AW-04:** `issue_token_request` builds IssueToken as in the example §4.2.1 (p. 62): AppliesTo = the service endpoint, 256 bits of client entropy, KeyType SymmetricKey. It is sent with NTLM to the issuer's Windows-authentication binding (WinNegotiate at the issuer address, `tested-in-lab`). `parse_issue_token_answer` takes the assertion byte for byte, after it parsed on its own as a SAML 1.1 assertion, and `Lifetime/Expires`.
+- **AW-03/AW-04:** `issue_token_request` builds IssueToken as in the example §4.2.1 (p. 62): AppliesTo = the service endpoint, 256 bits of client entropy, KeyType SymmetricKey. It is sent with NTLM to the issuer's Windows-authentication binding (WinNegotiate at the issuer address). `parse_issue_token_answer` takes the assertion byte for byte, after it parsed on its own as a SAML 1.1 assertion, and `Lifetime/Expires`.
 - **AW-05:** `secured_envelope` sends the assertion in the WS-Security header of a SOAP 1.1 request, together with WS-Addressing Action, MessageID and To (the service policies require addressing).
-- **K-AW-4 (found 2026-11-09):** a service's policy names KeyType Bearer in its RequestSecurityTokenTemplate, but the issuer refuses a bearer request ("Unsupported key type in web ticket request"). With KeyType SymmetricKey and client entropy, as in §4.2.1, it issues the ticket, and the service accepts it in the WS-Security header (`tested-in-lab`).
-- **Status:** `tested-offline`, `tested-in-lab`.
+- **K-AW-4 (found 2026-11-09):** a service's policy names KeyType Bearer in its RequestSecurityTokenTemplate, but the issuer refuses a bearer request ("Unsupported key type in web ticket request"). With KeyType SymmetricKey and client entropy, as in §4.2.1, it issues the ticket, and the service accepts it in the WS-Security header.

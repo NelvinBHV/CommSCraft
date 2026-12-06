@@ -32,16 +32,15 @@ Source: [MS-CONFIM] "Centralized Conference Control Protocol: Instant Messaging 
 - Implementation (2026-10-27, `crates/im`): 1:1 IM sessions reuse the message SDP of CI-02 (`m=message 5060 sip null`, `a=accept-types`). That 1:1 sessions use it is documented only as a flow in [MS-OCSPROT] §2.5.9 (pp. 36–37) and confirmed by a secondary source ([SIPE] `sipe-im.c` l. 385–411) – inference + secondary. Design (security): CommSCraft offers and accepts only `text/plain`; other formats are answered with 415 and `Accept: text/plain`; the typing indicator is accepted only as the small `KeyboardActivity` document (OB-16).
 
 ## Implementation (2026-10-28, `crates/conf`, `crates/session`)
-Group IM: addConference (`openAuthenticated` as in [MS-CONFPRO] §4.1, p. 41, with a 128-bit random conference ID – design), join the focus as presenter (organizer) or attendee, roster subscription (`Event: conference`, piggyback, BENOTIFY), INVITE to the `chat` URI of `conf-uris`, invitations by dial-out (CI-10), 202 + IMDN with the 10 s timer (CI-05), sender from `Ms-Sender` (CI-06), session timers (CI-11), leave (§4.3.2, pp. 67–70). Status: tested-offline; IT-21.
+Group IM: addConference (`openAuthenticated` as in [MS-CONFPRO] §4.1, p. 41, with a 128-bit random conference ID – design), join the focus as presenter (organizer) or attendee, roster subscription (`Event: conference`, piggyback, BENOTIFY), INVITE to the `chat` URI of `conf-uris`, invitations by dial-out (CI-10), 202 + IMDN with the 10 s timer (CI-05), sender from `Ms-Sender` (CI-06), session timers (CI-11), leave (§4.3.2, pp. 67–70).IT-21.
 
 ## Implementation (2026-11-08, sending invitations, CI-30)
 - **What is sent:** `/group` and `/invite` send, next to the addUser dial-out (CI-10), an INVITE to the invitee with `application/ms-conf-invite+xml` (`conf::invitation_body`). It names the focus URI, an empty subject, `audio available="true"` only when the conference has an A/V MCU, and IM as available without a first message.
 - **After acceptance:** a 200 is acknowledged and the dialog ended with BYE right away; the invitee joins the focus by itself.
 - **Failures:** they are not reported, since the dial-out of the same invitee reports the outcome.
 - **Inference:** `Supported: ms-sender`, taken from secondary sources.
-- **Status:** `tested-offline`, `tested-in-lab`.
 
-## Formatted messages (2026-11-21, interop, `tested-in-lab`)
+## Formatted messages (2026-11-21, interop)
 [MS-CONFIM] 20250520 §2.2.5 (p. 14) only names the message formats; the body of `text/html` is not specified. Observed with the Windows client:
 - The first message of an IM session comes in the INVITE three times: `ms-text-format: text/plain; charset=UTF-8; ms-body=<base64>` and `ms-im-format: text/html; …` and `ms-im-format: text/rtf; …`. Later messages follow the answerer's `a=accept-types`: with `text/plain` only, they are `text/plain`; with `text/plain text/html`, every message is `Content-Type: text/html` with a fragment such as `<B><SPAN id="…" style='font-size:10pt; font-family:Segoe UI; color:#000000;'>bold</SPAN></B><SPAN …> plain</SPAN>`, `<I>` for italics.
 - Messages we send as `text/html; charset=UTF-8` are accepted (200) but not shown; as `text/html` without parameters they are shown (bold seen; the colour was not shown – inference: the receiving client's own font setting).

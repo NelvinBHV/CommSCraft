@@ -5,7 +5,7 @@
 //! The document gives neither the SDP of the INVITE nor the Content-Type of the INFO (L-16);
 //! secondary evidence (OB-17) names an IM SDP and `text/plain`, which this follows until an
 //! interop capture decides (IT-05). Skype for Business Server 2019 has no persistent chat, so
-//! this is `tested-offline` only.
+//! this is covered by offline tests only.
 
 use crate::{response_to, Engine, Event, Output, Purpose, Random};
 use commscraft_sip_msg::dialog::Dialog;

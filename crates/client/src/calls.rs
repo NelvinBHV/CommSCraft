@@ -101,7 +101,7 @@ pub static OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// internet relays outside the company network, intranet relays inside it. MRAS hands out both
 /// when asked without a location (AV-05); which one a client uses is not specified – inference:
 /// the relay of its own network (inside, the internet relay's name may resolve to an internal
-/// host that runs no relay, `tested-in-lab`).
+/// host that runs no relay, observed in the lab).
 pub fn relay_from(creds: &commscraft_avedgea::Credentials) -> Option<cm::Relay> {
     // Diagnosis (lab tests): no relay at all, as a peer that offers none.
     if std::env::var_os("COMMSCRAFT_NO_RELAY").is_some() {
@@ -141,7 +141,7 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
         eprintln!("media relays: {} – using {server}", all.join("; "));
     }
     // TU-30: MRAS hands both out Base64-encoded (AV-04); the TURN server takes the decoded bytes
-    // (`tested-in-lab` against an A/V Edge: the encoded user name gets 436 Unknown User).
+    // (observed in the lab against an A/V Edge: the encoded user name gets 436 Unknown User).
     let username = commscraft_sipae::base64::decode(&creds.username).ok()?;
     let password = zeroize::Zeroizing::new(commscraft_sipae::base64::decode(&creds.password).ok()?);
     Some(cm::Relay {

@@ -1337,7 +1337,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
     let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
     // Without a user name the sign-in address is the account, as the Windows client does it:
     // the user principal name `name@domain` with an empty NTLM domain (interop: Active
-    // Directory takes the UPN as NTLM user name, `tested-in-lab`).
+    // Directory takes the UPN as NTLM user name, observed in the lab).
     let user = match form.user.trim() {
         "" => aor.trim_start_matches("sip:").to_string(),
         u => u.to_string(),
@@ -4379,7 +4379,7 @@ impl Session {
                         .collect(),
                 });
             }
-            // As the Windows client (interop, `tested-in-lab`): an invitation to a chat without
+            // As the Windows client (interop, observed in the lab): an invitation to a chat without
             // audio is joined at once and its conversation appears; one with audio is asked.
             E::ConferenceInvitation { from, invitation } if invitation.im && !invitation.audio => {
                 if self.alert_sounds() {

@@ -258,7 +258,7 @@ pub fn window(now: u64) -> (u64, u64) {
 /// The UTC time zone in the request: times in the answer are then UTC (§3.1.4.1.3.19).
 /// Both transitions are required and carry no offset (bias 0); their dates follow the example
 /// §4.1 (p. 46). K-AW-3 (found 2026-11-09): with two equal transition dates the server refuses
-/// the zone ("the specified time zone is not valid", `tested-in-lab`).
+/// the zone ("the specified time zone is not valid", observed in the lab).
 const UTC_ZONE: &str = "<TimeZone xmlns=\"http://schemas.microsoft.com/exchange/services/2006/types\"><Bias>0</Bias>\
 <StandardTime><Bias>0</Bias><Time>02:00:00</Time><DayOrder>5</DayOrder><Month>10</Month><DayOfWeek>Sunday</DayOfWeek></StandardTime>\
 <DaylightTime><Bias>0</Bias><Time>02:00:00</Time><DayOrder>1</DayOrder><Month>4</Month><DayOfWeek>Sunday</DayOfWeek></DaylightTime></TimeZone>";

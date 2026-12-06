@@ -430,7 +430,7 @@ impl Client {
 
     /// Asks to add an annotation (sAddAnnotation, §3.1.4.1.12.1, p. 84): type 0 drawing, 1 text,
     /// 2 image; the properties as name–value pairs (String[][]: each inner array holds the name
-    /// and the value – inference, `tested-in-lab`).
+    /// and the value – inference, observed in the lab).
     pub fn add_annotation(
         &mut self,
         content: i64,
