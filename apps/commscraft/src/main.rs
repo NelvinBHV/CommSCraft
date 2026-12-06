@@ -954,6 +954,11 @@ impl DesktopApp {
             }
             UiIntent::RefreshMeetings => Some(ToWorker::RefreshMeetings),
             UiIntent::CreateStaticMeeting => Some(ToWorker::CreateStaticMeeting),
+            UiIntent::RemoteControl { call, on } => Some(ToWorker::RemoteControl { call, on }),
+            UiIntent::RemoteInput { call, input } => Some(ToWorker::RemoteInput {
+                call,
+                input: input.into_iter().map(remote_input).collect(),
+            }),
             UiIntent::CallUser { peer } => Some(ToWorker::CallUser { peer }),
             UiIntent::Transfer { id, peer } => Some(ToWorker::Transfer { id, peer }),
             UiIntent::VideoCall { peer } => Some(ToWorker::VideoCall { peer }),
@@ -2358,6 +2363,48 @@ fn present(chosen: &str, devices: &[commscraft_ui::app::AudioDevice]) -> String 
         chosen.to_string()
     } else {
         String::new()
+    }
+}
+
+/// Input for a shared screen from the interface to the RDP viewer.
+fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_call::RemoteInput {
+    use commscraft_client::rdp_call::Button as B;
+    use commscraft_client::rdp_call::RemoteInput as R;
+    use commscraft_ui::model::{RemoteButton, RemoteInput as U};
+    let f = |v: u16| f32::from(v) / f32::from(u16::MAX);
+    let button = |b| match b {
+        RemoteButton::Left => B::Left,
+        RemoteButton::Right => B::Right,
+        RemoteButton::Middle => B::Middle,
+    };
+    match e {
+        U::Move { x, y } => R::Move { x: f(x), y: f(y) },
+        U::Button {
+            x,
+            y,
+            button: b,
+            down,
+        } => R::Button {
+            x: f(x),
+            y: f(y),
+            button: button(b),
+            down,
+        },
+        U::Wheel { x, y, delta } => R::Wheel {
+            x: f(x),
+            y: f(y),
+            delta,
+        },
+        U::Key {
+            scancode,
+            extended,
+            down,
+        } => R::Key {
+            scancode,
+            extended,
+            down,
+        },
+        U::Unicode { unit, down } => R::Unicode { unit, down },
     }
 }
 

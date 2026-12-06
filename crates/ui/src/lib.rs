@@ -12,6 +12,7 @@ pub mod format;
 pub mod model;
 pub mod notes;
 pub mod order;
+pub mod remote_input;
 pub mod spell;
 pub mod text;
 pub mod theme;

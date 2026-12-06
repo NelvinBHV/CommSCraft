@@ -65,7 +65,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -2752,6 +2752,15 @@ fn interactive(
                     }
                 }
                 rdp_call::FromRdp::Notice(id, n) => println!("* [window {id}] {n}"),
+                rdp_call::FromRdp::Control(id, true) => {
+                    println!("* [window {id}] you have control: /rdpclick, /rdptype")
+                }
+                rdp_call::FromRdp::Control(id, false) => {
+                    println!("* [window {id}] control ended")
+                }
+                rdp_call::FromRdp::ControlRefused(id, reason) => {
+                    println!("* [window {id}] control declined (reason {reason:#010x})")
+                }
                 rdp_call::FromRdp::Ended(id, why) => {
                     pending_rdp.remove(&id);
                     pending_conf_rdp.remove(&id);
@@ -3624,6 +3633,84 @@ fn interactive(
                         None
                     }
                 },
+                // Control of a window shared with us over RDP ([MS-RDPEMC] §2.2.4.3).
+                "/control" => {
+                    let mut w = arg.split_whitespace();
+                    let call = w
+                        .next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .or(current_call);
+                    let on = !matches!(w.next(), Some("off"));
+                    match call.and_then(|c| rdp_handles.get(&c)) {
+                        Some(h) => {
+                            let _ = h.tx.send(rdp_call::ToRdp::Control(on));
+                            println!(
+                                "* {}",
+                                if on {
+                                    "control requested – the sharer decides"
+                                } else {
+                                    "control given back"
+                                }
+                            );
+                        }
+                        None => println!("* /control N [off] – no window shared over RDP"),
+                    }
+                    None
+                }
+                // A click at a position given as percent of the shared window (testing).
+                "/rdpclick" => {
+                    let w: Vec<&str> = arg.split_whitespace().collect();
+                    let pct = |i: usize| {
+                        w.get(i)
+                            .and_then(|v| v.parse::<f32>().ok())
+                            .map(|v| (v / 100.0).clamp(0.0, 1.0))
+                    };
+                    let call = w.first().and_then(|n| n.parse::<u32>().ok());
+                    match (call.and_then(|c| rdp_handles.get(&c)), pct(1), pct(2)) {
+                        (Some(h), Some(x), Some(y)) => {
+                            use rdp_call::{Button, RemoteInput as R};
+                            let list = vec![
+                                R::Move { x, y },
+                                R::Button {
+                                    x,
+                                    y,
+                                    button: Button::Left,
+                                    down: true,
+                                },
+                                R::Button {
+                                    x,
+                                    y,
+                                    button: Button::Left,
+                                    down: false,
+                                },
+                            ];
+                            let _ = h.tx.send(rdp_call::ToRdp::Input(list));
+                        }
+                        _ => println!("* /rdpclick N X% Y%"),
+                    }
+                    None
+                }
+                // Text typed into the shared window (as Unicode, testing).
+                "/rdptype" => {
+                    let (n, text) = arg.split_once(' ').unwrap_or((arg.as_str(), ""));
+                    match n.parse::<u32>().ok().and_then(|c| rdp_handles.get(&c)) {
+                        Some(h) if !text.is_empty() => {
+                            let list = text
+                                .encode_utf16()
+                                .take(200)
+                                .flat_map(|unit| {
+                                    [
+                                        rdp_call::RemoteInput::Unicode { unit, down: true },
+                                        rdp_call::RemoteInput::Unicode { unit, down: false },
+                                    ]
+                                })
+                                .collect();
+                            let _ = h.tx.send(rdp_call::ToRdp::Input(list));
+                        }
+                        _ => println!("* /rdptype N TEXT"),
+                    }
+                    None
+                }
                 "/view" => match arg.parse::<u32>().ok().or(current_call) {
                     // Function 43 over RDP: a shared window (only RDP offered).
                     Some(call) if rdp_offers.remove(&call) => {

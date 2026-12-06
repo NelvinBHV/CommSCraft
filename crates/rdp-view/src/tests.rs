@@ -162,6 +162,127 @@ fn until_demand_active() -> Viewer {
     v
 }
 
+/// The viewer in an active session with an 800 × 600 screen.
+fn active_viewer() -> Viewer {
+    let mut v = until_demand_active();
+    let demand = share_control(ShareControlPdu::ServerDemandActive(ServerDemandActive {
+        pdu: DemandActive {
+            source_descriptor: "RDP".into(),
+            capability_sets: vec![CapabilitySet::Bitmap(Bitmap {
+                pref_bits_per_pix: 32,
+                desktop_width: 800,
+                desktop_height: 600,
+                desktop_resize_flag: false,
+                drawing_flags: BitmapDrawingFlags::empty(),
+            })],
+        },
+    }));
+    v.on_bytes(&demand).unwrap();
+    let mut fin = share_data(ShareDataPdu::Synchronize(SynchronizePdu {
+        target_user_id: USER,
+    }));
+    fin.extend(share_data(ShareDataPdu::FontMap(FontPdu::default())));
+    v.on_bytes(&fin).unwrap();
+    assert!(v.active());
+    v
+}
+
+/// Data on the `encomsp` channel: one chunk with CHANNEL_PDU_HEADER, first and last
+/// ([MS-RDPBCGR] §2.2.6.1.1).
+fn on_encomsp(data: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    b.extend_from_slice(&0x0000_0003u32.to_le_bytes());
+    b.extend_from_slice(data);
+    indication(ENC, b)
+}
+
+fn participant(id: u32, flags: u16) -> Vec<u8> {
+    let name: Vec<u16> = "sip:alice@contoso.com".encode_utf16().collect();
+    let mut b = Vec::new();
+    b.extend_from_slice(&0x0008u16.to_le_bytes());
+    b.extend_from_slice(&((16 + name.len() * 2) as u16).to_le_bytes());
+    b.extend_from_slice(&id.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&flags.to_le_bytes());
+    b.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    for u in name {
+        b.extend_from_slice(&u.to_le_bytes());
+    }
+    b
+}
+
+/// Asking for control ([MS-RDPEMC] §2.2.4.3): no input before the sharer lists us with
+/// MAY_INTERACT; the request goes on `encomsp` with our participant ID; once granted, mouse and
+/// keyboard go out as fast-path input; taken back, they stop again.
+#[test]
+fn control_is_asked_for_and_input_follows_only_when_granted() {
+    use encomsp::{IS_PARTICIPANT, MAY_INTERACT, MAY_VIEW};
+    let mut v = active_viewer();
+    let click = [
+        UserInput::Move { x: 10, y: 20 },
+        UserInput::Button {
+            x: 10,
+            y: 20,
+            button: Button::Left,
+            down: true,
+        },
+        UserInput::Key {
+            scancode: 0x1e,
+            extended: false,
+            down: true,
+        },
+    ];
+    // No participant ID yet: no request.
+    assert!(v.request_control(true).is_err());
+    let out = v
+        .on_bytes(&on_encomsp(&participant(7, MAY_VIEW | IS_PARTICIPANT)))
+        .unwrap();
+    assert!(!out.iter().any(|e| matches!(e, Event::Control(_))));
+    assert!(!v.has_control());
+    assert!(
+        v.input(&click).unwrap().is_empty(),
+        "no input without control"
+    );
+    let request = v.request_control(true).unwrap();
+    let request = decode::<X224<mcs::SendDataRequest<'_>>>(&request)
+        .unwrap()
+        .0;
+    assert_eq!(request.channel_id, ENC);
+    assert_eq!(
+        &request.user_data[8..],
+        &[0x09, 0x00, 0x0A, 0x00, 0x03, 0x00, 0x07, 0x00, 0x00, 0x00]
+    );
+    let out = v
+        .on_bytes(&on_encomsp(&participant(
+            7,
+            MAY_VIEW | MAY_INTERACT | IS_PARTICIPANT,
+        )))
+        .unwrap();
+    assert!(out.contains(&Event::Control(true)));
+    assert!(v.has_control());
+    let frames = v.input(&click).unwrap();
+    assert_eq!(frames.len(), 1, "three events in one fast-path input PDU");
+    // Fast-path input header: action 0 with the event count 3 in bits 2..5 ([MS-RDPBCGR]
+    // §2.2.8.1.2).
+    assert_eq!(frames[0][0], 3 << 2);
+    let out = v
+        .on_bytes(&on_encomsp(&participant(7, MAY_VIEW | IS_PARTICIPANT)))
+        .unwrap();
+    assert!(out.contains(&Event::Control(false)));
+    assert!(v.input(&click).unwrap().is_empty());
+}
+
+/// A broken `encomsp` PDU ends the session ([MS-RDPEMC] §3.2.5.2.1).
+#[test]
+fn a_broken_multiparty_pdu_ends_the_session() {
+    let mut v = active_viewer();
+    assert!(v
+        .on_bytes(&on_encomsp(&[0x08, 0x00, 0x40, 0x00, 1, 2]))
+        .is_err());
+    assert!(!v.active());
+}
+
 /// Function 43 over RDP: the whole connection sequence against a modelled sharer, up to the
 /// active session with the sharer's screen size.
 #[test]

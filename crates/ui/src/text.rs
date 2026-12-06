@@ -639,6 +639,10 @@ texts! {
     my_meeting_room: "Mein Besprechungsraum", "My meeting room";
     meeting_room_hint: "Immer derselbe Link – für regelmäßige Treffen", "Always the same link – for regular meetings";
     create_meeting_room: "Besprechungsraum anlegen", "Create meeting room";
+    remote_ask: "Steuerung anfordern", "Request control";
+    remote_asked: "Steuerung angefordert …", "Control requested …";
+    remote_give_back: "Steuerung abgeben", "Give control back";
+    remote_hint: "Sie steuern – ins Bild klicken, um zu tippen", "You are in control – click the picture to type";
     no_meetings: "Keine Besprechungen bekannt.", "No meetings known.";
     untitled_meeting: "Besprechung ohne Titel", "Untitled meeting";
     valid_until: "Gültig bis", "Valid until";

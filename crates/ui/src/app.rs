@@ -209,6 +209,16 @@ pub enum UiIntent {
     RefreshMeetings,
     /// Schedule the own static meeting ("my meeting room").
     CreateStaticMeeting,
+    /// Ask for control of the screen shared in a call, or give it back.
+    RemoteControl {
+        call: u32,
+        on: bool,
+    },
+    /// Mouse and keyboard for the screen shared in a call (while we have control).
+    RemoteInput {
+        call: u32,
+        input: Vec<crate::model::RemoteInput>,
+    },
     AcceptInvitation {
         index: usize,
     },
@@ -791,6 +801,8 @@ pub struct CommsUi {
     pub(crate) emoticon_images: BTreeMap<String, std::sync::Arc<egui::ColorImage>>,
     /// The received video per call: picture count and texture.
     pub(crate) video_textures: std::cell::RefCell<BTreeMap<u32, (u64, egui::TextureHandle)>>,
+    /// Keys and modifiers held down at the sharer of a screen we control.
+    pub(crate) remote_held: crate::remote_input::Held,
 }
 
 impl CommsUi {
@@ -878,6 +890,7 @@ impl CommsUi {
             textures: std::cell::RefCell::new(BTreeMap::new()),
             emoticon_images: BTreeMap::new(),
             video_textures: std::cell::RefCell::new(BTreeMap::new()),
+            remote_held: Default::default(),
         }
     }
 
