@@ -2,7 +2,7 @@
 
 **Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-07 · **Change:** minor (others control our own screen shared over RDP)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-07 · **Change:** minor (control of our own screen in the desktop client)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **973 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **974 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -52,6 +52,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-07 | Control of our own screen in the desktop client (version 1.3.2): *Share my screen – control possible* in the Present menu shares the screen 1:1 over RDP (the RemoteDesktop portal's one dialog); the stage shows a sharing bar as the Windows client's: *Give control* with the attendee, *Take back control* and *Give control automatically*, and who is in control; the viewer's request opens a window of its own with yes and no (closing it is a no). Still missing: the switch from video sharing, control in meetings. |
 | 2026-12-07 | Others may control our own screen shared 1:1 over RDP (version 1.3.1, CLI): CommSCraft is the RDP server (new crate `rdp-share`, the server half of the connection sequence with IronRDP's PDU types); the screen goes over the graphics pipeline ([MS-RDPEGFX]) as changed 64 × 64 planar tiles, held back while the viewer does not acknowledge frames, and the data queue hands the TCP connection at most 16 KiB ahead (larger frames had overrun its buffer). On `encomsp` ([MS-RDPEMC]) we are the sharing manager: the viewer's request is shown, `/grant` or `/grant no` answers, `/givecontrol on`, `/givecontrol off` gives or takes control; the answer and the participant entries take the Windows sharer's form, and our viewer now asks as the Windows viewer does (REQUEST_INTERACT with ALLOW_CONTROL_REQUESTS), which a Windows sharer asks its user about instead of refusing at once. The viewer's mouse and keyboard pass to the desktop only while it has control, through the RemoteDesktop portal. CLI `/sharerdp sip:URI`. Still missing: the desktop client for it, the switch from video sharing, control in meetings. |
 | 2026-12-06 | Control of a window shared 1:1 over RDP (version 1.3.0): the multiparty channel `encomsp` ([MS-RDPEMC] v20240423) is read with bounded lengths – participants, our own entry (also when the sharer resends it without IS_PARTICIPANT), the answer to a request; *Ask for control* on the conversation window's stage sends the control level change (§2.2.4.3), a refusal is shown, control handed over by the sharer turns the picture into an input area: mouse, wheel, keys as scancodes and text as Unicode go out as fast-path input ([MS-RDPBCGR] §2.2.8.1.2), held keys are released when focus or control goes; CLI `/control N [off]`, `/rdpclick N X% Y%`, `/rdptype N TEXT`. Still missing: control of our own share and in meetings. |
 | 2026-12-06 | Forwarding "only during my working hours" needs the working hours of the Exchange calendar: the server compares the time with the published working hours ([MS-SIPRE] §3.9.5.2.2 step 7, p. 62) and forwards at all times without them. The desktop client now says so in *Options › Call forwarding* when the calendar names none. |

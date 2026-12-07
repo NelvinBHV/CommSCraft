@@ -832,10 +832,17 @@ impl DesktopApp {
                     String::new()
                 }))
             }
-            UiIntent::ShareScreen { key, windows } => {
-                self.share_screen(key, windows);
+            UiIntent::ShareScreen {
+                key,
+                windows,
+                control,
+            } => {
+                self.share_screen(key, windows, control);
                 return;
             }
+            UiIntent::AnswerControl { call, yes } => Some(ToWorker::AnswerControl { call, yes }),
+            UiIntent::GiveControl { call, on } => Some(ToWorker::GiveControl { call, on }),
+            UiIntent::AutoControl { call, on } => Some(ToWorker::AutoControl { call, on }),
             UiIntent::FileDecision { id, accept } => Some(ToWorker::FileDecision { id, accept }),
             UiIntent::ResetStatus => Some(ToWorker::ResetStatus),
             UiIntent::SetForwarding(f) => Some(ToWorker::SetForwarding(f)),
@@ -1151,8 +1158,10 @@ impl DesktopApp {
     }
 
     /// Sharing the own screen with the conversation's peer: the desktop's dialog runs in a
-    /// thread of its own (it waits for the user), then the capture goes to the worker.
-    fn share_screen(&mut self, key: commscraft_ui::model::ConvKey, windows: bool) {
+    /// thread of its own (it waits for the user), then the capture goes to the worker. With
+    /// `control` the screen goes over RDP (1:1 only): the RemoteDesktop portal's one dialog
+    /// picks it and allows keyboard and pointer, which the viewer gets only once given control.
+    fn share_screen(&mut self, key: commscraft_ui::model::ConvKey, windows: bool, control: bool) {
         // A peer (1:1), or a meeting's conversation (its application sharing MCU).
         let Some(c) = self.ui.state.conversation(key) else {
             return;
@@ -1171,6 +1180,29 @@ impl DesktopApp {
         let _ = std::thread::Builder::new()
             .name("share-portal".into())
             .spawn(move || {
+                if control {
+                    let result = match conference {
+                        Some(_) => Err("control is offered only in a call with one person".into()),
+                        None => rdp_capture(windows).and_then(|capture| {
+                            tx.try_send(ToWorker::ShareRdp {
+                                to: peer,
+                                capture: session::ScreenCapture(capture),
+                            })
+                            .map_err(|e| e.to_string())
+                        }),
+                    };
+                    if let Err(e) = result {
+                        let _ = notices.send(AppEvent::Notice(
+                            NoticeKind::Warning,
+                            format!("{failed}: {e}"),
+                            now(),
+                        ));
+                        if let Some(c) = repaint {
+                            c.request_repaint();
+                        }
+                    }
+                    return;
+                }
                 let result = commscraft_screen_capture::start_portal(windows)
                     .map_err(|e| e.to_string())
                     .and_then(|capture| {
@@ -2406,6 +2438,23 @@ fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_
         },
         U::Unicode { unit, down } => R::Unicode { unit, down },
     }
+}
+
+/// The capture for a share the viewer may control: the RemoteDesktop portal (one dialog for the
+/// screen and for keyboard and pointer). A PipeWire node in `COMMSCRAFT_SCREEN_NODE` skips the
+/// dialog (tests with a video test source; no input then, the viewer only watches), as in the
+/// command line client.
+fn rdp_capture(windows: bool) -> Result<commscraft_screen_capture::Capture, String> {
+    match std::env::var("COMMSCRAFT_SCREEN_NODE")
+        .ok()
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        Some(node) => {
+            commscraft_screen_capture::start(commscraft_screen_capture::Source::Node(node))
+        }
+        None => commscraft_screen_capture::start_remote_portal(windows),
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 //! `search TEXT` ·
 //! `send TEXT` (to the selected conversation) · `group sip:ADDRESS` · `accept [N]` (the first invitation, or invitation N from 0) ·
 //! `call sip:ADDRESS` · `videocall sip:ADDRESS` · `transfer sip:ADDRESS` · `answer` · `answervideo` ·
-//! `viewscreen` · `sendfile PATH` (to the selected conversation, the file the dialog would pick) · `acceptfile` · `declinefile` (the newest offered file) · `urgent on|off` · `location [TEXT]` · `style [bold] [italic] [underline] [RRGGBB]` · `options [PAGE]` · `impane on|off` (the IM pane beside a call's stage) · `share [window]` (the desktop's dialog still asks) · `hangup` · `addvideo` · `audioonly` · `hold` · `resume` · `mute` · `unmute` ·
+//! `viewscreen` · `sendfile PATH` (to the selected conversation, the file the dialog would pick) · `acceptfile` · `declinefile` (the newest offered file) · `urgent on|off` · `location [TEXT]` · `style [bold] [italic] [underline] [RRGGBB]` · `options [PAGE]` · `impane on|off` (the IM pane beside a call's stage) · `share [window|control]` (the desktop's dialog still asks; `control`: over RDP) · `grant yes|no` · `givecontrol on|off` · `autocontrol on|off` (our screen shared over RDP) · `hangup` · `addvideo` · `audioonly` · `hold` · `resume` · `mute` · `unmute` ·
 //! `content` · `vote CONTENT CHOICE` · `draw CONTENT pen|highlighter|line X,Y X,Y …` ·
 //! `draw CONTENT text X,Y TEXT` · `draw CONTENT erase ID` · `draw CONTENT clear` (on a whiteboard) ·
 //! `newboard [TITLE]` · `newpoll QUESTION | CHOICE | CHOICE …` (new meeting content) ·
@@ -189,6 +189,21 @@ pub fn run(app: &mut DesktopApp, line: &str) {
                 app.handle(UiIntent::ShareScreen {
                     key,
                     windows: arg == "window",
+                    control: arg == "control",
+                });
+            }
+        }
+        "grant" | "givecontrol" | "autocontrol" => {
+            // Our screen shared over RDP (`share control`): answer the viewer's request
+            // (`grant yes|no`), give or take back control (`givecontrol on|off`), or grant
+            // requests without asking (`autocontrol on|off`).
+            let on = matches!(arg, "yes" | "on");
+            let shared = app.ui.state.share_control.keys().next_back().copied();
+            if let Some(call) = shared {
+                app.handle(match cmd {
+                    "grant" => UiIntent::AnswerControl { call, yes: on },
+                    "givecontrol" => UiIntent::GiveControl { call, on },
+                    _ => UiIntent::AutoControl { call, on },
                 });
             }
         }

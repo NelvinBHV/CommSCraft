@@ -732,6 +732,19 @@ pub enum RemoteControl {
     Granted,
 }
 
+/// Control of our own screen shared over RDP (function 43, side B; [MS-RDPEMC] §2.2.4): what
+/// the sharing bar shows, as the Windows client's ("Give Control", "Take Back Control", "Give
+/// Control Automatically").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShareControl {
+    /// The viewer asks for control; the user answers in a window of its own.
+    pub requested: bool,
+    /// The viewer has mouse and keyboard.
+    pub granted: bool,
+    /// Requests are granted without asking.
+    pub automatic: bool,
+}
+
 /// A mouse button on the shared screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteButton {
@@ -1171,6 +1184,11 @@ pub enum AppEvent {
         call: u32,
         state: Option<RemoteControl>,
     },
+    /// Control of our own screen shared over RDP in a call (`None`: not shared over RDP).
+    ShareControl {
+        call: u32,
+        state: Option<ShareControl>,
+    },
     /// A received picture of a call (RGBA).
     VideoFrame {
         call: u32,
@@ -1473,6 +1491,8 @@ pub struct AppState {
     pub video: BTreeMap<u32, VideoFrame>,
     /// Control of a screen shared with us over RDP, per call ([MS-RDPEMC]).
     pub remote_control: BTreeMap<u32, RemoteControl>,
+    /// Control of our own screen shared over RDP, per call.
+    pub share_control: BTreeMap<u32, ShareControl>,
 }
 
 impl Default for AppState {
@@ -1517,6 +1537,7 @@ impl Default for AppState {
             history: None,
             video: BTreeMap::new(),
             remote_control: BTreeMap::new(),
+            share_control: BTreeMap::new(),
             history_open: None,
             rate_call: None,
             appointments: None,
@@ -1773,6 +1794,7 @@ impl AppState {
         self.video.remove(&id);
         self.video.remove(&(id | SELF_VIEW));
         self.remote_control.remove(&id);
+        self.share_control.remove(&id);
         if let Some(call) = self
             .calls
             .iter()
@@ -2514,6 +2536,14 @@ impl AppState {
                 }
                 _ => {
                     self.remote_control.remove(&call);
+                }
+            },
+            AppEvent::ShareControl { call, state } => match state {
+                Some(st) if self.calls.iter().any(|c| c.id == call) => {
+                    self.share_control.insert(call, st);
+                }
+                _ => {
+                    self.share_control.remove(&call);
                 }
             },
             AppEvent::VideoFrame {

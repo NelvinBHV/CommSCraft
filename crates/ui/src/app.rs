@@ -64,10 +64,27 @@ pub enum UiIntent {
     },
     /// Open the folder of the received files.
     OpenDownloads,
-    /// Share the own screen (`windows`: or a window) with the conversation's peer (function 43).
+    /// Share the own screen (`windows`: or a window) with the conversation's peer (function 43);
+    /// `control`: over RDP, so the peer may get control of mouse and keyboard.
     ShareScreen {
         key: ConvKey,
         windows: bool,
+        control: bool,
+    },
+    /// The user's answer to the viewer's request for control of our screen.
+    AnswerControl {
+        call: u32,
+        yes: bool,
+    },
+    /// Give the viewer control of our screen without a request, or take it back.
+    GiveControl {
+        call: u32,
+        on: bool,
+    },
+    /// Grant the viewer's requests for control without asking (or ask again).
+    AutoControl {
+        call: u32,
+        on: bool,
     },
     /// Back to the automatic state (the manual one removed).
     ResetStatus,
