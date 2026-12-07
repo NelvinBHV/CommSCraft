@@ -35,6 +35,7 @@ commscraft-conf = { path = "../conf" }
 commscraft-h264uc = { path = "../h264uc" }
 commscraft-psom = { path = "../psom" }
 commscraft-rdp-view = { path = "../rdp-view" }
+commscraft-rdp-share = { path = "../rdp-share" }
 commscraft-rtp = { path = "../rtp" }
 commscraft-session = { path = "../session" }
 commscraft-ft = { path = "../ft" }

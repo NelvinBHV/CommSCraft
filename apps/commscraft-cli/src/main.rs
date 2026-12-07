@@ -27,7 +27,9 @@ macro_rules! eprint {
 }
 
 mod term;
-use commscraft_client::{file_call, meeting_content, rdp_call, video_call, video_window};
+use commscraft_client::{
+    file_call, meeting_content, rdp_call, rdp_share_call, video_call, video_window,
+};
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -65,7 +67,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /sharerdp sip:URI (share the screen over RDP, the viewer may get control)  /grant [no] (answer a request for control)  /givecontrol on|off (give or take back control of our share)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -1421,6 +1423,12 @@ fn interactive(
     // Function 43 over RDP: calls offering only RDP (a shared window), the viewer of each call
     // being viewed, and the viewers waiting for their data stream (id → call).
     let (rdp_tx, rdp_rx) = mpsc::channel::<rdp_call::FromRdp>();
+    // Function 43, our own share over RDP: the sharing thread (by its ID), the shares waiting
+    // for their data stream (id → whom), the call of each share (id → call).
+    let (share_tx, share_rx) = mpsc::channel::<rdp_share_call::FromShare>();
+    let mut share_handles: BTreeMap<u32, rdp_share_call::ShareHandle> = BTreeMap::new();
+    let mut pending_rdp_share: BTreeMap<u32, String> = BTreeMap::new();
+    let mut rdp_share_call: BTreeMap<u32, u32> = BTreeMap::new();
     // Sending and receiving files: the transfer threads (by their ID), the call of each, the
     // transfer of each call, the sends waiting for their data stream, the last progress shown.
     let (file_tx, file_rx) = mpsc::channel::<file_call::FromFile>();
@@ -1727,6 +1735,12 @@ fn interactive(
                         // controlling when we offered, in a meeting; controlled when we answered).
                         if let Some(h) = rdp_handles.get(&call) {
                             let _ = h.tx.send(rdp_call::ToRdp::Start { rdp, controlling });
+                        } else if let Some(h) = rdp_share_call
+                            .iter()
+                            .find(|(_, c)| **c == call)
+                            .and_then(|(id, _)| share_handles.get(id))
+                        {
+                            let _ = h.tx.send(rdp_share_call::ToShare::Start { rdp });
                         }
                     }
                     E::IncomingScreenShare { call, from, rdp } => {
@@ -1948,6 +1962,12 @@ fn interactive(
                         rdp_offers.remove(&call);
                         if let Some(h) = rdp_handles.remove(&call) {
                             let _ = h.tx.send(rdp_call::ToRdp::Stop);
+                        }
+                        if let Some((&id, _)) = rdp_share_call.iter().find(|(_, c)| **c == call) {
+                            rdp_share_call.remove(&id);
+                            if let Some(h) = share_handles.remove(&id) {
+                                let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+                            }
                         }
                         if let Some(h) = file_of_call.get(&call).and_then(|i| file_handles.get(i)) {
                             let _ = h.tx.send(file_call::ToFile::Stop);
@@ -2766,6 +2786,46 @@ fn interactive(
                     pending_conf_rdp.remove(&id);
                     rdp_call_of.remove(&id);
                     println!("* [window {id}] {why}");
+                }
+            }
+        }
+        // Function 43: our own shares over RDP.
+        while let Ok(r) = share_rx.try_recv() {
+            use rdp_share_call::FromShare as S;
+            match r {
+                S::Ready(id, local) => {
+                    if let Some(to) = pending_rdp_share.remove(&id) {
+                        let policy = calls::policy(services.as_ref().and_then(|s| s.av_encryption));
+                        let call = engine.next_call_id();
+                        let out = engine.command(C::ShareRdp { to, local, policy }, now());
+                        if out.iter().any(|o| matches!(o, Output::Send(_))) {
+                            rdp_share_call.insert(id, call);
+                        }
+                        outputs.extend(out);
+                    }
+                }
+                S::Selected(id, local) => {
+                    if let Some(&call) = rdp_share_call.get(&id) {
+                        outputs.extend(engine.command(C::UpdateCall { call, local }, now()));
+                    }
+                }
+                S::Notice(id, n) => println!("* [share {id}] {n}"),
+                S::ControlRequest(id) => {
+                    println!("* [share {id}] the viewer asks for control: /grant or /grant no")
+                }
+                S::Control(id, true) => {
+                    println!(
+                        "* [share {id}] the viewer has control – /givecontrol off takes it back"
+                    )
+                }
+                S::Control(id, false) => println!("* [share {id}] control is back with you"),
+                S::Ended(id, why) => {
+                    pending_rdp_share.remove(&id);
+                    share_handles.remove(&id);
+                    if let Some(call) = rdp_share_call.remove(&id) {
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
+                    println!("* [share {id}] {why}");
                 }
             }
         }
@@ -3634,6 +3694,59 @@ fn interactive(
                     }
                 },
                 // Control of a window shared with us over RDP ([MS-RDPEMC] §2.2.4.3).
+                "/sharerdp" => {
+                    // Function 43 over RDP: one desktop dialog picks the screen or window and
+                    // allows keyboard and pointer; the viewer gets them only once given control.
+                    if !arg.starts_with("sip:") {
+                        println!("* /sharerdp sip:URI");
+                        continue;
+                    }
+                    // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
+                    // video test source; no input then, the viewer only watches).
+                    let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
+                        .ok()
+                        .and_then(|n| n.trim().parse::<u32>().ok())
+                    {
+                        Some(node) => commscraft_screen_capture::start(
+                            commscraft_screen_capture::Source::Node(node),
+                        ),
+                        None => commscraft_screen_capture::start_remote_portal(true),
+                    };
+                    match capture {
+                        Ok(c) => {
+                            let id = next_media;
+                            next_media = next_media.wrapping_add(1).max(1);
+                            share_handles.insert(
+                                id,
+                                rdp_share_call::spawn(
+                                    id,
+                                    local_ip,
+                                    engine.own_aor().to_string(),
+                                    arg.clone(),
+                                    c,
+                                    share_tx.clone(),
+                                ),
+                            );
+                            pending_rdp_share.insert(id, arg.clone());
+                            println!("* [share {id}] preparing to share the screen over RDP …");
+                        }
+                        Err(e) => println!("* screen not shared: {e}"),
+                    }
+                    None
+                }
+                "/grant" | "/givecontrol" => {
+                    let on = !matches!(arg.as_str(), "no" | "off" | "nein");
+                    match share_handles.iter().next_back() {
+                        Some((_, h)) if cmd == "/grant" => {
+                            let _ = h.tx.send(rdp_share_call::ToShare::AnswerControl(on));
+                        }
+                        Some((_, h)) => {
+                            let _ = h.tx.send(rdp_share_call::ToShare::GiveControl(on));
+                        }
+                        None => println!("* no screen shared over RDP – /sharerdp sip:URI"),
+                    }
+                    None
+                }
                 "/control" => {
                     let mut w = arg.split_whitespace();
                     let call = w

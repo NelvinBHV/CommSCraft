@@ -79,7 +79,7 @@ pub(crate) struct Extras<'a> {
     /// `sdp::screen::rdp_viewer_offer` of the call's local description, without audio.
     pub rdp: bool,
     /// Sharing the own screen (function 43): with `screen`, the offer is
-    /// `sdp::screen::sharer_offer` of `video`.
+    /// `sdp::screen::sharer_offer` of `video`; with `rdp`, `sdp::screen::rdp_sharer_offer`.
     pub share: bool,
     /// Sending a file: the offer is `sdp::file::sender_offer` of the call's local description,
     /// in a `multipart/mixed` body with the file's `publishFile` request.
@@ -324,6 +324,15 @@ impl<R: Random> Engine<R> {
                     return None;
                 }
             },
+            _ if extras.rdp && extras.share => {
+                match sdp::screen::rdp_sharer_offer(&local, policy) {
+                    Ok(o) => o,
+                    Err(_) => {
+                        out.push(Output::Event(Event::Notice("unusable data stream".into())));
+                        return None;
+                    }
+                }
+            }
             _ if extras.rdp => match sdp::screen::rdp_viewer_offer(&local, policy) {
                 Ok(o) => o,
                 Err(_) => {
@@ -756,13 +765,21 @@ impl<R: Random> Engine<R> {
             return;
         };
         let key = c.local.as_ref().and_then(|l| l.key.clone());
+        // Our own share: the answer comes from the viewer; otherwise from a sharer (the MCU).
+        let sharing = self.share_calls.contains(&id);
         let rdp = sdp_part(resp, &|b| {
             sdp::parse(b)
                 .ok()
                 .is_some_and(|s| s.media.iter().any(|m| m.kind == "applicationsharing"))
         })
         .ok_or(sdp::Error::Syntax("no RDP line in the answer"))
-        .and_then(|(b, _)| sdp::screen::rdp_answer_to_offer(&b, key.as_ref(), c.policy));
+        .and_then(|(b, _)| {
+            if sharing {
+                sdp::screen::rdp_viewer_answer(&b, key.as_ref(), c.policy)
+            } else {
+                sdp::screen::rdp_answer_to_offer(&b, key.as_ref(), c.policy)
+            }
+        });
         match rdp {
             Ok(rdp) => {
                 c.dialog = Some(d);
@@ -785,9 +802,12 @@ impl<R: Random> Engine<R> {
                 self.calls.remove(&id);
                 self.screen_calls.remove(&id);
                 self.rdp_calls.remove(&id);
-                out.push(Output::Event(Event::Notice(format!(
-                    "call {id}: the shared window cannot be viewed ({e:?})"
-                ))));
+                self.share_calls.remove(&id);
+                out.push(Output::Event(Event::Notice(if sharing {
+                    format!("call {id}: the screen cannot be shared ({e:?})")
+                } else {
+                    format!("call {id}: the shared window cannot be viewed ({e:?})")
+                })));
                 Self::call_event(
                     out,
                     Event::CallEnded {
@@ -1141,7 +1161,12 @@ impl<R: Random> Engine<R> {
                 }
             }
         } else if self.rdp_calls.contains(&id) {
-            match sdp::screen::rdp_viewer_offer(&local, c.policy) {
+            let offer = if self.share_calls.contains(&id) {
+                sdp::screen::rdp_sharer_offer(&local, c.policy)
+            } else {
+                sdp::screen::rdp_viewer_offer(&local, c.policy)
+            };
+            match offer {
                 Ok(b) => Some(b),
                 Err(_) => {
                     c.dialog = Some(d);
@@ -1435,6 +1460,38 @@ impl<R: Random> Engine<R> {
             out,
         )?;
         self.screen_calls.insert(call);
+        self.share_calls.insert(call);
+        Some(call)
+    }
+
+    /// `ShareRdp` (function 43): share the own screen or a window with `to` over RDP, so the
+    /// viewer may get control – a call with our RDP sharer offer (`sdp::screen::rdp_sharer_offer`)
+    /// of the data stream's description, without audio; the viewer's answer starts the stream
+    /// (`Event::ScreenRdp`, we are the ICE controlling side) and the final offer follows ICE.
+    pub(crate) fn share_rdp(
+        &mut self,
+        to: &str,
+        local: sdp::Local,
+        policy: sdp::Encryption,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) -> Option<CallId> {
+        let calls = &self.calls;
+        self.share_calls.retain(|c| calls.contains_key(c));
+        let call = self.start_call_with(
+            to,
+            local,
+            policy,
+            Extras {
+                rdp: true,
+                share: true,
+                ..Default::default()
+            },
+            now,
+            out,
+        )?;
+        self.screen_calls.insert(call);
+        self.rdp_calls.insert(call);
         self.share_calls.insert(call);
         Some(call)
     }

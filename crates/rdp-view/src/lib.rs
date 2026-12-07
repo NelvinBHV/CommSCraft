@@ -468,7 +468,7 @@ impl Viewer {
             return Err(Error::Protocol("session not active".into()));
         };
         let flags = if on {
-            encomsp::REQUEST_VIEW | encomsp::REQUEST_INTERACT
+            encomsp::REQUEST_INTERACT | encomsp::ALLOW_CONTROL_REQUESTS
         } else {
             encomsp::REQUEST_VIEW
         };

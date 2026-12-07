@@ -7,6 +7,11 @@
 //! The camera goes the same way (issue #257): the Camera portal hands over a PipeWire remote
 //! with the cameras the user allowed, so the Flatpak needs no access to `/dev/video*`.
 //!
+//! For a share the viewer may control, the RemoteDesktop portal
+//! (`org.freedesktop.portal.RemoteDesktop`) opens the session instead and the ScreenCast source
+//! is chosen on it: one dialog picks the screen and allows keyboard and pointer, and the
+//! pointer can be put on the shared stream ([`Remote`]).
+//!
 //! Security by design: nothing is captured without the user's choice in the portal dialog; the
 //! portal session ends with [`Capture`]; frames go through a bounded channel (a slow encoder
 //! drops frames instead of piling them up); sizes are checked against [`MAX_SIDE`].
@@ -96,6 +101,127 @@ pub struct Capture {
     stop: pw::channel::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
     _portal: Option<PortalSession>,
+    remote: Option<Remote>,
+}
+
+/// Keyboard and pointer on the user's desktop through the RemoteDesktop portal, for the
+/// stream of the same session (a share the viewer may control). Every call waits for the
+/// portal; errors are reported and leave the session as it is.
+pub struct Remote {
+    proxy: ashpd::desktop::remote_desktop::RemoteDesktop,
+    session: ashpd::desktop::Session<ashpd::desktop::remote_desktop::RemoteDesktop>,
+    /// The stream's node (NotifyPointerMotionAbsolute addresses it) and its size in the
+    /// stream's logical coordinates, when the portal names it.
+    node: u32,
+    size: Option<(f64, f64)>,
+    keyboard: bool,
+    pointer: bool,
+}
+
+impl Remote {
+    /// Whether the user allowed the keyboard and the pointer.
+    pub fn devices(&self) -> (bool, bool) {
+        (self.keyboard, self.pointer)
+    }
+
+    /// The pointer to a point of the stream, as fractions of its size; `frame` is the
+    /// frame's size, used when the portal did not name the stream's size.
+    pub fn pointer_to(&self, x: f64, y: f64, frame: (u32, u32)) -> Result<(), Error> {
+        if !self.pointer {
+            return Ok(());
+        }
+        let (w, h) = self
+            .size
+            .unwrap_or((f64::from(frame.0), f64::from(frame.1)));
+        let (x, y) = (x.clamp(0.0, 1.0) * w, y.clamp(0.0, 1.0) * h);
+        futures_lite::future::block_on(self.proxy.notify_pointer_motion_absolute(
+            &self.session,
+            self.node,
+            x,
+            y,
+            Default::default(),
+        ))
+        .map_err(|e| Error::Portal(e.to_string()))
+    }
+
+    /// A pointer button (evdev code) pressed or released.
+    pub fn button(&self, code: i32, down: bool) -> Result<(), Error> {
+        if !self.pointer {
+            return Ok(());
+        }
+        futures_lite::future::block_on(self.proxy.notify_pointer_button(
+            &self.session,
+            code,
+            state(down),
+            Default::default(),
+        ))
+        .map_err(|e| Error::Portal(e.to_string()))
+    }
+
+    /// Wheel notches (positive down or right).
+    pub fn axis(&self, vertical: bool, steps: i32) -> Result<(), Error> {
+        use ashpd::desktop::remote_desktop::Axis;
+        if !self.pointer {
+            return Ok(());
+        }
+        let axis = if vertical {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        futures_lite::future::block_on(self.proxy.notify_pointer_axis_discrete(
+            &self.session,
+            axis,
+            steps,
+            Default::default(),
+        ))
+        .map_err(|e| Error::Portal(e.to_string()))
+    }
+
+    /// A key (evdev code) pressed or released.
+    pub fn key(&self, code: i32, down: bool) -> Result<(), Error> {
+        if !self.keyboard {
+            return Ok(());
+        }
+        futures_lite::future::block_on(self.proxy.notify_keyboard_keycode(
+            &self.session,
+            code,
+            state(down),
+            Default::default(),
+        ))
+        .map_err(|e| Error::Portal(e.to_string()))
+    }
+
+    /// A character (keysym) pressed or released.
+    pub fn keysym(&self, sym: i32, down: bool) -> Result<(), Error> {
+        if !self.keyboard {
+            return Ok(());
+        }
+        futures_lite::future::block_on(self.proxy.notify_keyboard_keysym(
+            &self.session,
+            sym,
+            state(down),
+            Default::default(),
+        ))
+        .map_err(|e| Error::Portal(e.to_string()))
+    }
+}
+
+fn state(down: bool) -> ashpd::desktop::remote_desktop::KeyState {
+    use ashpd::desktop::remote_desktop::KeyState;
+    if down {
+        KeyState::Pressed
+    } else {
+        KeyState::Released
+    }
+}
+
+impl Capture {
+    /// Keyboard and pointer of the session, for a share started with
+    /// [`start_remote_portal`].
+    pub fn remote(&self) -> Option<&Remote> {
+        self.remote.as_ref()
+    }
 }
 
 impl Drop for Capture {
@@ -240,6 +366,80 @@ pub fn start_portal(windows: bool) -> Result<Capture, Error> {
     Ok(c)
 }
 
+/// Asks the desktop for a screen or window and for keyboard and pointer (the RemoteDesktop
+/// portal with the ScreenCast source on its session: one dialog) and starts reading it; the
+/// capture carries the [`Remote`] for the viewer's input.
+pub fn start_remote_portal(windows: bool) -> Result<Capture, Error> {
+    use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions};
+    use ashpd::desktop::screencast::{
+        CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions, SourceType,
+    };
+    let (proxy, session, remote, node, size, devices) = futures_lite::future::block_on(async {
+        let p = |e: ashpd::Error| Error::Portal(e.to_string());
+        let proxy = RemoteDesktop::new().await.map_err(p)?;
+        let screencast = Screencast::new().await.map_err(p)?;
+        let session = proxy.create_session(Default::default()).await.map_err(p)?;
+        proxy
+            .select_devices(
+                &session,
+                SelectDevicesOptions::default()
+                    .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER),
+            )
+            .await
+            .map_err(p)?
+            .response()
+            .map_err(p)?;
+        let sources = if windows {
+            SourceType::MONITOR | SourceType::WINDOW
+        } else {
+            SourceType::MONITOR
+        };
+        screencast
+            .select_sources(
+                &session,
+                SelectSourcesOptions::default()
+                    .set_cursor_mode(CursorMode::EMBEDDED)
+                    .set_sources(sources)
+                    .set_multiple(false),
+            )
+            .await
+            .map_err(p)?
+            .response()
+            .map_err(p)?;
+        let started = proxy
+            .start(&session, None, Default::default())
+            .await
+            .map_err(p)?
+            .response()
+            .map_err(p)?;
+        let stream = started
+            .streams()
+            .first()
+            .ok_or_else(|| Error::Portal("no stream chosen".into()))?;
+        let node = stream.pipe_wire_node_id();
+        let size = stream
+            .size()
+            .filter(|(w, h)| *w > 0 && *h > 0)
+            .map(|(w, h)| (f64::from(w), f64::from(h)));
+        let devices = started.devices();
+        let remote = screencast
+            .open_pipe_wire_remote(&session, OpenPipeWireRemoteOptions::default())
+            .await
+            .map_err(p)?;
+        Ok::<_, Error>((proxy, session, remote, node, size, devices))
+    })?;
+    let mut c = start(Source::Portal { remote, node })?;
+    c.remote = Some(Remote {
+        proxy,
+        session,
+        node,
+        size,
+        keyboard: devices.contains(DeviceType::KEYBOARD),
+        pointer: devices.contains(DeviceType::POINTER),
+    });
+    Ok(c)
+}
+
 /// Starts reading a PipeWire screen stream in a thread of its own.
 pub fn start(source: Source) -> Result<Capture, Error> {
     start_with(source, Want::Screen)
@@ -264,6 +464,7 @@ pub fn start_with(source: Source, want: Want) -> Result<Capture, Error> {
             stop,
             thread: Some(thread),
             _portal: None,
+            remote: None,
         }),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(Error::PipeWire("capture thread ended".into())),

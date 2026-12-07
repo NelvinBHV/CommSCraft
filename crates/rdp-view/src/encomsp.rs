@@ -5,7 +5,8 @@
 //! Participant-Removed (§2.2.4.2, p. 18), the Change Participant Control Level Response
 //! (§2.2.4.4, p. 20) and the graphics stream pause and resume (§2.2.5); the application and
 //! window lists (§2.2.3) are skipped by their length. Encoded is the Change Participant Control
-//! Level PDU (§2.2.4.3, p. 19).
+//! Level PDU (§2.2.4.3, p. 19). For the sharing manager's side (our own share, crate
+//! `rdp-share`) the request is decoded too, and Participant-Created and the response encoded.
 //!
 //! Security by design: every PDU is checked against its header length (§3.1.5.1) and against
 //! the channel payload; a name holds at most 1 024 characters (§2.2.2, p. 12); a PDU too short
@@ -36,6 +37,8 @@ pub const IS_PARTICIPANT: u16 = 0x0004;
 pub const REQUEST_VIEW: u16 = 0x0001;
 /// REQUEST_INTERACT.
 pub const REQUEST_INTERACT: u16 = 0x0002;
+/// The participant asks that its permission requests be allowed (§2.2.4.3, p. 19).
+pub const ALLOW_CONTROL_REQUESTS: u16 = 0x0008;
 
 /// The common header: Type and Length (§2.2.1).
 const HEADER: usize = 4;
@@ -56,6 +59,8 @@ pub enum Pdu {
     ParticipantRemoved { id: u32, kind: u32, code: u32 },
     /// The answer to a control level request (§2.2.4.4).
     ControlResponse { flags: u16, id: u32, reason: u32 },
+    /// A participant asks for a control level (§2.2.4.3; received by the sharing manager).
+    ControlChange { flags: u16, id: u32 },
     /// The sharer paused the graphics stream (§2.2.5.1).
     GraphicsPaused,
     /// The graphics stream runs again (§2.2.5.2).
@@ -132,6 +137,10 @@ pub fn decode(payload: &[u8]) -> Result<Vec<Pdu>, Error> {
                 kind: u32_at(pdu, 8).ok_or(short.clone())?,
                 code: u32_at(pdu, 12).ok_or(short)?,
             }),
+            PARTICIPANT_CTRL_CHANGE => out.push(Pdu::ControlChange {
+                flags: u16_at(pdu, 4).ok_or(short.clone())?,
+                id: u32_at(pdu, 6).ok_or(short)?,
+            }),
             PARTICIPANT_CTRL_CHANGE_RESPONSE => out.push(Pdu::ControlResponse {
                 flags: u16_at(pdu, 4).ok_or(short.clone())?,
                 id: u32_at(pdu, 6).ok_or(short.clone())?,
@@ -154,6 +163,43 @@ pub fn control_change(flags: u16, id: u32) -> Vec<u8> {
     b.extend_from_slice(&10u16.to_le_bytes());
     b.extend_from_slice(&flags.to_le_bytes());
     b.extend_from_slice(&id.to_le_bytes());
+    b
+}
+
+/// The Participant-Created PDU (§2.2.4.1, p. 17) the sharing manager sends: `flags` from
+/// [`MAY_VIEW`], [`MAY_INTERACT`] and [`IS_PARTICIPANT`]; the name (the participant's SIP URI,
+/// MS-RTASPF §3.1) is cut to 1 024 characters (§2.2.2) and sent without a terminating null.
+pub fn participant_created(id: u32, group: u32, flags: u16, name: &str) -> Vec<u8> {
+    let units: Vec<u16> = name.encode_utf16().take(MAX_CHARS).collect();
+    // 16 + 2 × 1 024 fits in a u16.
+    let len = u16::try_from(16 + units.len() * 2).unwrap_or(u16::MAX);
+    let count = u16::try_from(units.len()).unwrap_or(0);
+    let mut b = Vec::with_capacity(usize::from(len));
+    b.extend_from_slice(&PARTICIPANT_CREATED.to_le_bytes());
+    b.extend_from_slice(&len.to_le_bytes());
+    b.extend_from_slice(&id.to_le_bytes());
+    b.extend_from_slice(&group.to_le_bytes());
+    b.extend_from_slice(&flags.to_le_bytes());
+    b.extend_from_slice(&count.to_le_bytes());
+    for u in units {
+        b.extend_from_slice(&u.to_le_bytes());
+    }
+    b
+}
+
+/// The Change Participant Control Level Response PDU (§2.2.4.4, p. 20): the granted flags
+/// (as in the request, §4.1.9; 0 when refused), the participant and the reason code, then four
+/// zero octets as the Windows sharer sends them (18 octets in all, observed in the lab; the
+/// Windows viewer ended the session on the 14 octets of the fields alone, and octets after the
+/// fields are reserved, §3.2.5.1.1).
+pub fn control_response(flags: u16, id: u32, reason: u32) -> Vec<u8> {
+    let mut b = Vec::with_capacity(18);
+    b.extend_from_slice(&PARTICIPANT_CTRL_CHANGE_RESPONSE.to_le_bytes());
+    b.extend_from_slice(&18u16.to_le_bytes());
+    b.extend_from_slice(&flags.to_le_bytes());
+    b.extend_from_slice(&id.to_le_bytes());
+    b.extend_from_slice(&reason.to_le_bytes());
+    b.extend_from_slice(&[0; 4]);
     b
 }
 
@@ -282,6 +328,49 @@ mod tests {
         assert!(own.may_interact());
         assert!(own.take(&parse(&created(1, 0, "wir"))));
         assert!(!own.may_interact());
+    }
+
+    /// The sharing manager's PDUs read back with the participant's decoder; the request a
+    /// viewer sends is decoded for the sharing manager.
+    #[test]
+    fn the_sharing_managers_pdus_round_trip() {
+        let mut b =
+            participant_created(3, 9, MAY_VIEW | IS_PARTICIPANT, "sip:mara@beispiel.invalid");
+        b.extend(control_response(REQUEST_VIEW | REQUEST_INTERACT, 3, 0));
+        b.extend(control_change(REQUEST_VIEW | REQUEST_INTERACT, 3));
+        assert_eq!(
+            decode(&b).unwrap(),
+            vec![
+                Pdu::ParticipantCreated {
+                    id: 3,
+                    group: 9,
+                    flags: MAY_VIEW | IS_PARTICIPANT,
+                    name: "sip:mara@beispiel.invalid".into(),
+                },
+                Pdu::ControlResponse {
+                    flags: REQUEST_VIEW | REQUEST_INTERACT,
+                    id: 3,
+                    reason: 0,
+                },
+                Pdu::ControlChange {
+                    flags: REQUEST_VIEW | REQUEST_INTERACT,
+                    id: 3,
+                },
+            ]
+        );
+        // The response as the Windows sharer sends it: 18 octets, the last four zero.
+        assert_eq!(
+            control_response(0x000A, 1, 0),
+            [0x0D, 0x00, 0x12, 0x00, 0x0A, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let long = "x".repeat(5000);
+        let Pdu::ParticipantCreated { name, .. } = decode(&participant_created(1, 0, 0, &long))
+            .unwrap()
+            .remove(0)
+        else {
+            panic!("participant")
+        };
+        assert_eq!(name.len(), 1024);
     }
 
     #[test]
