@@ -8,7 +8,9 @@
 //! the password goes into the registrar's wiped container at once; both queues are bounded.
 //! Calls go only to SIP addresses chosen in the interface (no telephony).
 
-use commscraft_client::{calls, cues, file_call, meeting_content, rdp_call, setup, video_call};
+use commscraft_client::{
+    calls, cues, file_call, meeting_content, rdp_call, rdp_share_call, setup, video_call,
+};
 use commscraft_net::{OsRandom, SipConnection, TlsClient};
 use commscraft_presence as pres;
 use commscraft_register::{Config as RegConfig, Password, Registrar};
@@ -16,7 +18,8 @@ use commscraft_session::{Command as C, Engine, Event as E, Output};
 use commscraft_ui::app::SignIn;
 use commscraft_ui::model::{
     AppEvent, Appointment, Busy, CallKind, Capabilities, Connection, Contact, ConvKey, Gate,
-    Meeting, NoticeKind, Participant, Presence, Profile, Reason, RoomPost, Source, VideoState,
+    Meeting, NoticeKind, Participant, Presence, Profile, Reason, RoomPost, ShareControl, Source,
+    VideoState,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -81,6 +84,27 @@ pub enum ToWorker {
     RefreshMeetings,
     /// Schedule the own static meeting ([MS-CONFPRO] addConference static="true").
     CreateStaticMeeting,
+    /// Share the captured screen with `to` over RDP, so the viewer may get control (function 43,
+    /// side B).
+    ShareRdp {
+        to: String,
+        capture: ScreenCapture,
+    },
+    /// The user's answer to the viewer's request for control of our screen.
+    AnswerControl {
+        call: u32,
+        yes: bool,
+    },
+    /// Give the viewer control of our screen without a request, or take it back.
+    GiveControl {
+        call: u32,
+        on: bool,
+    },
+    /// Grant the viewer's requests for control without asking (or ask again).
+    AutoControl {
+        call: u32,
+        on: bool,
+    },
     /// Ask for control of a screen shared with us over RDP, or give it back ([MS-RDPEMC]).
     RemoteControl {
         call: u32,
@@ -1024,6 +1048,13 @@ impl Files {
 struct Videos {
     video_tx: mpsc::Sender<video_call::FromVideo>,
     rdp_tx: mpsc::Sender<rdp_call::FromRdp>,
+    share_tx: mpsc::Sender<rdp_share_call::FromShare>,
+    /// Our screen shared over RDP: share → its sharer, share → whom (until the call goes out),
+    /// share → call, and the control shown per call.
+    rdp_shares: BTreeMap<u32, rdp_share_call::ShareHandle>,
+    rdp_share_to: BTreeMap<u32, String>,
+    rdp_share_call: BTreeMap<u32, u32>,
+    share_control: BTreeMap<u32, ShareControl>,
     /// The camera device (`COMMSCRAFT_CAMERA`, else the first camera); opened only once a video
     /// stream is negotiated.
     camera: String,
@@ -1079,10 +1110,16 @@ impl Videos {
     fn new(
         video_tx: mpsc::Sender<video_call::FromVideo>,
         rdp_tx: mpsc::Sender<rdp_call::FromRdp>,
+        share_tx: mpsc::Sender<rdp_share_call::FromShare>,
     ) -> Self {
         Self {
             video_tx,
             rdp_tx,
+            share_tx,
+            rdp_shares: BTreeMap::new(),
+            rdp_share_to: BTreeMap::new(),
+            rdp_share_call: BTreeMap::new(),
+            share_control: BTreeMap::new(),
             camera: crate::desktop::default_camera(),
             handles: BTreeMap::new(),
             of_call: BTreeMap::new(),
@@ -1453,6 +1490,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
     let (media_tx, media_rx) = mpsc::channel();
     let (video_tx, video_rx) = mpsc::channel();
     let (rdp_tx, rdp_rx) = mpsc::channel();
+    let (share_tx, share_rx) = mpsc::channel();
     let (file_tx, file_rx) = mpsc::channel();
     let (content_tx, content_rx) = mpsc::channel();
     let (ntlm_tx, ntlm_rx) = mpsc::channel::<crate::photos::NtlmAsk>();
@@ -1496,7 +1534,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         certificate_tried: false,
         room_history: BTreeSet::new(),
         password_given,
-        v: Videos::new(video_tx, rdp_tx),
+        v: Videos::new(video_tx, rdp_tx, share_tx),
         files: Files::new(file_tx),
         sounds: true,
         save_history: true,
@@ -1604,6 +1642,9 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         }
         while let Ok(r) = rdp_rx.try_recv() {
             outputs.extend(s.rdp_event(r, out));
+        }
+        while let Ok(r) = share_rx.try_recv() {
+            outputs.extend(s.share_event(r, out));
         }
         while let Ok(f) = file_rx.try_recv() {
             outputs.extend(s.file_event(f, out));
@@ -1963,6 +2004,19 @@ impl Session {
         }
         if let Some(h) = self.v.rdp.remove(&call) {
             let _ = h.tx.send(rdp_call::ToRdp::Stop);
+        }
+        if let Some(id) = self
+            .v
+            .rdp_share_call
+            .iter()
+            .find(|(_, c)| **c == call)
+            .map(|(id, _)| *id)
+        {
+            self.v.rdp_share_call.remove(&id);
+            self.v.share_control.remove(&call);
+            if let Some(h) = self.v.rdp_shares.remove(&id) {
+                let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+            }
         }
         self.v.screen_offers.remove(&call);
         self.v.viewing.remove(&call);
@@ -2382,6 +2436,122 @@ impl Session {
         }
     }
 
+    /// Our screen shared over RDP (function 43, side B): the call goes out once the data stream
+    /// is ready; the viewer's requests and control go to the sharing bar.
+    fn share_event(&mut self, e: rdp_share_call::FromShare, out: &Out) -> Vec<Output> {
+        use rdp_share_call::FromShare as S;
+        let t = now();
+        match e {
+            S::Ready(id, local) => {
+                let Some(to) = self.v.rdp_share_to.remove(&id) else {
+                    return Vec::new();
+                };
+                let call = self.engine.next_call_id();
+                let policy = self.policy();
+                let outputs = self.engine.command(
+                    C::ShareRdp {
+                        to: to.clone(),
+                        local,
+                        policy,
+                    },
+                    t,
+                );
+                if !outputs.iter().any(|o| matches!(o, Output::Send(_))) {
+                    if let Some(h) = self.v.rdp_shares.remove(&id) {
+                        let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+                    }
+                    out.notice(NoticeKind::Warning, "the screen cannot be shared now");
+                    return outputs;
+                }
+                self.v.rdp_share_call.insert(id, call);
+                self.v.share_control.insert(call, ShareControl::default());
+                self.outgoing.insert(call);
+                out.event(AppEvent::CallStarted {
+                    id: call,
+                    peer: to,
+                    incoming: false,
+                    at: t,
+                });
+                out.event(AppEvent::CallKind {
+                    id: call,
+                    kind: CallKind::Sharing,
+                });
+                out.event(AppEvent::ShareControl {
+                    call,
+                    state: Some(ShareControl::default()),
+                });
+                outputs
+            }
+            S::Selected(id, local) => match self.v.rdp_share_call.get(&id) {
+                Some(&call) => self.engine.command(C::UpdateCall { call, local }, t),
+                None => Vec::new(),
+            },
+            S::Notice(_, n) => {
+                out.notice(NoticeKind::Info, n);
+                Vec::new()
+            }
+            S::ControlRequest(id) => {
+                let Some(&call) = self.v.rdp_share_call.get(&id) else {
+                    return Vec::new();
+                };
+                let sc = self.v.share_control.entry(call).or_default();
+                if sc.automatic {
+                    // "Give control automatically": granted without asking.
+                    if let Some(h) = self.v.rdp_shares.get(&id) {
+                        let _ = h.tx.send(rdp_share_call::ToShare::AnswerControl(true));
+                    }
+                } else {
+                    sc.requested = true;
+                    out.event(AppEvent::ShareControl {
+                        call,
+                        state: Some(*sc),
+                    });
+                }
+                Vec::new()
+            }
+            S::Control(id, on) => {
+                if let Some(&call) = self.v.rdp_share_call.get(&id) {
+                    let sc = self.v.share_control.entry(call).or_default();
+                    sc.granted = on;
+                    sc.requested = false;
+                    out.event(AppEvent::ShareControl {
+                        call,
+                        state: Some(*sc),
+                    });
+                }
+                Vec::new()
+            }
+            S::Ended(id, why) => {
+                self.v.rdp_shares.remove(&id);
+                let pending = self.v.rdp_share_to.remove(&id).is_some();
+                match self.v.rdp_share_call.remove(&id) {
+                    Some(call) => {
+                        self.v.share_control.remove(&call);
+                        out.event(AppEvent::ShareControl { call, state: None });
+                        out.notice(NoticeKind::Info, format!("screen sharing {why}"));
+                        self.engine.command(C::Hangup { call }, t)
+                    }
+                    // Before the call went out: it could not start.
+                    None if pending => {
+                        out.notice(NoticeKind::Warning, format!("screen not shared: {why}"));
+                        Vec::new()
+                    }
+                    // Stopped with its call (hung up or ended by the viewer).
+                    None => Vec::new(),
+                }
+            }
+        }
+    }
+
+    /// The RDP share of a call, if our screen is shared over RDP in it.
+    fn share_of_call(&self, call: u32) -> Option<&rdp_share_call::ShareHandle> {
+        self.v
+            .rdp_share_call
+            .iter()
+            .find(|(_, c)| **c == call)
+            .and_then(|(id, _)| self.v.rdp_shares.get(id))
+    }
+
     fn rdp_event(&mut self, e: rdp_call::FromRdp, out: &Out) -> Vec<Output> {
         use rdp_call::FromRdp as R;
         let t = now();
@@ -2503,6 +2673,12 @@ impl Session {
         for (_, h) in std::mem::take(&mut self.v.rdp) {
             let _ = h.tx.send(rdp_call::ToRdp::Stop);
         }
+        for (_, h) in std::mem::take(&mut self.v.rdp_shares) {
+            let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+        }
+        self.v.rdp_share_to.clear();
+        self.v.rdp_share_call.clear();
+        self.v.share_control.clear();
         for (_, (h, _)) in std::mem::take(&mut self.content) {
             let _ = h.tx.send(meeting_content::ToContent::Stop);
         }
@@ -3232,6 +3408,58 @@ impl Session {
                 o
             }
             ToWorker::CreateStaticMeeting => self.engine.command(C::ScheduleStaticMeeting, t),
+            ToWorker::ShareRdp { to, capture } => {
+                let id = self.next_id();
+                let h = rdp_share_call::spawn(
+                    id,
+                    self.local_ip,
+                    self.engine.own_aor().to_string(),
+                    to.clone(),
+                    capture.0,
+                    self.v.share_tx.clone(),
+                );
+                self.v.rdp_shares.insert(id, h);
+                self.v.rdp_share_to.insert(id, to);
+                Vec::new()
+            }
+            ToWorker::AnswerControl { call, yes } => {
+                if let Some(h) = self.share_of_call(call) {
+                    let _ = h.tx.send(rdp_share_call::ToShare::AnswerControl(yes));
+                }
+                if let Some(sc) = self.v.share_control.get_mut(&call) {
+                    sc.requested = false;
+                    out.event(AppEvent::ShareControl {
+                        call,
+                        state: Some(*sc),
+                    });
+                }
+                Vec::new()
+            }
+            ToWorker::GiveControl { call, on } => {
+                if let Some(h) = self.share_of_call(call) {
+                    let _ = h.tx.send(rdp_share_call::ToShare::GiveControl(on));
+                }
+                Vec::new()
+            }
+            ToWorker::AutoControl { call, on } => {
+                if let Some(sc) = self.v.share_control.get_mut(&call) {
+                    sc.automatic = on;
+                    let asked = sc.requested && on;
+                    if asked {
+                        sc.requested = false;
+                    }
+                    out.event(AppEvent::ShareControl {
+                        call,
+                        state: Some(*sc),
+                    });
+                    if asked {
+                        if let Some(h) = self.share_of_call(call) {
+                            let _ = h.tx.send(rdp_share_call::ToShare::AnswerControl(true));
+                        }
+                    }
+                }
+                Vec::new()
+            }
             ToWorker::RemoteControl { call, on } => {
                 if let Some(h) = self.v.rdp.get(&call) {
                     let _ = h.tx.send(rdp_call::ToRdp::Control(on));
@@ -5011,6 +5239,10 @@ impl Session {
                     if self.v.viewing.remove(&call) {
                         out.event(AppEvent::CallConnected { id: call, at: t });
                     }
+                } else if let Some(h) = self.share_of_call(call) {
+                    // Our screen over RDP was answered: the viewer's session starts.
+                    let _ = h.tx.send(rdp_share_call::ToShare::Start { rdp });
+                    out.event(AppEvent::CallConnected { id: call, at: t });
                 }
             }
             E::CallRinging { call } => out.event(AppEvent::CallRinging { id: call }),

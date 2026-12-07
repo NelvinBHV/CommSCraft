@@ -192,6 +192,7 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         }
     }
     notifications(app, ctx, pal);
+    control_requests(app, ctx, pal);
 }
 
 /// The conversations as tabs of one window: the list on the left (from two on), the chosen one
@@ -1385,9 +1386,29 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             .add_enabled(can_share, egui::Button::new(label))
             .clicked()
         {
-            app.emit(UiIntent::ShareScreen { key, windows });
+            app.emit(UiIntent::ShareScreen {
+                key,
+                windows,
+                control: false,
+            });
             ui.close();
         }
+    }
+    // The screen over RDP, so the other person may get control of mouse and keyboard (1:1;
+    // the Windows client switches to RDP when control is given, here it is chosen up front).
+    if ui
+        .add_enabled(
+            can_share && one_peer,
+            egui::Button::new(t.share_with_control),
+        )
+        .clicked()
+    {
+        app.emit(UiIntent::ShareScreen {
+            key,
+            windows: false,
+            control: true,
+        });
+        ui.close();
     }
     // New content (MS-PSOM §3.2.4.1.4): a whiteboard at once, a poll after its dialog.
     let in_meeting = app
@@ -2101,6 +2122,11 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
             ui.add_space(6.0);
             quality_badge(app, ui, pal, &q, light);
         }
+        // Our screen over RDP: the sharing bar, where the viewer has its control button.
+        if let Some(sc) = app.state.share_control.get(&call.id).copied() {
+            ui.add_space(10.0);
+            share_bar(app, ui, pal, call, sc);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let gate = app.state.capabilities.group_chat.clone();
             let add = icons::round(
@@ -2234,6 +2260,137 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
         }
     }
     ui.horizontal_centered(|ui| stage_controls(app, ui, pal, call, connected, &caps));
+}
+
+/// Our screen shared over RDP: who is in control and the "Give control" menu, as the Windows
+/// client's sharing bar ("Currently sharing · NAME – In Control", "Give Control": "Take Back
+/// Control", "Give Control Automatically", the attendees).
+fn share_bar(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    call: &Call,
+    sc: crate::model::ShareControl,
+) {
+    let t = app.t;
+    let name = app.state.name_of(&call.peer);
+    {
+        // The button first; who is in control after it, cut short so that the call's state
+        // and the invite button at the right keep their place (the state already says that
+        // we present).
+        let menu = ui.button(t.give_control);
+        if sc.granted {
+            ui.scope(|ui| {
+                ui.set_max_width(220.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{name} {}", t.in_control))
+                            .color(egui::Color32::from_gray(225)),
+                    )
+                    .truncate(),
+                );
+            });
+        }
+        egui::Popup::menu(&menu).show(|ui| {
+            if ui
+                .add_enabled(sc.granted, egui::Button::new(t.take_back_control))
+                .clicked()
+            {
+                app.emit(UiIntent::GiveControl {
+                    call: call.id,
+                    on: false,
+                });
+                ui.close();
+            }
+            let mut automatic = sc.automatic;
+            if ui
+                .checkbox(&mut automatic, t.give_control_automatically)
+                .changed()
+            {
+                app.emit(UiIntent::AutoControl {
+                    call: call.id,
+                    on: automatic,
+                });
+            }
+            ui.separator();
+            ui.label(RichText::new(t.control_attendees).color(pal.muted));
+            if ui
+                .add(egui::Button::selectable(sc.granted, name.as_str()))
+                .clicked()
+                && !sc.granted
+            {
+                app.emit(UiIntent::GiveControl {
+                    call: call.id,
+                    on: true,
+                });
+                ui.close();
+            }
+        });
+    }
+}
+
+/// The viewer's request for control of our screen, in a window of its own (never a dialog in
+/// the main window): "NAME asks for control … Yes / No", as the Windows client's sharing bar
+/// asks ("NAME – Give control? Yes No").
+fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
+    let t = app.t;
+    let asking: Vec<(u32, String)> = app
+        .state
+        .share_control
+        .iter()
+        .filter(|(_, sc)| sc.requested && !sc.granted)
+        .filter_map(|(id, _)| app.state.calls.iter().find(|c| c.id == *id))
+        .map(|c| (c.id, app.state.name_of(&c.peer)))
+        .collect();
+    for (id, name) in asking {
+        let builder = ViewportBuilder::default()
+            .with_title(t.control_request_title.to_string())
+            .with_inner_size([380.0, 150.0])
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_app_id("commscraft");
+        let title = t.control_request_title.to_string();
+        let mut answer = None;
+        let closed = window(
+            ctx,
+            ViewportId::from_hash_of(("control-request", id)),
+            builder,
+            &title,
+            [380.0, 150.0],
+            [900.0, 200.0],
+            |ui| {
+                theme::apply(ui.ctx(), pal);
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::new()
+                            .fill(pal.surface)
+                            .inner_margin(Margin::same(12)),
+                    )
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&name).family(theme::bold()).color(pal.ink));
+                        ui.label(RichText::new(t.control_request).color(pal.ink));
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if widgets::primary(ui, t.control_yes, true, pal).clicked() {
+                                answer = Some(true);
+                            }
+                            if ui.button(t.control_no).clicked() {
+                                answer = Some(false);
+                            }
+                        });
+                    });
+            },
+        );
+        // Closing the window is a no, as is the Windows client's "No".
+        if closed && answer.is_none() {
+            answer = Some(false);
+        }
+        if let Some(yes) = answer {
+            if let Some(sc) = app.state.share_control.get_mut(&id) {
+                sc.requested = false;
+            }
+            app.emit(UiIntent::AnswerControl { call: id, yes });
+        }
+    }
 }
 
 /// A round button of the stage: filled circle, white symbol; `None` colour: the theme's.

@@ -740,6 +740,107 @@ fn sharing_our_own_screen_is_disabled_with_a_reason() {
         .get_by_label("Bildschirm freigeben")
         .accesskit_node()
         .is_disabled());
+    assert!(h
+        .get_by_label("Bildschirm freigeben – Steuerung möglich")
+        .accesskit_node()
+        .is_disabled());
+}
+
+/// Our screen shared over RDP: the sharing bar gives control to the attendee, the viewer's
+/// request is answered in a window of its own, and control is taken back from the bar, as in
+/// the Windows client's sharing bar.
+#[test]
+fn control_of_our_own_screen_is_given_answered_and_taken_back() {
+    use commscraft_ui::model::{CallKind, ShareControl};
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 5,
+        peer: "sip:anna@b.de".into(),
+        incoming: false,
+        at: NOW - 60,
+    });
+    ui.state.apply(AppEvent::CallKind {
+        id: 5,
+        kind: CallKind::Sharing,
+    });
+    ui.state.apply(AppEvent::CallConnected {
+        id: 5,
+        at: NOW - 50,
+    });
+    ui.state.apply(AppEvent::ShareControl {
+        call: 5,
+        state: Some(ShareControl::default()),
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    let name = h.state().ui.state.name_of("sip:anna@b.de");
+    // Give control from the bar's menu: the attendee.
+    h.get_by_label("Steuerung geben").click();
+    h.run();
+    h.run();
+    assert!(h
+        .get_by_label("Steuerung zurücknehmen")
+        .accesskit_node()
+        .is_disabled());
+    // The attendee in the menu (the window's title carries the name too).
+    h.get_all_by_label(&name)
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+        .expect("the attendee in the menu")
+        .click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::GiveControl { call: 5, on: true })));
+    // The viewer asks: a window of its own; yes answers.
+    h.state_mut().ui.state.apply(AppEvent::ShareControl {
+        call: 5,
+        state: Some(ShareControl {
+            requested: true,
+            ..ShareControl::default()
+        }),
+    });
+    h.run();
+    h.run();
+    assert!(h.query_by_label_contains("möchte die Steuerung").is_some());
+    h.get_by_label("Ja").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::AnswerControl { call: 5, yes: true })));
+    h.run();
+    assert!(h.query_by_label_contains("möchte die Steuerung").is_none());
+    // In control: said in the bar; taken back from the menu.
+    h.state_mut().ui.state.apply(AppEvent::ShareControl {
+        call: 5,
+        state: Some(ShareControl {
+            granted: true,
+            ..ShareControl::default()
+        }),
+    });
+    h.run();
+    assert!(h.query_by_label_contains("hat die Steuerung").is_some());
+    h.get_by_label("Steuerung geben").click();
+    h.run();
+    h.run();
+    h.get_by_label("Steuerung zurücknehmen").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::GiveControl { call: 5, on: false })));
+    // The call ends: no control left.
+    h.state_mut().ui.state.apply(AppEvent::CallEnded {
+        id: 5,
+        status: 0,
+        at: NOW,
+    });
+    assert!(h.state().ui.state.share_control.is_empty());
 }
 
 #[test]

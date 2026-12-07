@@ -440,6 +440,7 @@ texts! {
     send_im: "Chatnachricht senden", "Send a message";
     share_desktop: "Bildschirm freigeben", "Share my screen";
     share_window: "Fenster freigeben", "Share a window";
+    share_with_control: "Bildschirm freigeben – Steuerung möglich", "Share my screen – control possible";
     file_send: "Datei senden …", "Send a file …";
     file_choose: "Datei zum Senden wählen", "Choose a file to send";
     file_offered: "möchte Ihnen eine Datei senden", "wants to send you a file";
@@ -608,6 +609,15 @@ texts! {
     stop_presenting: "Präsentation beenden", "Stop presenting";
     call_presenting: "Sie präsentieren", "You are presenting";
     share_failed: "Bildschirm nicht freigegeben", "Screen not shared";
+    give_control: "Steuerung geben", "Give control";
+    take_back_control: "Steuerung zurücknehmen", "Take back control";
+    give_control_automatically: "Steuerung automatisch geben", "Give control automatically";
+    control_attendees: "Teilnehmer", "Attendees";
+    in_control: "hat die Steuerung", "is in control";
+    control_request_title: "Steuerungsanfrage", "Request for control";
+    control_request: "möchte die Steuerung über Ihren Bildschirm (Maus und Tastatur).", "asks for control of your screen (mouse and keyboard).";
+    control_yes: "Ja", "Yes";
+    control_no: "Nein", "No";
     call_hint_title: "Hinweis zum Anrufstatus", "About the call status";
     call_hint: "„Verbunden“ erscheint erst, wenn die Sitzung die Antwort der Gegenstelle gemeldet hat; Wählen und Klingeln werden getrennt angezeigt.", "“Connected” appears only once the session reported the peer's answer; dialling and ringing are shown separately.";
     call_hint_demo: "Anrufstatus, Timer, Halten und Stummschalten sind hier Demo-Daten; es wird nichts gewählt.", "Call state, timer, hold and mute are demo data here; nothing is dialled.";
