@@ -5707,6 +5707,111 @@ a=rtcp:51633\r\na=recvonly\r\na=rtpmap:122 X-H264UC/90000\r\na=fmtp:122 packetiz
         .any(|ev| matches!(ev, Event::CallVideo { call: c, .. } if *c == call)));
 }
 
+/// Function 43, our own share over RDP (the viewer may get control): the RDP sharer offer
+/// without audio or video, the viewer's answer starts the data stream as ICE controlling side,
+/// the final offer after ICE is again the sharer offer with the remote candidate.
+#[test]
+fn sharing_the_own_screen_over_rdp() {
+    let (mut e, mut server, _) = signed_in();
+    let call = e.next_call_id();
+    let mut local = media_local(41000, 4);
+    if let Some(ice) = local.ice.as_mut() {
+        for c in &mut ice.candidates {
+            c.transport = commscraft_sdp::Transport::TcpPassive;
+            c.port = 41000;
+        }
+    }
+    let out = e.command(
+        Command::ShareRdp {
+            to: "sip:bob@contoso.com".into(),
+            local: Box::new(local.clone()),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    let invite = find(&out, "INVITE");
+    let body = String::from_utf8_lossy(&invite.body).to_string();
+    assert!(
+        body.contains("m=applicationsharing 41000 TCP/RTP/SAVP 127\r\n"),
+        "{body}"
+    );
+    assert!(body.contains("a=x-applicationsharing-role:sharer\r\n"));
+    assert!(body.contains("a=x-applicationsharing-contentflow:sendonly\r\n"));
+    assert!(!body.contains("m=video") && !body.contains("m=audio"));
+    let answer_sdp = "v=0\r\no=- 2 0 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+m=applicationsharing 5000 TCP/RTP/SAVP 127\r\na=ice-ufrag:cccc\r\na=ice-pwd:dddddddddddddddddddddddd\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.20 5000 typ host\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\na=x-applicationsharing-session-id:1\r\n\
+a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n";
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &invite,
+            200,
+            Some("application/sdp"),
+            answer_sdp,
+            &[],
+        ),
+        NOW,
+    );
+    assert!(sends(&out).iter().any(|m| m.method() == Some("ACK")));
+    assert!(events(&out).iter().any(|ev| matches!(ev,
+        Event::ScreenRdp { call: c, rdp, controlling: true } if *c == call && rdp.remote_rtp.1 == 5000)));
+    let mut fin = local;
+    fin.remote_candidates = vec![(1, "192.0.2.20:5000".parse().unwrap())];
+    let out = e.command(
+        Command::UpdateCall {
+            call,
+            local: Box::new(fin),
+        },
+        NOW,
+    );
+    let body = String::from_utf8_lossy(&find(&out, "INVITE").body).to_string();
+    assert!(
+        body.contains("a=x-applicationsharing-role:sharer")
+            && body.contains("a=remote-candidates:1 192.0.2.20 5000"),
+        "{body}"
+    );
+}
+
+/// An answer in the sharer role to our RDP share is refused and the call ends.
+#[test]
+fn an_rdp_share_answered_by_a_sharer_is_refused() {
+    let (mut e, mut server, _) = signed_in();
+    let call = e.next_call_id();
+    let local = media_local(41000, 4);
+    let out = e.command(
+        Command::ShareRdp {
+            to: "sip:bob@contoso.com".into(),
+            local: Box::new(local),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    let invite = find(&out, "INVITE");
+    let answer_sdp =
+        "v=0\r\no=- 2 0 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+m=applicationsharing 5000 TCP/RTP/SAVP 127\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=rtpmap:127 x-data/90000\r\na=x-applicationsharing-role:sharer\r\n";
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &invite,
+            200,
+            Some("application/sdp"),
+            answer_sdp,
+            &[],
+        ),
+        NOW,
+    );
+    assert!(sends(&out).iter().any(|m| m.method() == Some("BYE")));
+    assert!(events(&out)
+        .iter()
+        .any(|ev| matches!(ev, Event::CallEnded { call: c, status: 488 } if *c == call)));
+}
+
 /// The own message style is a local setting: taken before the sign-in without a refusal
 /// (the desktop client sends it at start; a "not signed in" notice stayed in its footer).
 #[test]

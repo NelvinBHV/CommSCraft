@@ -22,6 +22,7 @@ members = [
     "crates/gssapi",
     "crates/ocauthws",
     "crates/rdp-view",
+    "crates/rdp-share",
     "crates/tlsdsk",
     "crates/xml",
     "crates/provisioning",

@@ -1,0 +1,21 @@
+[package]
+name = "commscraft-rdp-share"
+description = "RDP side of our own application sharing (adapter around IronRDP): the sharer's connection sequence, screen updates and participant control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ironrdp-core = "0.3"
+ironrdp-pdu = "0.11"
+ironrdp-graphics = "0.11"
+ironrdp-svc = "0.10"
+ironrdp-dvc = "0.10"
+ironrdp-egfx = "0.5"
+# The multiparty channel's PDUs (module `encomsp`), shared with the viewer.
+commscraft-rdp-view = { path = "../rdp-view" }
+
+[lints]
+workspace = true

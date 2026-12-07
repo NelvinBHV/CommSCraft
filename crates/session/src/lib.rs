@@ -436,6 +436,14 @@ pub enum Command {
         video: Box<sdp::video::VideoLocal>,
         policy: sdp::Encryption,
     },
+    /// Function 43: share the own screen or a window over RDP, so the viewer may get control:
+    /// `local` is the data stream's description (`CallMedia::prepare_data`). The call gets the
+    /// next call ID; the viewer's answer comes as [`Event::ScreenRdp`].
+    ShareRdp {
+        to: String,
+        local: Box<sdp::Local>,
+        policy: sdp::Encryption,
+    },
     /// Function 43: view a shared screen (video-based screen sharing, receive only).
     AcceptScreenShare {
         call: CallId,
@@ -2694,6 +2702,9 @@ impl<R: Random> Engine<R> {
             } => self.accept_screen(call, *video, policy, now, &mut out),
             Command::ShareScreen { to, video, policy } => {
                 let _ = self.share_screen(&to, *video, policy, now, &mut out);
+            }
+            Command::ShareRdp { to, local, policy } => {
+                let _ = self.share_rdp(&to, *local, policy, now, &mut out);
             }
             Command::Call { to, local, policy } => {
                 self.start_call(&to, *local, policy, now, &mut out)

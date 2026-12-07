@@ -920,6 +920,46 @@ a=x-applicationsharing-session-id:7\r\na=x-applicationsharing-role:sharer\r\na=x
     );
 }
 
+/// Function 43, our own share over RDP: the sharer offer as the Windows sharer makes it (only the
+/// RDP line, sharer role, sendonly, session ID 1) and the viewer's answer read in the viewer role.
+#[test]
+fn rdp_sharer_offer_and_the_viewers_answer() {
+    let mut local = local();
+    local.key = Some(Key::new(2, [6; 30]));
+    if let Some(ice) = local.ice.as_mut() {
+        let mut passive = ice.candidates[0].clone();
+        passive.transport = Transport::TcpPassive;
+        passive.port = 41000;
+        ice.candidates = vec![passive];
+    }
+    let o = screen::rdp_sharer_offer(&local, Encryption::Required).unwrap();
+    assert!(
+        o.contains("m=applicationsharing 41000 TCP/RTP/SAVP 127\r\n"),
+        "{o}"
+    );
+    assert!(o.contains(
+        "a=x-applicationsharing-session-id:1\r\na=x-applicationsharing-role:sharer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:sendonly\r\n"
+    ));
+    assert!(!o.contains("role:viewer") && !o.contains("m=video") && !o.contains("m=audio"));
+    parse(o.as_bytes()).unwrap();
+
+    let answer = "v=0\r\no=- 0 0 IN IP4 192.0.2.40\r\ns=session\r\nc=IN IP4 192.0.2.40\r\nt=0 0\r\n\
+m=applicationsharing 6000 TCP/RTP/SAVP 127\r\na=ice-ufrag:aaaa\r\na=ice-pwd:bbbbbbbbbbbbbbbbbbbbbbbb\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.40 6000 typ host\r\n\
+a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=setup:active\r\na=connection:existing\r\na=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n\
+a=x-applicationsharing-session-id:1\r\na=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n";
+    let key = Key::new(2, [6; 30]);
+    let n = screen::rdp_viewer_answer(answer.as_bytes(), Some(&key), Encryption::Required).unwrap();
+    assert_eq!(n.remote_rtp.1, 6000);
+    assert_eq!(n.remote_key.unwrap().tag, 2);
+    // An answer in the sharer role is no viewer's answer.
+    let sharer = answer.replace("role:viewer", "role:sharer");
+    assert!(
+        screen::rdp_viewer_answer(sharer.as_bytes(), Some(&key), Encryption::Required).is_err()
+    );
+}
+
 /// [MS-RTPRADEX] §3.1/SD-23: "RED" is case-sensitive, the binding symmetric, dynamic only.
 #[test]
 fn redundant_audio_negotiation() {

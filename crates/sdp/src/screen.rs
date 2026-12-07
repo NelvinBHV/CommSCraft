@@ -351,6 +351,20 @@ pub(crate) const ABS_SEND_TIME_OFFER: &str =
 /// connection and the send time extension the Windows clients use (inference: as in 1:1). The
 /// final offer after ICE carries `local.remote_candidates` and `a=connection:existing`.
 pub fn rdp_viewer_offer(local: &Local, policy: Encryption) -> Result<String, Error> {
+    rdp_offer(local, policy, false)
+}
+
+/// Our offer as RDP sharer of the own screen or window, 1:1 (function 43, a share the viewer may
+/// control): as the Windows sharer offers window sharing (observed in the lab) – only
+/// `m=applicationsharing` over TCP, the sharer role, content flow sendonly, session ID 1, with
+/// our ICE candidates (passive first), key, RTCP on the same connection and the send time
+/// extension. The viewer connects to our passive candidate or we to its; the final offer after
+/// ICE carries the remote candidates, as for the viewer's offer.
+pub fn rdp_sharer_offer(local: &Local, policy: Encryption) -> Result<String, Error> {
+    rdp_offer(local, policy, true)
+}
+
+fn rdp_offer(local: &Local, policy: Encryption, sharer: bool) -> Result<String, Error> {
     let encrypted = policy != Encryption::Off && local.key.is_some();
     if policy == Encryption::Required && !encrypted {
         return Err(Error::Unencrypted);
@@ -387,7 +401,11 @@ pub fn rdp_viewer_offer(local: &Local, policy: Encryption) -> Result<String, Err
     });
     out.push_str("a=mid:1\r\na=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n");
     out.push_str(ABS_SEND_TIME_OFFER);
-    out.push_str("a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n");
+    out.push_str(if sharer {
+        "a=x-applicationsharing-session-id:1\r\na=x-applicationsharing-role:sharer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:sendonly\r\n"
+    } else {
+        "a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n"
+    });
     Ok(out)
 }
 
@@ -400,6 +418,24 @@ pub fn rdp_answer_to_offer(
     our_key: Option<&Key>,
     policy: Encryption,
 ) -> Result<NegotiatedRdp, Error> {
+    rdp_answer_in_role(answer, our_key, policy, "sharer")
+}
+
+/// The viewer's answer to [`rdp_sharer_offer`]: as [`rdp_answer_to_offer`], in the viewer role.
+pub fn rdp_viewer_answer(
+    answer: &[u8],
+    our_key: Option<&Key>,
+    policy: Encryption,
+) -> Result<NegotiatedRdp, Error> {
+    rdp_answer_in_role(answer, our_key, policy, "viewer")
+}
+
+fn rdp_answer_in_role(
+    answer: &[u8],
+    our_key: Option<&Key>,
+    policy: Encryption,
+    role: &str,
+) -> Result<NegotiatedRdp, Error> {
     let s = parse(answer)?;
     let m = s
         .media
@@ -407,9 +443,9 @@ pub fn rdp_answer_to_offer(
         .find(|m| m.kind == "applicationsharing" && m.port != 0)
         .ok_or(Error::Syntax("no RDP line in the answer"))?;
     if m.attr("x-applicationsharing-role")
-        .is_some_and(|r| r.trim() != "sharer")
+        .is_some_and(|r| r.trim() != role)
     {
-        return Err(Error::Syntax("the answer is not in the sharer role"));
+        return Err(Error::Syntax("the answer is not in the expected role"));
     }
     let keys = keys_of(m);
     let remote_key = match our_key {

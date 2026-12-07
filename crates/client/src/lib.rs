@@ -21,6 +21,7 @@ pub mod models;
 pub mod photos;
 pub mod quality;
 pub mod rdp_call;
+pub mod rdp_share_call;
 pub mod recording;
 pub mod setup;
 pub mod tlsdsk;

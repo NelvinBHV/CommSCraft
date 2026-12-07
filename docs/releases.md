@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-06 · **Change:** major (1.0.0, semantic versioning)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-07 · **Change:** minor (version sequence 1.3.1 … 1.3.9, 1.4.0)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -11,7 +11,7 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
   planned, need captures or wait for a legal clearance are left out;
 - parity = sum ÷ counted functions, in whole percent;
 - up to 0.93.11: version **0.‹parity›.‹patch›** – the patch number counted releases at the same parity;
-- from **1.0.0** (the owner's choice, at 93 % parity): semantic versioning **1.‹minor›.‹patch›** – patch for fixes, minor for new functions; the parity is still measured and named in the release notes;
+- from **1.0.0** (the owner's choice, at 93 % parity): **1.‹minor›.‹patch›**, every release takes the next number with the patch counted from 0 to 9 only – 1.3.1, 1.3.2 … 1.3.9, then 1.4.0, 1.4.1 … 1.4.9, 1.5.0 and so on (owner rule since 1.3.0); the parity is still measured and named in the release notes;
 - the suffix said the stage: **-alpha** up to 0.91.0, **-beta** from 0.91.1 to 0.92.22; since 0.92.23 the releases are regular releases without a suffix.
 
 `python3 scripts/parity.py` prints the measurement.
