@@ -14,7 +14,9 @@
 //! - Buttons: BTN_LEFT 0x110, BTN_RIGHT 0x111, BTN_MIDDLE 0x112 (`input-event-codes.h`).
 //! - The wheel: RDP counts 120 per notch, positive away from the user (§2.2.8.1.1.3.1.1.3); the
 //!   portal counts notches, positive down or right (inference from libinput's convention, which
-//!   the portal's discrete axis follows). Remainders are kept until a notch is full.
+//!   the portal's discrete axis follows). Remainders are kept until a notch is full. The wheel
+//!   turns where the pointer is; its position in the event is not used (the application
+//!   sharing MCU sends 0, 0).
 //!
 //! Security by design: what is held (keys, buttons) is tracked, so taking control away or
 //! ending the share releases everything ([`Injector::release_all`]) – no key stays pressed on
@@ -131,11 +133,10 @@ impl Injector {
                     vec![to(x, y)]
                 }
             }
+            // The wheel turns where the pointer is: the application sharing MCU sends wheel
+            // events with the position 0, 0 (lab observation), so the pointer stays put.
             RemoteInput::Wheel {
-                x,
-                y,
-                delta,
-                horizontal,
+                delta, horizontal, ..
             } => {
                 let rest = if horizontal {
                     &mut self.wheel.1
@@ -146,18 +147,15 @@ impl Injector {
                 let notches = *rest / NOTCH;
                 *rest -= notches * NOTCH;
                 if notches == 0 {
-                    return vec![to(x, y)];
+                    return Vec::new();
                 }
                 // Away from the user (positive) scrolls up: negative steps vertically; to the
                 // right (positive) stays positive horizontally.
                 let steps = if horizontal { notches } else { -notches };
-                vec![
-                    to(x, y),
-                    DesktopInput::Axis {
-                        vertical: !horizontal,
-                        steps,
-                    },
-                ]
+                vec![DesktopInput::Axis {
+                    vertical: !horizontal,
+                    steps,
+                }]
             }
             RemoteInput::Key {
                 scancode,
@@ -361,27 +359,35 @@ mod tests {
             delta,
             horizontal,
         };
-        // Half a notch: nothing yet; the second half makes one notch up (negative steps).
-        assert_eq!(i.map(&wheel(60, false), 10, 10).len(), 1);
+        // Half a notch: nothing yet; the second half makes one notch up (negative steps), and
+        // the pointer does not move to the event's position.
+        assert!(i.map(&wheel(60, false), 10, 10).is_empty());
         assert_eq!(
-            i.map(&wheel(60, false), 10, 10)[1],
-            DesktopInput::Axis {
+            i.map(&wheel(60, false), 10, 10),
+            vec![DesktopInput::Axis {
                 vertical: true,
                 steps: -1
-            }
+            }]
         );
         assert_eq!(
-            i.map(&wheel(-240, false), 10, 10)[1],
+            i.map(&wheel(-240, false), 10, 10)[0],
             DesktopInput::Axis {
                 vertical: true,
                 steps: 2
             }
         );
         assert_eq!(
-            i.map(&wheel(120, true), 10, 10)[1],
+            i.map(&wheel(120, true), 10, 10)[0],
             DesktopInput::Axis {
                 vertical: false,
                 steps: 1
+            }
+        );
+        assert_eq!(
+            i.map(&wheel(120, false), 10, 10)[0],
+            DesktopInput::Axis {
+                vertical: true,
+                steps: -1
             }
         );
         // 😀 as surrogate pair; a lone low surrogate is dropped.

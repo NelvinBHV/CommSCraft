@@ -107,9 +107,11 @@ pub fn spawn(
 
 fn format_of(p: sc::Pixels) -> Option<rs::Format> {
     match p {
-        sc::Pixels::Bgrx => Some(rs::Format::Bgrx),
-        sc::Pixels::Rgbx => Some(rs::Format::Rgbx),
-        _ => None,
+        // A shared window comes with alpha (GNOME); the planes sent have no alpha
+        // ([MS-RDPEGDI] §2.2.2.5.1 without the alpha plane), so the fourth byte is unused.
+        sc::Pixels::Bgrx | sc::Pixels::Bgra => Some(rs::Format::Bgrx),
+        sc::Pixels::Rgbx | sc::Pixels::Rgba => Some(rs::Format::Rgbx),
+        sc::Pixels::Yuy2 => None,
     }
 }
 
@@ -345,9 +347,15 @@ fn run(
                     let _ = events.send(FromShare::Control(id, on));
                 }
                 rs::Event::Input(list) => {
+                    // A shared window smaller than the session's screen: points beside it go
+                    // to its edge (the picture is placed at the top left, `rs::fit`).
+                    let (fw, fh) = (
+                        u16::try_from(frame.width).unwrap_or(width).min(width),
+                        u16::try_from(frame.height).unwrap_or(height).min(height),
+                    );
                     let mapped: Vec<inject::DesktopInput> = list
                         .iter()
-                        .flat_map(|i| injector.map(i, width, height))
+                        .flat_map(|i| injector.map(&i.within(fw, fh), width, height))
                         .collect();
                     if let Some(e) = apply(&capture, &mapped, size) {
                         let _ = events.send(FromShare::Notice(id, format!("input: {e}")));
@@ -385,13 +393,26 @@ fn run(
                 format_of(frame.pixels),
             ) {
                 (Ok(w), Ok(h), Some(fmt)) if fmt == format => {
-                    match sharer.frame(&frame.data, w, h, stride, fmt) {
+                    // A resized window: the session keeps the size it announced, the picture
+                    // is placed into it.
+                    let fitted;
+                    let (data, w, h, stride) = if (w, h) == (width, height) {
+                        (frame.data.as_slice(), w, h, stride)
+                    } else {
+                        match rs::fit(&frame.data, w, h, stride, width, height) {
+                            Ok(f) => {
+                                fitted = f;
+                                (fitted.as_slice(), width, height, usize::from(width) * 4)
+                            }
+                            Err(e) => break format!("screen: {e:?}"),
+                        }
+                    };
+                    match sharer.frame(data, w, h, stride, fmt) {
                         Ok(updates) => {
                             for u in updates {
                                 outbox.extend(u);
                             }
                         }
-                        // A resized window: the session keeps its size, frames wait for it.
                         Err(rs::FrameError::Size) => {}
                         Err(e) => break format!("screen: {e:?}"),
                     }

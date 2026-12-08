@@ -1396,17 +1396,23 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     }
     // The screen over RDP, so a viewer may get control of mouse and keyboard (1:1: the Windows
     // client switches to RDP when control is given, here it is chosen up front; in a meeting
-    // the share goes over RDP to its MCU).
-    if ui
-        .add_enabled(can_share, egui::Button::new(t.share_with_control))
-        .clicked()
-    {
-        app.emit(UiIntent::ShareScreen {
-            key,
-            windows: false,
-            control: true,
-        });
-        ui.close();
+    // the share goes over RDP to its MCU). A window, too: the desktop's dialog then lists
+    // the windows, and the viewer's input reaches only that window.
+    for (label, windows) in [
+        (t.share_with_control, false),
+        (t.share_window_with_control, true),
+    ] {
+        if ui
+            .add_enabled(can_share, egui::Button::new(label))
+            .clicked()
+        {
+            app.emit(UiIntent::ShareScreen {
+                key,
+                windows,
+                control: true,
+            });
+            ui.close();
+        }
     }
     // New content (MS-PSOM §3.2.4.1.4): a whiteboard at once, a poll after its dialog.
     let in_meeting = app

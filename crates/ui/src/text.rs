@@ -441,6 +441,7 @@ texts! {
     share_desktop: "Bildschirm freigeben", "Share my screen";
     share_window: "Fenster freigeben", "Share a window";
     share_with_control: "Bildschirm freigeben – Steuerung möglich", "Share my screen – control possible";
+    share_window_with_control: "Fenster freigeben – Steuerung möglich", "Share a window – control possible";
     file_send: "Datei senden …", "Send a file …";
     file_choose: "Datei zum Senden wählen", "Choose a file to send";
     file_offered: "möchte Ihnen eine Datei senden", "wants to send you a file";
