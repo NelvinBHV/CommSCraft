@@ -1394,13 +1394,11 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
-    // The screen over RDP, so the other person may get control of mouse and keyboard (1:1;
-    // the Windows client switches to RDP when control is given, here it is chosen up front).
+    // The screen over RDP, so a viewer may get control of mouse and keyboard (1:1: the Windows
+    // client switches to RDP when control is given, here it is chosen up front; in a meeting
+    // the share goes over RDP to its MCU).
     if ui
-        .add_enabled(
-            can_share && one_peer,
-            egui::Button::new(t.share_with_control),
-        )
+        .add_enabled(can_share, egui::Button::new(t.share_with_control))
         .clicked()
     {
         app.emit(UiIntent::ShareScreen {

@@ -95,6 +95,10 @@ pub(crate) struct Screen {
     width: u16,
     height: u16,
     depth: Depth,
+    /// Compressed bitmaps go without their TS_CD_HEADER: the viewer announced
+    /// NO_BITMAP_COMPRESSION_HDR ([MS-RDPBCGR] v20260309 §2.2.7.1.1 extraFlags; §2.2.9.1.1.3.1.2.2
+    /// bitmapComprHdr).
+    bare: bool,
     /// The last frame, `width × 4` bytes per row; empty before the first frame.
     last: Vec<u8>,
 }
@@ -105,6 +109,7 @@ impl Screen {
             width,
             height,
             depth: Depth::Bpp32,
+            bare: false,
             last: Vec::new(),
         }
     }
@@ -112,6 +117,13 @@ impl Screen {
     /// The session's color depth, once the viewer named it.
     pub(crate) fn set_depth(&mut self, depth: Depth) {
         self.depth = depth;
+        self.last.clear();
+    }
+
+    /// Whether compressed bitmaps leave out their TS_CD_HEADER (the viewer's
+    /// NO_BITMAP_COMPRESSION_HDR).
+    pub(crate) fn set_bare(&mut self, bare: bool) {
+        self.bare = bare;
         self.last.clear();
     }
 
@@ -149,7 +161,7 @@ impl Screen {
                 if first || self.changed(pixels, stride, tx, ty, tw, th) {
                     self.keep(pixels, stride, tx, ty, tw, th);
                     tiles.push(encode_tile(
-                        pixels, stride, format, self.depth, tx, ty, tw, th,
+                        pixels, stride, format, self.depth, self.bare, tx, ty, tw, th,
                     )?);
                 }
             }
@@ -191,6 +203,7 @@ fn encode_tile(
     stride: usize,
     format: Format,
     depth: Depth,
+    bare: bool,
     x: u16,
     y: u16,
     w: u16,
@@ -249,15 +262,23 @@ fn encode_tile(
         width: bitmap_width,
         height: h,
         bits_per_pixel: depth.bits(),
-        compression_flags: Compression::BITMAP_COMPRESSION,
-        compressed_data_header: Some(CompressedDataHeader {
-            main_body_size: u16::try_from(len).map_err(|_| FrameError::Buffer)?,
-            scan_width: bitmap_width,
-            uncompressed_size: bitmap_width
-                .checked_mul(h)
-                .and_then(|p| p.checked_mul(depth.bytes()))
-                .ok_or(FrameError::Buffer)?,
-        }),
+        compression_flags: if bare {
+            Compression::BITMAP_COMPRESSION | Compression::NO_BITMAP_COMPRESSION_HDR
+        } else {
+            Compression::BITMAP_COMPRESSION
+        },
+        compressed_data_header: if bare {
+            None
+        } else {
+            Some(CompressedDataHeader {
+                main_body_size: u16::try_from(len).map_err(|_| FrameError::Buffer)?,
+                scan_width: bitmap_width,
+                uncompressed_size: bitmap_width
+                    .checked_mul(h)
+                    .and_then(|p| p.checked_mul(depth.bytes()))
+                    .ok_or(FrameError::Buffer)?,
+            })
+        },
         bitmap_data: body,
     };
     let mut out = vec![0; data.size()];
@@ -319,6 +340,17 @@ mod tests {
     /// RGB565, bottom row first, with the right edge's padding cut by the rectangle.
     #[test]
     fn a_sixteen_bit_session_gets_rle_tiles_of_the_picture() {
+        rle_tiles(false);
+    }
+
+    /// A viewer with NO_BITMAP_COMPRESSION_HDR (a meeting's MCU) gets the same tiles without
+    /// their TS_CD_HEADER (observed in the lab: with the header the MCU passed on no picture).
+    #[test]
+    fn the_compression_header_is_left_out_when_the_viewer_asks() {
+        rle_tiles(true);
+    }
+
+    fn rle_tiles(bare: bool) {
         let (w, h) = (70u16, 10u16);
         let stride = usize::from(w) * 4 + 8;
         let mut px = vec![0u8; stride * usize::from(h)];
@@ -330,6 +362,7 @@ mod tests {
         }
         let mut screen = Screen::new(w, h);
         screen.set_depth(Depth::Bpp16);
+        screen.set_bare(bare);
         let pdus = screen.frame(&px, w, h, stride, Format::Bgrx).unwrap();
         let mut seen = 0;
         for pdu in &pdus {
@@ -339,6 +372,12 @@ mod tests {
             let bitmaps: BitmapUpdateData<'_> = ironrdp_core::decode(update.data).unwrap();
             for b in bitmaps.rectangles {
                 assert_eq!(b.bits_per_pixel, 16);
+                assert_eq!(b.compressed_data_header.is_none(), bare);
+                assert_eq!(
+                    b.compression_flags
+                        .contains(Compression::NO_BITMAP_COMPRESSION_HDR),
+                    bare
+                );
                 let mut out = Vec::new();
                 ironrdp_graphics::rle::decompress_16_bpp(
                     b.bitmap_data,

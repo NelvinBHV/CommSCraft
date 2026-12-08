@@ -6,12 +6,12 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.3.3 |
+| Version | 1.3.4 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
 | Crates | 59 + 2 apps (`commscraft`, `commscraft-cli`) |
-| Tests | 980 |
+| Tests | 984 |
 | Parity with the Windows client | 98 % ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Sources | Microsoft Open Specifications, IETF RFCs, ITU-T Recommendations |
 | Conventions | [storytold Crafting Apps](https://github.com/storytold) |
@@ -47,7 +47,7 @@ More: [`docs/ui/README.md`](docs/ui/README.md#screenshots-of-the-build).
 | Instant messaging | 1:1 with typing indicator, group conversations, invitations, delivery reports, persistent chat rooms, file transfer 1:1 |
 | Audio calls | G.722, G.711, SRTP, ICE, MS-TURN relay (UDP IPv4/IPv6, TCP 443), DTMF, mute, hold, music on hold, early media, call admission control, ALSA/PipeWire |
 | Call features | call back, anonymous callers, gateway callers, transfer (blind, consultation), forwarding, simultaneous ring, team and delegate calls |
-| Video, screen sharing | H.264 UC calls and meeting video, viewing shared screens and RDP windows (1:1, meetings), sharing own screen or window (1:1, meetings), controlling a window shared with us and letting others control our screen shared over RDP (1:1, CLI and desktop client) |
+| Video, screen sharing | H.264 UC calls and meeting video, viewing shared screens and RDP windows (1:1, meetings), sharing own screen or window (1:1, meetings), controlling a window shared with us and letting others control our screen shared over RDP (1:1 and meetings, CLI and desktop client) |
 | Meetings | schedule, join by address or link, lobby, roster, A/V MCU (SRTP/SSRTP), whiteboards, polls, slide count and position, presenter controls |
 | Exchange | photos, unified contact store, calendar state, out-of-office note, conversation history |
 | Desktop client | window structure of the Windows client (default) or Modern layout (one window), notification area icon, command palette |

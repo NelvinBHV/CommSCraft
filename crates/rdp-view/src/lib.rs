@@ -371,6 +371,9 @@ pub struct Viewer {
     image: Option<DecodedImage>,
     /// Our own entry in the participant list ([MS-RDPEMC] §2.2.4.1).
     own: encomsp::Own,
+    /// Our request for control waits for the sharer's answer (a response to giving control
+    /// back is no answer to report).
+    asking: bool,
 }
 
 /// The cookie's name: the first 9 characters of our SIP URI with its scheme, as the Windows
@@ -434,6 +437,7 @@ impl Viewer {
                 static_channels: Vec::new(),
                 image: None,
                 own: encomsp::Own::default(),
+                asking: false,
             },
             bytes,
         ))
@@ -473,11 +477,13 @@ impl Viewer {
             encomsp::REQUEST_VIEW
         };
         let message = SvcMessage::from(encomsp::control_change(flags, id));
-        stage
+        let bytes = stage
             .process_svc_processor_messages(ironrdp_svc::SvcProcessorMessages::<Encomsp>::new(
                 vec![message],
             ))
-            .map_err(|e| protocol("control request", with_sources(&e)))
+            .map_err(|e| protocol("control request", with_sources(&e)))?;
+        self.asking = on;
+        Ok(bytes)
     }
 
     /// Mouse and keyboard input as fast-path input PDUs ([MS-RDPBCGR] §2.2.8.1.2), only while
@@ -1015,7 +1021,9 @@ impl Viewer {
                     out.push(Event::Control(self.own.may_interact()));
                 }
                 if let encomsp::Pdu::ControlResponse { reason, .. } = pdu {
-                    out.push(Event::ControlAnswer(reason));
+                    if std::mem::take(&mut self.asking) {
+                        out.push(Event::ControlAnswer(reason));
+                    }
                 }
             }
         }

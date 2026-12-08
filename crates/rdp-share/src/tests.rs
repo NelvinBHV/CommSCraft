@@ -9,6 +9,7 @@ fn sharer() -> Sharer {
         width: W,
         height: H,
         viewer_uri: "sip:mara@beispiel.invalid".into(),
+        meeting: false,
     })
     .unwrap()
 }
@@ -235,12 +236,18 @@ fn control_is_asked_for_granted_used_and_given_back() {
 
     // The viewer gives control back: taken at once, input no longer passes.
     p.sharer_events.clear();
+    p.viewer_events.clear();
     let back = p.v.request_control(false).unwrap();
     p.to_sharer.extend(back);
     p.pump();
     assert!(p.sharer_events.contains(&Event::Control(false)));
     assert!(!p.s.has_control());
     assert!(!p.v.has_control());
+    // The sharer's response to giving back is no refusal of a request.
+    assert!(!p
+        .viewer_events
+        .iter()
+        .any(|e| matches!(e, ViewerEvent::ControlAnswer(_))));
 }
 
 #[test]
@@ -427,4 +434,130 @@ fn a_paused_stream_is_announced_on_joining_and_resumed_with_the_whole_screen() {
         .frame(&shot, W, H, usize::from(W) * 4, Format::Bgrx)
         .unwrap()
         .is_empty());
+}
+
+/// What the sharer sends for one message from a meeting's MCU on `encomsp`.
+fn from_mcu(s: &mut Sharer, message: &[u8]) -> (Vec<u8>, Vec<Event>) {
+    let mut out = Vec::new();
+    s.on_multiparty(message, &mut out).unwrap();
+    let mut sent = Vec::new();
+    let mut events = Vec::new();
+    for e in out {
+        match e {
+            Event::Send(b) => sent.extend(b),
+            other => events.push(other),
+        }
+    }
+    (sent, events)
+}
+
+#[test]
+fn in_a_meeting_the_mcu_names_the_participants_and_gets_their_control_levels() {
+    const MCU_URI: &str = "sip:mara@beispiel.invalid;gruu;opaque=app:conf:applicationsharing:id:X1";
+    const TOM: u32 = 0xA000_0001;
+    let mut s = Sharer::new(Config {
+        width: W,
+        height: H,
+        viewer_uri: MCU_URI.into(),
+        meeting: true,
+    })
+    .unwrap();
+    let (v, first) = viewer();
+    let mut p = Pair {
+        s,
+        v,
+        to_sharer: first,
+        to_viewer: Vec::new(),
+        sharer_events: Vec::new(),
+        viewer_events: Vec::new(),
+    };
+    p.pump();
+    assert!(p.s.active());
+    s = p.s;
+    // Joined: no attendee yet, so no control to give.
+    assert!(s.holder().is_none());
+    assert!(s.give_control(true).unwrap().is_empty());
+
+    // Our own entry (IS_PARTICIPANT) lists nobody; a second one with our ID neither.
+    let me = encomsp::participant_created(0, MEETING_GROUP, 0x0005, "sip:ich@beispiel.invalid");
+    assert_eq!(from_mcu(&mut s, &me), (Vec::new(), Vec::new()));
+    let me = encomsp::participant_created(0, MEETING_GROUP, 0x0001, "sip:ich@beispiel.invalid");
+    assert_eq!(from_mcu(&mut s, &me), (Vec::new(), Vec::new()));
+
+    // An attendee: its level for the MCU, the MCU's entry and the attendee's entry, all with
+    // "Request Control" (0x0009).
+    let tom = encomsp::participant_created(TOM, MEETING_GROUP, 0x0001, "sip:tom@beispiel.invalid");
+    let (sent, events) = from_mcu(&mut s, &tom);
+    assert!(events.is_empty());
+    assert!(contains(&sent, &encomsp::control_level(0x0009, TOM)));
+    assert!(contains(
+        &sent,
+        &encomsp::participant_created(MCU_ID, MEETING_GROUP, 0x0009, MCU_URI)
+    ));
+    assert!(contains(
+        &sent,
+        &encomsp::participant_created(TOM, MEETING_GROUP, 0x0009, "sip:tom@beispiel.invalid")
+    ));
+    // Named again: nothing new.
+    assert!(from_mcu(&mut s, &tom).0.is_empty());
+
+    // Tom asks through the MCU, with its four octets after the fields.
+    let mut ask = vec![0x09, 0x00, 0x0E, 0x00, 0x0A, 0x00];
+    ask.extend_from_slice(&TOM.to_le_bytes());
+    ask.extend_from_slice(&[0x70, 0xE5, 0xC8, 0x20]);
+    let (_, events) = from_mcu(&mut s, &ask);
+    assert_eq!(events, vec![Event::ControlRequest(true)]);
+    assert_eq!(s.holder(), Some("sip:tom@beispiel.invalid"));
+
+    // Granted: the response carries the tag, the MCU gets the level and MAY_INTERACT too.
+    let (messages, events) = s.answer_control(true).unwrap();
+    assert_eq!(events, vec![Event::Control(true)]);
+    let all = messages.concat();
+    assert!(contains(
+        &all,
+        &encomsp::control_response_tagged(0x000A, TOM, 0, 0x20C8_E570)
+    ));
+    assert!(contains(&all, &encomsp::control_level(0x000A, TOM)));
+    assert!(contains(
+        &all,
+        &encomsp::participant_created(MCU_ID, MEETING_GROUP, 0x000A, MCU_URI)
+    ));
+    assert!(contains(
+        &all,
+        &encomsp::participant_created(TOM, MEETING_GROUP, 0x000A, "sip:tom@beispiel.invalid")
+    ));
+
+    // Tom gives control back: answered with its tag, levels back to 0x0009.
+    let mut back = vec![0x09, 0x00, 0x0E, 0x00, 0x09, 0x00];
+    back.extend_from_slice(&TOM.to_le_bytes());
+    back.extend_from_slice(&[1, 2, 3, 4]);
+    let (sent, events) = from_mcu(&mut s, &back);
+    assert_eq!(
+        events,
+        vec![Event::ControlRequest(false), Event::Control(false)]
+    );
+    assert!(contains(
+        &sent,
+        &encomsp::control_response_tagged(0x0001, TOM, 0, 0x0403_0201)
+    ));
+    assert!(contains(&sent, &encomsp::control_level(0x0009, TOM)));
+
+    // Given without a request, then Tom leaves: control ends with him.
+    assert!(!s.give_control(true).unwrap().is_empty());
+    assert!(s.has_control());
+    let mut left = vec![0x07, 0x00, 0x10, 0x00];
+    left.extend_from_slice(&TOM.to_le_bytes());
+    left.extend_from_slice(&[0; 8]);
+    let (_, events) = from_mcu(&mut s, &left);
+    assert_eq!(events, vec![Event::Control(false)]);
+    assert!(!s.has_control());
+    assert!(s.holder().is_none());
+}
+
+#[test]
+fn a_one_to_one_share_ignores_participants_named_by_the_viewer() {
+    let mut p = Pair::new();
+    let other = encomsp::participant_created(7, 1, 0x0001, "sip:tom@beispiel.invalid");
+    assert_eq!(from_mcu(&mut p.s, &other), (Vec::new(), Vec::new()));
+    assert_eq!(p.s.holder(), Some("sip:mara@beispiel.invalid"));
 }

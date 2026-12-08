@@ -67,7 +67,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /sharerdp sip:URI (share the screen over RDP, the viewer may get control)  /grant [no] (answer a request for control)  /givecontrol on|off (give or take back control of our share)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /sharerdp sip:URI|N (share the screen over RDP 1:1 or in meeting N, viewers may get control)  /grant [no] (answer a request for control)  /givecontrol on|off (give or take back control of our share)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -1428,6 +1428,8 @@ fn interactive(
     let (share_tx, share_rx) = mpsc::channel::<rdp_share_call::FromShare>();
     let mut share_handles: BTreeMap<u32, rdp_share_call::ShareHandle> = BTreeMap::new();
     let mut pending_rdp_share: BTreeMap<u32, String> = BTreeMap::new();
+    // Our screen over RDP in a meeting: the share thread's ID → the conversation.
+    let mut pending_conf_rdp_share: BTreeMap<u32, u32> = BTreeMap::new();
     let mut rdp_share_call: BTreeMap<u32, u32> = BTreeMap::new();
     // Sending and receiving files: the transfer threads (by their ID), the call of each, the
     // transfer of each call, the sends waiting for their data stream, the last progress shown.
@@ -2800,6 +2802,24 @@ fn interactive(
         while let Ok(r) = share_rx.try_recv() {
             use rdp_share_call::FromShare as S;
             match r {
+                S::Ready(id, local) if pending_conf_rdp_share.contains_key(&id) => {
+                    if let Some(conversation) = pending_conf_rdp_share.remove(&id) {
+                        let policy = calls::policy(services.as_ref().and_then(|s| s.av_encryption));
+                        let call = engine.next_call_id();
+                        let out = engine.command(
+                            C::ShareConferenceRdp {
+                                conversation,
+                                local,
+                                policy,
+                            },
+                            now(),
+                        );
+                        if out.iter().any(|o| matches!(o, Output::Send(_))) {
+                            rdp_share_call.insert(id, call);
+                        }
+                        outputs.extend(out);
+                    }
+                }
                 S::Ready(id, local) => {
                     if let Some(to) = pending_rdp_share.remove(&id) {
                         let policy = calls::policy(services.as_ref().and_then(|s| s.av_encryption));
@@ -2828,6 +2848,7 @@ fn interactive(
                 S::Control(id, false) => println!("* [share {id}] control is back with you"),
                 S::Ended(id, why) => {
                     pending_rdp_share.remove(&id);
+                    pending_conf_rdp_share.remove(&id);
                     share_handles.remove(&id);
                     if let Some(call) = rdp_share_call.remove(&id) {
                         outputs.extend(engine.command(C::Hangup { call }, now()));
@@ -3704,8 +3725,10 @@ fn interactive(
                 "/sharerdp" => {
                     // Function 43 over RDP: one desktop dialog picks the screen or window and
                     // allows keyboard and pointer; the viewer gets them only once given control.
-                    if !arg.starts_with("sip:") {
-                        println!("* /sharerdp sip:URI");
+                    // A number: the meeting of that conversation (its application sharing MCU).
+                    let meeting = arg.parse::<u32>().ok();
+                    if !arg.starts_with("sip:") && meeting.is_none() {
+                        println!("* /sharerdp sip:URI | /sharerdp N (a meeting)");
                         continue;
                     }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
@@ -3729,13 +3752,26 @@ fn interactive(
                                     id,
                                     local_ip,
                                     engine.own_aor().to_string(),
-                                    arg.clone(),
+                                    // In a meeting the MCU stands for the attendees.
+                                    match meeting {
+                                        Some(n) => {
+                                            engine.conference_sharing_uri(n).unwrap_or_default()
+                                        }
+                                        None => arg.clone(),
+                                    },
                                     c,
                                     None,
                                     share_tx.clone(),
                                 ),
                             );
-                            pending_rdp_share.insert(id, arg.clone());
+                            match meeting {
+                                Some(conversation) => {
+                                    pending_conf_rdp_share.insert(id, conversation);
+                                }
+                                None => {
+                                    pending_rdp_share.insert(id, arg.clone());
+                                }
+                            }
                             println!("* [share {id}] preparing to share the screen over RDP …");
                         }
                         Err(e) => println!("* screen not shared: {e}"),
