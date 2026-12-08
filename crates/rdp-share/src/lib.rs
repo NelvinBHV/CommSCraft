@@ -199,6 +199,9 @@ pub struct Sharer {
     control: bool,
     /// A request for control waits for the user's answer.
     asked: bool,
+    /// The graphics stream is paused ([MS-RDPEMC] §1.3.1.3): the screen goes beside as video
+    /// until the viewer takes control.
+    paused: bool,
     /// The flags of the viewer's last control request, echoed in the response when granted
     /// ([MS-RDPEMC] §4.1.9; the Windows viewer asks with REQUEST_INTERACT and
     /// ALLOW_CONTROL_REQUESTS and took a response with other flags as refused, observed in the
@@ -247,6 +250,7 @@ impl Sharer {
             gfx: None,
             control: false,
             asked: false,
+            paused: false,
             requested: 0,
         })
     }
@@ -323,6 +327,25 @@ impl Sharer {
         self.control = on;
         let entry = self.viewer_entry(false);
         self.on_encomsp(entry)
+    }
+
+    /// Pauses or resumes the graphics stream: the Graphics Stream-Paused or -Resumed PDU
+    /// ([MS-RDPEMC] v20240423 §2.2.5, p. 20) once the session is active, or with the joining
+    /// entries. Resuming sends the whole screen with the next frame. Inference: the Windows
+    /// viewer showed our frames after the switch to RDP only with the Resumed PDU; its log names
+    /// the graphics stream resumed after the switch (observed in the lab).
+    pub fn set_paused(&mut self, paused: bool) -> Result<Vec<Vec<u8>>, Error> {
+        if self.paused == paused {
+            return Ok(Vec::new());
+        }
+        self.paused = paused;
+        if !paused {
+            if let Some(gfx) = self.gfx.as_mut() {
+                gfx.invalidate();
+            }
+            self.screen.invalidate();
+        }
+        self.on_encomsp(encomsp::graphics_stream(paused))
     }
 
     /// The viewer's entry in the participant list with its current control level. The first,
@@ -717,6 +740,9 @@ impl Sharer {
         // Joined, then the first update, as the Windows sharer sends them (observed in the lab).
         let mut entries = self.viewer_entry(true);
         entries.extend(self.viewer_entry(false));
+        if self.paused {
+            entries.extend(encomsp::graphics_stream(true));
+        }
         for message in self.on_encomsp(entries)? {
             out.push(Event::Send(message));
         }

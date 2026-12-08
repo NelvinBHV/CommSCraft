@@ -3,6 +3,11 @@
 //! sharer (`commscraft-rdp-share`) and the capture of the RemoteDesktop portal, whose session
 //! also carries the viewer's keyboard and pointer.
 //!
+//! Beside a video-based share (as the Windows client shares a desktop, observed in the lab) the
+//! RDP session starts without a picture: it carries the viewer's request for control, and the
+//! picture follows once the viewer has control and the call switched to RDP
+//! ([`ToShare::Resume`]); the frames then come to this side of the split capture.
+//!
 //! Security by design: the viewer's input reaches the desktop only while the user has given it
 //! control (the sharer drops it otherwise), only through the portal the user allowed, and every
 //! key and button held is released when control ends or the share stops.
@@ -41,6 +46,8 @@ pub enum ToShare {
     AnswerControl(bool),
     /// Give the viewer control without a request (`true`) or take it back.
     GiveControl(bool),
+    /// The call switched from video to RDP: the picture goes over RDP from now on.
+    Resume,
     Stop,
 }
 
@@ -69,18 +76,30 @@ fn now_ms() -> u64 {
 }
 
 /// Starts the share with a capture from [`sc::start_remote_portal`] (or a test source without
-/// input); `viewer_uri` names the viewer in the participant list, `sip_uri` is our CNAME.
+/// input); `viewer_uri` names the viewer in the participant list, `sip_uri` is our CNAME. With
+/// `beside_video` (the switch of a split capture), the session starts without a picture until
+/// [`ToShare::Resume`].
 pub fn spawn(
     id: u32,
     local_ip: IpAddr,
     sip_uri: String,
     viewer_uri: String,
     capture: sc::Capture,
+    beside_video: Option<sc::Switch>,
     events: Sender<FromShare>,
 ) -> ShareHandle {
     let (tx, rx) = mpsc::channel::<ToShare>();
     std::thread::spawn(move || {
-        let why = run(id, local_ip, sip_uri, viewer_uri, capture, &rx, &events);
+        let why = run(
+            id,
+            local_ip,
+            sip_uri,
+            viewer_uri,
+            capture,
+            beside_video,
+            &rx,
+            &events,
+        );
         let _ = events.send(FromShare::Ended(id, why));
     });
     ShareHandle { tx }
@@ -125,15 +144,19 @@ fn apply(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     id: u32,
     local_ip: IpAddr,
     sip_uri: String,
     viewer_uri: String,
     capture: sc::Capture,
+    beside_video: Option<sc::Switch>,
     rx: &Receiver<ToShare>,
     events: &Sender<FromShare>,
 ) -> String {
+    // Beside a video share: no picture until the switch.
+    let mut paused = beside_video.is_some();
     // The screen's size from the first frame: the RDP session announces it.
     let begun = now_ms();
     let mut frame = loop {
@@ -166,6 +189,13 @@ fn run(
         Ok(s) => s,
         Err(e) => return format!("RDP: {e:?}"),
     };
+    // Beside the video the graphics stream starts paused ([MS-RDPEMC] §2.2.5.1); before the
+    // session is active nothing goes out.
+    if paused {
+        if let Err(e) = sharer.set_paused(true) {
+            return format!("RDP: {e:?}");
+        }
+    }
     if capture
         .remote()
         .is_none_or(|r| r.devices() == (false, false))
@@ -188,6 +218,13 @@ fn run(
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(ToShare::Start { rdp }) => break rdp,
             Ok(ToShare::AnswerControl(_) | ToShare::GiveControl(_)) => {}
+            // Switched before the RDP session started: the picture comes with it.
+            Ok(ToShare::Resume) => {
+                paused = false;
+                if let Some(s) = &beside_video {
+                    s.to_first();
+                }
+            }
             Ok(ToShare::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 media.stop(now_ms());
                 return "stopped".into();
@@ -242,6 +279,24 @@ fn run(
                 }
                 Err(e) => break format!("RDP: {e:?}"),
             },
+            Ok(ToShare::Resume) => {
+                if paused {
+                    paused = false;
+                    fresh = true;
+                    // The viewer shows the RDP screen again ([MS-RDPEMC] §2.2.5.2).
+                    match sharer.set_paused(false) {
+                        Ok(b) => send.extend(b),
+                        Err(e) => break format!("RDP: {e:?}"),
+                    }
+                    if let Some(s) = &beside_video {
+                        s.to_first();
+                    }
+                    let _ = events.send(FromShare::Notice(
+                        id,
+                        format!("the screen goes over RDP now ({width}x{height})"),
+                    ));
+                }
+            }
         }
         for e in media.poll(now) {
             match e {
@@ -268,10 +323,12 @@ fn run(
                 rs::Event::Send(b) => send.push(b),
                 rs::Event::Active => {
                     fresh = true;
-                    let _ = events.send(FromShare::Notice(
-                        id,
-                        format!("the viewer sees the screen ({width}x{height})"),
-                    ));
+                    if !paused {
+                        let _ = events.send(FromShare::Notice(
+                            id,
+                            format!("the viewer sees the screen ({width}x{height})"),
+                        ));
+                    }
                 }
                 rs::Event::Refresh => fresh = true,
                 rs::Event::ControlRequest(true) => {
@@ -315,6 +372,7 @@ fn run(
         }
         // A new frame once the last one is out.
         if sharer.active()
+            && !paused
             && fresh
             && outbox.is_empty()
             && now.saturating_sub(last_frame) >= 1000 / MAX_FPS

@@ -1743,6 +1743,13 @@ fn interactive(
                             let _ = h.tx.send(rdp_share_call::ToShare::Start { rdp });
                         }
                     }
+                    // Shares as video with RDP beside it start only in the desktop client.
+                    E::ScreenToRdp { call } => {
+                        println!("* [call {call}] the share switched to RDP");
+                    }
+                    E::ScreenRdpRefused { call } => {
+                        println!("* [call {call}] the viewer takes no RDP: it can only watch");
+                    }
                     E::IncomingScreenShare { call, from, rdp } => {
                         cues.start_ring(call);
                         if rdp {
@@ -3724,6 +3731,7 @@ fn interactive(
                                     engine.own_aor().to_string(),
                                     arg.clone(),
                                     c,
+                                    None,
                                     share_tx.clone(),
                                 ),
                             );

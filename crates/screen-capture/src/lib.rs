@@ -98,10 +98,13 @@ pub enum Source {
 /// A running capture; dropping it stops the stream (and ends the portal session it holds).
 pub struct Capture {
     pub frames: Receiver<Frame>,
-    stop: pw::channel::Sender<()>,
+    /// Stops the PipeWire thread; none for the second half of [`Capture::split`].
+    stop: Option<pw::channel::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
     _portal: Option<PortalSession>,
     remote: Option<Remote>,
+    /// A half of [`Capture::split`]: the routing ends with the last half.
+    _alive: Option<std::sync::Arc<()>>,
 }
 
 /// Keyboard and pointer on the user's desktop through the RemoteDesktop portal, for the
@@ -222,11 +225,117 @@ impl Capture {
     pub fn remote(&self) -> Option<&Remote> {
         self.remote.as_ref()
     }
+
+    /// Splits the frames between two consumers of one share (video-based screen sharing that
+    /// turns into RDP when the viewer gets control, as the Windows client does it, observed in
+    /// the lab): the first frame goes to both, later ones to the second half until
+    /// [`Switch::to_first`], then to the first half only, starting with the last frame the
+    /// second half got. The first half has the session's input ([`Capture::remote`]); the
+    /// capture itself ends when both halves are gone, so either may end first.
+    pub fn split(mut self) -> (Capture, Capture, Switch) {
+        let (dummy_tx, dummy_rx) = std::sync::mpsc::sync_channel::<Frame>(1);
+        drop(dummy_tx);
+        let source = std::mem::replace(&mut self.frames, dummy_rx);
+        let remote = self.remote.take();
+        let (first_tx, first_rx) = std::sync::mpsc::sync_channel::<Frame>(QUEUE);
+        let (second_tx, second_rx) = std::sync::mpsc::sync_channel::<Frame>(QUEUE);
+        let switch = Switch::default();
+        let flag = switch.first.clone();
+        let alive = std::sync::Arc::new(());
+        let half = |frames, remote| Capture {
+            frames,
+            stop: None,
+            thread: None,
+            _portal: None,
+            remote,
+            _alive: Some(alive.clone()),
+        };
+        let first = half(first_rx, remote);
+        let second = half(second_rx, None);
+        let owner = self;
+        let _ = std::thread::Builder::new()
+            .name("capture-split".into())
+            .spawn(move || {
+                route(&source, &first_tx, &second_tx, &flag, &alive);
+                // The last half is gone: the capture ends.
+                drop(owner);
+            });
+        (first, second, switch)
+    }
+}
+
+/// Where the frames of a [`Capture::split`] go.
+#[derive(Debug, Clone, Default)]
+pub struct Switch {
+    first: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Switch {
+    /// From now on every frame goes to the first half.
+    pub fn to_first(&self) {
+        self.first.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the frames go to the first half.
+    pub fn is_first(&self) -> bool {
+        self.first.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Puts a frame into a bounded queue; a full queue or a half that is gone drops it (as the
+/// capture does).
+fn offer(tx: &SyncSender<Frame>, f: Frame) {
+    let _ = tx.try_send(f);
+}
+
+/// The routing of [`Capture::split`] until the capture ends or both halves are gone (only the
+/// routing holds `alive` then).
+fn route(
+    source: &Receiver<Frame>,
+    first: &SyncSender<Frame>,
+    second: &SyncSender<Frame>,
+    to_first: &std::sync::atomic::AtomicBool,
+    alive: &std::sync::Arc<()>,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut started = false;
+    let mut switched = false;
+    // The last frame the second half got: the first half starts with it after the switch, as
+    // the screen may not change for a while.
+    let mut last: Option<Frame> = None;
+    while std::sync::Arc::strong_count(alive) > 1 {
+        if !switched && to_first.load(std::sync::atomic::Ordering::SeqCst) {
+            switched = true;
+            if let Some(f) = last.take() {
+                offer(first, f);
+            }
+        }
+        let f = match source.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(f) => f,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if !started {
+            started = true;
+            offer(first, f.clone());
+            if !switched {
+                last = Some(f.clone());
+                offer(second, f);
+            }
+        } else if switched {
+            offer(first, f);
+        } else {
+            last = Some(f.clone());
+            offer(second, f);
+        }
+    }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        if let Some(stop) = &self.stop {
+            let _ = stop.send(());
+        }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -461,10 +570,11 @@ pub fn start_with(source: Source, want: Want) -> Result<Capture, Error> {
     match ready_rx.recv() {
         Ok(Ok(())) => Ok(Capture {
             frames,
-            stop,
+            stop: Some(stop),
             thread: Some(thread),
             _portal: None,
             remote: None,
+            _alive: None,
         }),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(Error::PipeWire("capture thread ended".into())),
@@ -791,6 +901,73 @@ mod tests {
         assert!(buffers_pod().is_some_and(|p| !p.is_empty()));
         assert_eq!(Pixels::Yuy2.bytes(), 2);
         assert_eq!(Pixels::Bgrx.bytes(), 4);
+    }
+
+    fn frame(n: u8) -> Frame {
+        Frame {
+            width: 1,
+            height: 1,
+            stride: 4,
+            pixels: Pixels::Bgrx,
+            data: vec![n; 4],
+        }
+    }
+
+    fn take(rx: &Receiver<Frame>) -> Option<u8> {
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .ok()
+            .and_then(|f| f.data.first().copied())
+    }
+
+    /// The first frame to both halves, then the second half (video) until the switch, then the
+    /// first half (RDP) – starting with the last picture even when the screen does not change.
+    #[test]
+    fn split_routes_by_the_switch() {
+        let (tx, source) = std::sync::mpsc::sync_channel::<Frame>(8);
+        let (first_tx, first) = std::sync::mpsc::sync_channel::<Frame>(8);
+        let (second_tx, second) = std::sync::mpsc::sync_channel::<Frame>(8);
+        let switch = Switch::default();
+        let flag = switch.first.clone();
+        let alive = std::sync::Arc::new(());
+        let halves = (alive.clone(), alive.clone());
+        let t = std::thread::spawn(move || route(&source, &first_tx, &second_tx, &flag, &alive));
+        tx.send(frame(1)).unwrap();
+        assert_eq!(take(&first), Some(1));
+        assert_eq!(take(&second), Some(1));
+        tx.send(frame(2)).unwrap();
+        tx.send(frame(3)).unwrap();
+        assert_eq!(take(&second), Some(2));
+        assert_eq!(take(&second), Some(3));
+        assert!(first.try_recv().is_err());
+        assert!(!switch.is_first());
+        switch.to_first();
+        assert!(switch.is_first());
+        // No new frame: the first half still gets the last picture.
+        assert_eq!(take(&first), Some(3));
+        tx.send(frame(4)).unwrap();
+        assert_eq!(take(&first), Some(4));
+        assert!(second.try_recv().is_err());
+        // One half gone: the routing goes on for the other; both gone: it ends, even without
+        // frames.
+        drop(halves.1);
+        tx.send(frame(5)).unwrap();
+        assert_eq!(take(&first), Some(5));
+        drop(halves.0);
+        t.join().unwrap();
+    }
+
+    /// The capture ends: the routing ends too.
+    #[test]
+    fn split_ends_with_the_capture() {
+        let (tx, source) = std::sync::mpsc::sync_channel::<Frame>(8);
+        let (first_tx, _first) = std::sync::mpsc::sync_channel::<Frame>(8);
+        let (second_tx, _second) = std::sync::mpsc::sync_channel::<Frame>(8);
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let alive = std::sync::Arc::new(());
+        let _half = alive.clone();
+        let t = std::thread::spawn(move || route(&source, &first_tx, &second_tx, &flag, &alive));
+        drop(tx);
+        t.join().unwrap();
     }
 }
 

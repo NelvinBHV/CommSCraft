@@ -86,6 +86,16 @@ pub(crate) struct Extras<'a> {
     pub file: Option<&'a commscraft_ft::FileInfo>,
 }
 
+/// A share offered as video and RDP (function 43): one re-INVITE at a time carries both streams'
+/// newest descriptions (RFC 3261 §14.1: no second re-INVITE while one is in progress).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Hybrid {
+    /// A re-INVITE is in progress.
+    pub busy: bool,
+    /// A description changed meanwhile: re-invite again when it is answered.
+    pub again: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CallState {
     /// Our INVITE is out; `cancelling` once the user hung up before the answer.
@@ -324,6 +334,15 @@ impl<R: Random> Engine<R> {
                     return None;
                 }
             },
+            Some(v) if extras.rdp && extras.share && extras.screen => {
+                match sdp::screen::hybrid_sharer_offer(&local, v, policy) {
+                    Ok(o) => o,
+                    Err(_) => {
+                        out.push(Output::Event(Event::Notice("unusable data stream".into())));
+                        return None;
+                    }
+                }
+            }
             _ if extras.rdp && extras.share => {
                 match sdp::screen::rdp_sharer_offer(&local, policy) {
                     Ok(o) => o,
@@ -841,6 +860,18 @@ impl<R: Random> Engine<R> {
             .as_deref()
             .ok_or(sdp::Error::Syntax("no video in the answer"))
             .and_then(|b| sdp::video::video_answer_to_offer(b, key.as_ref(), c.policy));
+        // A share offered as video and RDP: the viewer's RDP line too (the Windows viewer takes it
+        // with content flow inactive, observed in the lab).
+        let rdp = if self.hybrid_calls.contains_key(&id) {
+            let data_key = c.local.as_ref().and_then(|l| l.key.clone());
+            Some(
+                body.as_deref()
+                    .ok_or(sdp::Error::Syntax("no answer"))
+                    .and_then(|b| sdp::screen::rdp_viewer_answer(b, data_key.as_ref(), c.policy)),
+            )
+        } else {
+            None
+        };
         match video {
             Ok(Some(v)) => {
                 c.dialog = Some(d);
@@ -853,6 +884,21 @@ impl<R: Random> Engine<R> {
                         video: Box::new(v),
                     },
                 );
+                match rdp {
+                    Some(Ok(rdp)) => Self::call_event(
+                        out,
+                        Event::ScreenRdp {
+                            call: id,
+                            rdp: Box::new(rdp),
+                            controlling: true,
+                        },
+                    ),
+                    Some(Err(_)) => {
+                        self.hybrid_calls.remove(&id);
+                        Self::call_event(out, Event::ScreenRdpRefused { call: id });
+                    }
+                    None => {}
+                }
             }
             other => {
                 let mut d2 = d;
@@ -930,6 +976,10 @@ impl<R: Random> Engine<R> {
         video.media.key = old.media.key.clone();
         video.ssrc_range = old.ssrc_range;
         c.video = Some(video.clone());
+        if self.hybrid_calls.contains_key(&id) {
+            self.reinvite_hybrid(id, now, out);
+            return;
+        }
         if !screen || c.state != CallState::Active {
             return;
         }
@@ -1134,9 +1184,17 @@ impl<R: Random> Engine<R> {
         now: u64,
         out: &mut Vec<Output>,
     ) {
+        let hybrid = self.hybrid_calls.contains_key(&id);
         let Some(c) = self.calls.get_mut(&id) else {
             return;
         };
+        if hybrid {
+            // The data stream's final description; the re-INVITE carries the video line too.
+            local.key = c.local.as_ref().and_then(|l| l.key.clone());
+            c.local = Some(local);
+            self.reinvite_hybrid(id, now, out);
+            return;
+        }
         let (Some(mut d), CallState::Active) = (c.dialog.take(), c.state.clone()) else {
             out.push(Output::Event(Event::Notice(
                 "the call is not active".into(),
@@ -1230,6 +1288,14 @@ impl<R: Random> Engine<R> {
         let mut ack = im::ack_for_2xx(&d, cseq);
         self.complete(&mut ack);
         self.send_plain(ack, now, out);
+        // A share offered as video and RDP: a description that changed meanwhile goes out now.
+        if let Some(h) = self.hybrid_calls.get_mut(&id) {
+            h.busy = false;
+            if h.again {
+                self.reinvite_hybrid(id, now, out);
+            }
+            return;
+        }
         // A viewing call (function 43) has no audio: its answer keeps the screen stream; a
         // file transfer's data stream continues as it is.
         if self.screen_calls.contains(&id) || self.file_calls.contains_key(&id) {
@@ -1494,6 +1560,106 @@ impl<R: Random> Engine<R> {
         self.rdp_calls.insert(call);
         self.share_calls.insert(call);
         Some(call)
+    }
+
+    /// `ShareHybrid` (function 43): share the own screen as video with an RDP session beside it,
+    /// so the viewer may ask for control (`sdp::screen::hybrid_sharer_offer`), without audio.
+    pub(crate) fn share_hybrid(
+        &mut self,
+        to: &str,
+        local: sdp::Local,
+        video: sdp::video::VideoLocal,
+        policy: sdp::Encryption,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) -> Option<CallId> {
+        let calls = &self.calls;
+        self.share_calls.retain(|c| calls.contains_key(c));
+        self.hybrid_calls.retain(|c, _| calls.contains_key(c));
+        let call = self.start_call_with(
+            to,
+            local,
+            policy,
+            Extras {
+                video: Some(&video),
+                screen: true,
+                rdp: true,
+                share: true,
+                ..Default::default()
+            },
+            now,
+            out,
+        )?;
+        self.screen_calls.insert(call);
+        self.share_calls.insert(call);
+        self.hybrid_calls.insert(call, Hybrid::default());
+        Some(call)
+    }
+
+    /// A share offered as video and RDP: the re-INVITE with both streams' newest descriptions
+    /// (the final offer after ICE, IC-07), or later when one is in progress.
+    pub(crate) fn reinvite_hybrid(&mut self, id: CallId, now: u64, out: &mut Vec<Output>) {
+        let Some(h) = self.hybrid_calls.get_mut(&id) else {
+            return;
+        };
+        if h.busy {
+            h.again = true;
+            return;
+        }
+        let Some(c) = self.calls.get_mut(&id) else {
+            return;
+        };
+        if c.state != CallState::Active {
+            return;
+        }
+        let (Some(local), Some(video)) = (c.local.as_ref(), c.video.as_ref()) else {
+            return;
+        };
+        let Ok(offer) = sdp::screen::hybrid_sharer_offer(local, video, c.policy) else {
+            return;
+        };
+        let Some(d) = c.dialog.as_mut() else { return };
+        let mut m = d.request("INVITE");
+        h.busy = true;
+        h.again = false;
+        self.complete(&mut m);
+        m.push_header("Contact", &format!("<{}>", self.gruu));
+        m.push_header("Content-Type", "application/sdp");
+        m.body = offer.into_bytes();
+        self.send_request(m, Purpose::CallReinvite(id), now, out);
+    }
+
+    /// The viewer's re-INVITE in a share offered as video and RDP: its switch to RDP once it has
+    /// control (observed in the lab) – answered with our RDP line on the chosen path and the video
+    /// rejected; the call is an RDP share from now on. Anything else is not acceptable here.
+    fn on_hybrid_reinvite(&mut self, id: CallId, req: &Message, now: u64, out: &mut Vec<Output>) {
+        let Some(c) = self.calls.get(&id) else { return };
+        let switch = sdp_part(req, &sdp::screen::offers_switch_to_rdp).map(|(b, _)| b);
+        let answered = match (c.local.as_ref(), switch) {
+            (Some(local), Some(offer)) => sdp::screen::switch_answer(&offer, local, c.policy).ok(),
+            _ => None,
+        };
+        match answered {
+            Some((body, rdp)) if c.policy == sdp::Encryption::Off || rdp.remote_key.is_some() => {
+                let mut ok = response_to(req, 200, "OK");
+                ok.push_header("Contact", &format!("<{}>", self.gruu));
+                ok.push_header("Content-Type", "application/sdp");
+                ok.body = body.into_bytes();
+                self.send_plain(ok, now, out);
+                let switched = self.hybrid_calls.remove(&id).is_some();
+                self.rdp_calls.insert(id);
+                if let Some(c) = self.calls.get_mut(&id) {
+                    c.video = None;
+                }
+                if switched {
+                    Self::call_event(out, Event::ScreenToRdp { call: id });
+                }
+            }
+            _ => {
+                let r = response_to(req, 488, "Not Acceptable Here");
+                self.send_plain(r, now, out);
+            }
+        }
     }
 
     /// `AcceptScreenShare` (function 43): answer the sharer's offer as viewer – the screen video
@@ -1893,6 +2059,13 @@ impl<R: Random> Engine<R> {
                         == Some(commscraft_ft::CONTENT_TYPE) =>
             {
                 self.on_file_info(id, req, now, out)
+            }
+            "INVITE" if self.hybrid_calls.contains_key(&id) => {
+                self.on_hybrid_reinvite(id, req, now, out)
+            }
+            "INVITE" if self.rdp_calls.contains(&id) && self.share_calls.contains(&id) => {
+                // Our RDP share: the viewer's re-offer (after a switch) gets our RDP line again.
+                self.on_hybrid_reinvite(id, req, now, out)
             }
             "INVITE" if self.rdp_calls.contains(&id) => self.on_rdp_reinvite(id, req, now, out),
             "INVITE" if self.screen_calls.contains(&id) => {
