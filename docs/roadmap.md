@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (control of a shared window)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (the meeting view matches the Windows client: stage, participants, lobby)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -8,24 +8,24 @@ A milestone is done when its gate passes offline; "verified" always means an int
 owner on an authorized server. Runs in the owner's private lab are shown as; their
 details are not published.
 
-## Current focus (the graphical interface; the optional M3 points)
+## Current focus (the graphical interface: visual parity with the Windows client)
 
 Problems found in use are reported by the owner as issues.
 
-| Milestone | State (2026-11-16) | What exists | Missing before the gate |
+| Milestone | State (2026-12-08) | What exists | Missing before the gate |
 |---|---|---|---|
 | M0 | done | analysis in [`protocol/`](protocol/), workspace, CI, specification test vectors | – |
 | M1 | done | discovery (Autodiscover HTTPS-only, DNS SRV, trust model), TLS adapter, NTLM, Kerberos (system GSSAPI) and TLS-DSK with a user certificate + MS-SIPAE, REGISTER (GRUU, refresh, redirect, deregister), keep-alive, provisioning, sign-out, `commscraft-cli` | – |
 | M2 | built | presence (publish, batch subscriptions, pool resubscribe, container manifest), contact list (read, live, editing), privacy relationships and blocking, 1:1 IM with typing, group IM (ad-hoc conference, invitations, IMDN), offline address book (full and delta files, disk cache, daily update like the Windows client, address book policy, normalization rules), address book search and distribution list expansion (MS-DLX over NTLM/HTTP), contact photos (directory and Exchange), contact list in Exchange (unified contact store), error diagnostics (MS-OCER), session engine, CLI `interactive` | – |
-| M3 | in progress | G.711, G.722, ALSA/PipeWire adapter, RTP/RTCP, DTMF, SRTP, SDP, STUN, MS-TURN, MS-AVEDGEA, ICE agent (UDP and TCP relay on 443 with pseudo-TLS), call signalling incl. hold/resume and early media, media core with the MS-RTP RTCP profile, bandwidth management (call admission control) and runtime, CLI `/call` `/answer` `/hangup` `/dtmf` `/mute` `/hold` `/resume` | early answer as the callee, TCP-only mode, own music on hold, bandwidth management for video |
+| M3 | built | G.711, G.722, ALSA/PipeWire adapter, RTP/RTCP, DTMF, SRTP, SDP, STUN, MS-TURN, MS-AVEDGEA, ICE agent (UDP and TCP relay on 443 with pseudo-TLS), call signalling incl. hold/resume and early media, media core with the MS-RTP RTCP profile, bandwidth management (call admission control) and runtime, CLI `/call` `/answer` `/hangup` `/dtmf` `/mute` `/hold` `/resume`; early answer as the callee (a reliable 183), the TCP-only mode ([MS-ICE2] §3.1.4.8.1.3.1, CLI `--tcp-only`), own music on hold, bandwidth management of the video stream | – |
 | M4 | done | meetings: scheduling (create, list, change, cancel; options, presenters, static meeting), join (focus URI, meeting link), lobby, roster, conference audio via the A/V MCU (SRTP sent, SRTP/SSRTP received), muting ourselves, presenter commands, announcements, call transfer, forwarding, quality reports, team and delegate ringing, delegates and calls on behalf of the boss, meeting options in the running meeting (telephony with phone numbers – PSTN, emergency calls, call park, phone dial-in/out – is no goal since 2026-11-29 and was removed) | – |
 | M5 | done | H.264 UC RTP payload (`h264uc`), camera capture, H.264 encoding on the GPU or CPU and decoding (`video-ffmpeg`), video SDP (`sdp::video`), PLI/VSR (`rtp::feedback`), video core (`media::video`) and transport (`call-media`), 1:1 video calls (session and CLI), video in meetings, bandwidth estimation and rate adaptation (`media::rate`), picture control (function 31), the video window process with Landlock and a system call filter, bandwidth management of the video stream | by decision not done: temporal enhancement layers, more than three simulcast sizes, Reed-Solomon FEC, GPU decoding without Wayland |
 | M6 | done | viewing a shared screen 1:1 and in meetings (video-based screen sharing, H.264 UC), a window shared over RDP 1:1 and in meetings through the application sharing MCU, also in ad-hoc conferences created by `commscraft-cli` (authenticated users are presenters and may share); building blocks: MPPC test vectors | – (sharing one's own screen, 1:1 and in meetings, followed after M6; letting others control it over RDP exists in the CLI and the desktop client; the share starts as video and switches to RDP when control is granted; control in meetings exists both ways, the own screen shared over RDP to the meeting's MCU; a single window may be shared with control too) |
 | M7 | done | calendar and out-of-office state from Exchange (function 16), conversation history in Exchange (function 49); meeting content through the web conferencing MCU – whiteboard shown and drawn on, polls with voting, slide count and position (function 44), persistent chat rooms (function 20; Skype for Business Server 2019 has none) | creating meeting content (voicemail and the response group agent are no goal since 2026-11-29; SILK deferred until legal clearance; UCWA not planned) |
 
-| GUI | phases 1–4 done, window structure of the Windows client with an own look; the Modern layout switchable in the options | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge, video and screen viewing inside meetings, drawing slides and whiteboard ink |
+| GUI | phases 1–4 done, window structure of the Windows client with an own look; the Modern layout switchable in the options | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge (waits for AccessKit on zbus 6), drawing on slides |
 
-Next steps in order: all milestones from M1 to M7 are closed; the graphical interface (egui) has its four phases done; file transfer 1:1 is done in the CLI and in the desktop client (both ways); the functions still missing in it are listed in gaps row 9; the optional M3 points (some need captures) stay open.
+Next steps in order: M1 and M4 to M7 are closed, M2 and M3 are built with nothing missing before their gates; the graphical interface (egui) has its four phases done; file transfer 1:1 is done in the CLI and in the desktop client (both ways); the functions still missing in it are listed in gaps row 9; the visual parity of the desktop client with the Windows client has the meeting stage, the participants pane and the lobby; next come the meeting content and the remaining lists and views.
 
 **Beyond Windows parity (Modern Client Extensions):** a separate track of local-only features
 that are not counted in the parity figures. Done: the connection quality of a running audio call
@@ -59,8 +59,8 @@ transfer — needs captures) stay outside the milestones for now.
 ## Alpha gate (core workflows)
 
 What a typical Skype for Business user does every day, end to end on Linux against an on-premises
-server. Status: **in progress** – the first five workflows exist in `commscraft-cli interactive`;
-all of them exist.
+server. Status: **built** – all six workflows exist in `commscraft-cli interactive` and in the
+desktop client.
 
 | Core workflow | Works end to end? |
 |---|---|
@@ -69,4 +69,4 @@ all of them exist.
 | Chat 1:1 and in a group | built |
 | Call a colleague with audio (incl. through the Edge server) | built |
 | Join a scheduled meeting with audio and see who is in it | built |
-| Watch a colleague's shared screen | no |
+| Watch a colleague's shared screen | built |

@@ -796,6 +796,9 @@ pub struct CommsUi {
     /// Where the docked contact card was put last (moved along with the main window).
     pub(crate) card_dock: Option<egui::Pos2>,
     pub(crate) participants_open: BTreeSet<ConvKey>,
+    /// Joining a meeting's audio or video waits until we are let in (the focus turns the
+    /// media away from someone in the lobby): the intent and when it was asked for.
+    pub(crate) media_after_lobby: Vec<(UiIntent, u64)>,
     /// Message notifications the user ignored: conversation and its message count then.
     pub(crate) toasts_seen: BTreeSet<(ConvKey, usize)>,
     /// The desktop shows the notifications (`notes`); the interface's own window stays closed.
@@ -897,6 +900,7 @@ impl CommsUi {
             card: None,
             card_dock: None,
             participants_open: BTreeSet::new(),
+            media_after_lobby: Vec::new(),
             toasts_seen: BTreeSet::new(),
             system_notifications: false,
             speller: None,
@@ -1080,24 +1084,32 @@ impl CommsUi {
     ) {
         let oof = presence.is_some()
             && uri.is_some_and(|u| self.state.oof_notes.contains(&u.to_ascii_lowercase()));
-        let photo = uri
-            .filter(|_| self.prefs.show_pictures)
-            .and_then(|u| self.state.photos.get(u).map(|p| (u.to_string(), p.clone())));
-        if let Some((u, p)) = photo {
-            let tex = self
-                .textures
-                .borrow_mut()
-                .entry(u.clone())
-                .or_insert_with(|| {
-                    let img = egui::ColorImage::from_rgba_unmultiplied([p.side, p.side], &p.rgba);
-                    ui.ctx()
-                        .load_texture(format!("photo:{u}"), img, egui::TextureOptions::LINEAR)
-                })
-                .clone();
-            crate::widgets::avatar_photo(ui, &tex, diameter, presence, oof, pal);
-        } else {
-            crate::widgets::avatar_marked(ui, name, diameter, presence, oof, pal);
+        match uri.and_then(|u| self.photo_texture(ui.ctx(), u)) {
+            Some(tex) => crate::widgets::avatar_photo(ui, &tex, diameter, presence, oof, pal),
+            None => crate::widgets::avatar_marked(ui, name, diameter, presence, oof, pal),
         }
+    }
+
+    /// A person's photo as a texture, when there is one and pictures are shown.
+    pub(crate) fn photo_texture(
+        &self,
+        ctx: &egui::Context,
+        uri: &str,
+    ) -> Option<egui::TextureHandle> {
+        if !self.prefs.show_pictures {
+            return None;
+        }
+        let p = self.state.photos.get(uri)?.clone();
+        let tex = self
+            .textures
+            .borrow_mut()
+            .entry(uri.to_string())
+            .or_insert_with(|| {
+                let img = egui::ColorImage::from_rgba_unmultiplied([p.side, p.side], &p.rgba);
+                ctx.load_texture(format!("photo:{uri}"), img, egui::TextureOptions::LINEAR)
+            })
+            .clone();
+        Some(tex)
     }
 
     /// Puts an address into the sign-in form (the last one used).
@@ -1291,6 +1303,60 @@ impl CommsUi {
 
     /// Applies an adapter event; a group the user just started or joined is selected.
     pub fn apply(&mut self, e: crate::model::AppEvent) {
+        self.apply_event(e);
+        self.release_media_after_lobby();
+    }
+
+    /// How long a meeting's media waits for a roster that names us (a focus that sends none).
+    const MEDIA_WAIT_FOR_ROSTER: u64 = 10;
+
+    /// Whether joining this meeting's media has to wait: we are in its lobby, or its roster does
+    /// not name us yet (then at most [`Self::MEDIA_WAIT_FOR_ROSTER`] seconds).
+    fn media_waits(&self, key: ConvKey, asked: u64) -> bool {
+        let Some(c) = self.state.conversation(key) else {
+            return false;
+        };
+        let me = self.state.me.uri.as_str();
+        match c.participants.iter().find(|p| p.uri == me) {
+            Some(p) => p.waiting,
+            None => {
+                matches!(
+                    c.state,
+                    crate::model::ConvState::Opening | crate::model::ConvState::Open
+                ) && self.now < asked.saturating_add(Self::MEDIA_WAIT_FOR_ROSTER)
+            }
+        }
+    }
+
+    /// Sends the media joins that no longer wait; drops those of conversations that ended.
+    fn release_media_after_lobby(&mut self) {
+        if self.media_after_lobby.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.media_after_lobby);
+        for (intent, asked) in pending {
+            let key = match &intent {
+                UiIntent::JoinMeetingAudio { key } | UiIntent::JoinMeetingVideo { key } => *key,
+                _ => continue,
+            };
+            let ended = self.state.conversation(key).is_none_or(|c| {
+                matches!(
+                    c.state,
+                    crate::model::ConvState::Ended | crate::model::ConvState::Failed(_)
+                )
+            });
+            if ended {
+                continue;
+            }
+            if self.media_waits(key, asked) {
+                self.media_after_lobby.push((intent, asked));
+            } else {
+                self.intents.push(intent);
+            }
+        }
+    }
+
+    fn apply_event(&mut self, e: crate::model::AppEvent) {
         if let crate::model::AppEvent::OpenSession { session } = e {
             if let Some(k) = self.state.key_of_session(session) {
                 self.select_conversation(k);
@@ -1359,7 +1425,7 @@ impl CommsUi {
                         self.meeting_audio = Some(k);
                     } else if self.prefs.meeting_audio_join {
                         // As the options say: the computer's audio without asking.
-                        self.intents.push(UiIntent::JoinMeetingAudio { key: k });
+                        self.emit(UiIntent::JoinMeetingAudio { key: k });
                     }
                 }
                 self.select_conversation(k);
@@ -1368,6 +1434,13 @@ impl CommsUi {
     }
 
     pub fn emit(&mut self, i: UiIntent) {
+        // A meeting's media waits until we are let in from its lobby.
+        if let UiIntent::JoinMeetingAudio { key } | UiIntent::JoinMeetingVideo { key } = &i {
+            if self.media_waits(*key, self.now) {
+                self.media_after_lobby.push((i, self.now));
+                return;
+            }
+        }
         if matches!(
             i,
             UiIntent::StartGroup { .. }
@@ -1376,10 +1449,13 @@ impl CommsUi {
         ) {
             self.select_next_group = true;
         }
-        // Joining a meeting asks how to join its audio, as the Windows client does.
+        // Joining a meeting asks how to join its audio, as the Windows client does; so does
+        // accepting an invitation into one (the Windows client goes on to the stage with audio).
         if matches!(
             i,
-            UiIntent::JoinMeeting { .. } | UiIntent::JoinMeetingLink { .. }
+            UiIntent::JoinMeeting { .. }
+                | UiIntent::JoinMeetingLink { .. }
+                | UiIntent::AcceptInvitation { .. }
         ) {
             self.ask_audio_next = true;
             self.select_next_group = true;

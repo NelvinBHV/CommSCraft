@@ -115,6 +115,9 @@ texts! {
     access_organisation: "Personen aus meiner Organisation", "People from my organisation";
     access_anyone: "Jeder, auch anonyme Personen mit dem Link", "Anyone, also anonymous people with the link";
     lobby: "Im Wartebereich", "In the lobby";
+    lobby_wait_title: "Sie warten im Wartebereich", "You are waiting in the lobby";
+    lobby_wait_text: "Ein Teilnehmer der Besprechung lässt Sie gleich ein.", "Someone in the meeting will let you in shortly.";
+    lobby_leave: "Wartebereich verlassen", "Leave the lobby";
     admit: "Zulassen", "Admit";
     deny: "Ablehnen", "Deny";
     admit_all: "Alle zulassen", "Admit all";
@@ -726,6 +729,7 @@ texts! {
     add_video: "Video hinzufügen", "Add video";
     stop_video: "Video beenden (nur Audio)", "End video (audio only)";
     invite_more: "Weitere Personen einladen", "Invite more people";
+    participant_actions: "Teilnehmeraktionen", "Participant actions";
     high_priority: "Nachricht mit hoher Priorität", "High priority message";
     insert_link: "Link einfügen", "Insert link";
     set_location: "Ort festlegen", "Set your location";
@@ -1153,6 +1157,15 @@ impl Texts {
             (Lang::De, n) => format!("{n} Teilnehmer"),
             (Lang::En, 1) => "1 participant".into(),
             (Lang::En, n) => format!("{n} participants"),
+        }
+    }
+
+    /// A group conversation's window title: "Unterhaltung (2 Teilnehmer)", as the Windows client.
+    pub fn conversation_title(&self, n: usize) -> String {
+        match (self.lang, n) {
+            (Lang::De, n) => format!("Unterhaltung ({n} Teilnehmer)"),
+            (Lang::En, 1) => "Conversation (1 Participant)".into(),
+            (Lang::En, n) => format!("Conversation ({n} Participants)"),
         }
     }
 

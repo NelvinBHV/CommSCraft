@@ -6,12 +6,12 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.3.5 |
+| Version | 1.3.6 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
 | Crates | 59 + 2 apps (`commscraft`, `commscraft-cli`) |
-| Tests | 986 |
+| Tests | 989 |
 | Parity with the Windows client | 100 % ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Sources | Microsoft Open Specifications, IETF RFCs, ITU-T Recommendations |
 | Conventions | [storytold Crafting Apps](https://github.com/storytold) |
@@ -50,7 +50,7 @@ More: [`docs/ui/README.md`](docs/ui/README.md#screenshots-of-the-build).
 | Video, screen sharing | H.264 UC calls and meeting video, viewing shared screens and RDP windows (1:1, meetings), sharing own screen or window (1:1, meetings), controlling a window shared with us and letting others control our screen or a window shared over RDP (1:1 and meetings, CLI and desktop client) |
 | Meetings | schedule, join by address or link, lobby, roster, A/V MCU (SRTP/SSRTP), whiteboards, polls, slide count and position, presenter controls |
 | Exchange | photos, unified contact store, calendar state, out-of-office note, conversation history |
-| Desktop client | window structure of the Windows client (default) or Modern layout (one window), notification area icon, command palette |
+| Desktop client | window structure of the Windows client (default) or Modern layout (one window), notification area icon, command palette; the meeting stage as a gallery of tiles (photos, names, audio state, our own tile) |
 
 ## Beyond the Windows client
 
