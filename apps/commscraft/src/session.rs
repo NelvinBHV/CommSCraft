@@ -1044,6 +1044,15 @@ impl Files {
     }
 }
 
+/// A share as video with RDP beside it, before its call: the video stream and the descriptions
+/// of both streams once ready.
+#[derive(Default)]
+struct HybridReady {
+    video_id: u32,
+    video: Option<Box<commscraft_sdp::video::VideoLocal>>,
+    data: Option<Box<commscraft_sdp::Local>>,
+}
+
 /// The video streams and RDP viewers of the calls (function 28, function 43).
 struct Videos {
     video_tx: mpsc::Sender<video_call::FromVideo>,
@@ -1055,6 +1064,12 @@ struct Videos {
     rdp_share_to: BTreeMap<u32, String>,
     rdp_share_call: BTreeMap<u32, u32>,
     share_control: BTreeMap<u32, ShareControl>,
+    /// Our screen shared as video with an RDP session beside it (the viewer may ask for
+    /// control, then the call switches to RDP): share → its video stream and what is ready of
+    /// both descriptions (until the call goes out), video stream → share, and the calls.
+    hybrid_ready: BTreeMap<u32, HybridReady>,
+    hybrid_video: BTreeMap<u32, u32>,
+    hybrid_calls: BTreeSet<u32>,
     /// The camera device (`COMMSCRAFT_CAMERA`, else the first camera); opened only once a video
     /// stream is negotiated.
     camera: String,
@@ -1120,6 +1135,9 @@ impl Videos {
             rdp_share_to: BTreeMap::new(),
             rdp_share_call: BTreeMap::new(),
             share_control: BTreeMap::new(),
+            hybrid_ready: BTreeMap::new(),
+            hybrid_video: BTreeMap::new(),
+            hybrid_calls: BTreeSet::new(),
             camera: crate::desktop::default_camera(),
             handles: BTreeMap::new(),
             of_call: BTreeMap::new(),
@@ -2020,6 +2038,7 @@ impl Session {
         }
         self.v.screen_offers.remove(&call);
         self.v.viewing.remove(&call);
+        self.v.hybrid_calls.remove(&call);
     }
 
     /// A video call goes out (or is answered) once its audio and its video stream are ready.
@@ -2192,6 +2211,15 @@ impl Session {
                     t,
                 )
             }
+            V::Ready(vid, local) if self.v.hybrid_video.contains_key(&vid) => {
+                let Some(id) = self.v.hybrid_video.remove(&vid) else {
+                    return Vec::new();
+                };
+                if let Some(r) = self.v.hybrid_ready.get_mut(&id) {
+                    r.video = Some(local);
+                }
+                self.start_hybrid(id, out)
+            }
             V::Ready(vid, local) if self.v.pending_share.contains_key(&vid) => {
                 let Some((to, conference)) = self.v.pending_share.remove(&vid) else {
                     return Vec::new();
@@ -2320,6 +2348,16 @@ impl Session {
             V::Failed(vid, why) => {
                 self.v.handles.remove(&vid);
                 self.v.ready_video.remove(&vid);
+                // The video of a share with RDP beside it failed before its call.
+                if let Some(id) = self.v.hybrid_video.remove(&vid) {
+                    self.v.hybrid_ready.remove(&id);
+                    self.v.rdp_share_to.remove(&id);
+                    if let Some(h) = self.v.rdp_shares.remove(&id) {
+                        let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+                    }
+                    out.notice(NoticeKind::Warning, format!("screen not shared: {why}"));
+                    return Vec::new();
+                }
                 // No video stream for the other side's added video: audio only.
                 if let Some(call) = self.v.pending_accept.remove(&vid) {
                     out.event(AppEvent::CallVideo {
@@ -2442,6 +2480,12 @@ impl Session {
         use rdp_share_call::FromShare as S;
         let t = now();
         match e {
+            S::Ready(id, local) if self.v.hybrid_ready.contains_key(&id) => {
+                if let Some(r) = self.v.hybrid_ready.get_mut(&id) {
+                    r.data = Some(local);
+                }
+                self.start_hybrid(id, out)
+            }
             S::Ready(id, local) => {
                 let Some(to) = self.v.rdp_share_to.remove(&id) else {
                     return Vec::new();
@@ -2523,6 +2567,13 @@ impl Session {
             }
             S::Ended(id, why) => {
                 self.v.rdp_shares.remove(&id);
+                // Before its call: the video beside it stops too.
+                if let Some(r) = self.v.hybrid_ready.remove(&id) {
+                    self.v.hybrid_video.remove(&r.video_id);
+                    if let Some(h) = self.v.handles.remove(&r.video_id) {
+                        let _ = h.tx.send(video_call::ToVideo::Stop);
+                    }
+                }
                 let pending = self.v.rdp_share_to.remove(&id).is_some();
                 match self.v.rdp_share_call.remove(&id) {
                     Some(call) => {
@@ -2541,6 +2592,69 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// A share as video with RDP beside it: the call goes out once both descriptions are ready.
+    fn start_hybrid(&mut self, id: u32, out: &Out) -> Vec<Output> {
+        let t = now();
+        let ready = self
+            .v
+            .hybrid_ready
+            .get(&id)
+            .is_some_and(|r| r.video.is_some() && r.data.is_some());
+        if !ready {
+            return Vec::new();
+        }
+        let Some(r) = self.v.hybrid_ready.remove(&id) else {
+            return Vec::new();
+        };
+        let (Some(video), Some(local), Some(to)) =
+            (r.video, r.data, self.v.rdp_share_to.remove(&id))
+        else {
+            return Vec::new();
+        };
+        let call = self.engine.next_call_id();
+        let policy = self.policy();
+        let outputs = self.engine.command(
+            C::ShareHybrid {
+                to: to.clone(),
+                local,
+                video,
+                policy,
+            },
+            t,
+        );
+        if !outputs.iter().any(|o| matches!(o, Output::Send(_))) {
+            if let Some(h) = self.v.rdp_shares.remove(&id) {
+                let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+            }
+            if let Some(h) = self.v.handles.remove(&r.video_id) {
+                let _ = h.tx.send(video_call::ToVideo::Stop);
+            }
+            out.notice(NoticeKind::Warning, "the screen cannot be shared now");
+            return outputs;
+        }
+        self.v.rdp_share_call.insert(id, call);
+        self.v.of_call.insert(call, r.video_id);
+        self.v.own_shares.insert(call);
+        self.v.hybrid_calls.insert(call);
+        self.v.share_control.insert(call, ShareControl::default());
+        self.outgoing.insert(call);
+        out.event(AppEvent::CallStarted {
+            id: call,
+            peer: to,
+            incoming: false,
+            at: t,
+        });
+        out.event(AppEvent::CallKind {
+            id: call,
+            kind: CallKind::Sharing,
+        });
+        out.event(AppEvent::ShareControl {
+            call,
+            state: Some(ShareControl::default()),
+        });
+        outputs
     }
 
     /// The RDP share of a call, if our screen is shared over RDP in it.
@@ -3409,17 +3523,40 @@ impl Session {
             }
             ToWorker::CreateStaticMeeting => self.engine.command(C::ScheduleStaticMeeting, t),
             ToWorker::ShareRdp { to, capture } => {
+                // As the Windows client shares a desktop: the screen as video, an RDP session
+                // beside it for the request for control, RDP alone once the viewer has control.
+                let (for_rdp, for_video, switch) = capture.0.split();
                 let id = self.next_id();
                 let h = rdp_share_call::spawn(
                     id,
                     self.local_ip,
                     self.engine.own_aor().to_string(),
                     to.clone(),
-                    capture.0,
+                    for_rdp,
+                    Some(switch),
                     self.v.share_tx.clone(),
                 );
                 self.v.rdp_shares.insert(id, h);
                 self.v.rdp_share_to.insert(id, to);
+                let vid = self.next_id();
+                let relay = self.engine.media_relay().and_then(calls::relay_from);
+                let vh = video_call::spawn_sharing(
+                    vid,
+                    self.local_ip,
+                    relay,
+                    None,
+                    for_video,
+                    self.v.video_tx.clone(),
+                );
+                self.v.handles.insert(vid, vh);
+                self.v.hybrid_video.insert(vid, id);
+                self.v.hybrid_ready.insert(
+                    id,
+                    HybridReady {
+                        video_id: vid,
+                        ..Default::default()
+                    },
+                );
                 Vec::new()
             }
             ToWorker::AnswerControl { call, yes } => {
@@ -5240,10 +5377,51 @@ impl Session {
                         out.event(AppEvent::CallConnected { id: call, at: t });
                     }
                 } else if let Some(h) = self.share_of_call(call) {
-                    // Our screen over RDP was answered: the viewer's session starts.
+                    // Our screen over RDP was answered: the viewer's session starts (beside the
+                    // video, the video's answer connected the call).
                     let _ = h.tx.send(rdp_share_call::ToShare::Start { rdp });
-                    out.event(AppEvent::CallConnected { id: call, at: t });
+                    if !self.v.hybrid_calls.contains(&call) {
+                        out.event(AppEvent::CallConnected { id: call, at: t });
+                    }
                 }
+            }
+            E::ScreenToRdp { call } => {
+                // The viewer has control and switched the call to RDP: the video ends, the
+                // picture goes over RDP.
+                self.v.hybrid_calls.remove(&call);
+                if let Some(h) = self
+                    .v
+                    .of_call
+                    .remove(&call)
+                    .and_then(|v| self.v.handles.remove(&v))
+                {
+                    let _ = h.tx.send(video_call::ToVideo::Stop);
+                }
+                if let Some(h) = self.share_of_call(call) {
+                    let _ = h.tx.send(rdp_share_call::ToShare::Resume);
+                }
+            }
+            E::ScreenRdpRefused { call } => {
+                // The viewer watches the video only: no control, no sharing bar.
+                self.v.hybrid_calls.remove(&call);
+                if let Some(id) = self
+                    .v
+                    .rdp_share_call
+                    .iter()
+                    .find(|(_, c)| **c == call)
+                    .map(|(id, _)| *id)
+                {
+                    self.v.rdp_share_call.remove(&id);
+                    if let Some(h) = self.v.rdp_shares.remove(&id) {
+                        let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+                    }
+                }
+                self.v.share_control.remove(&call);
+                out.event(AppEvent::ShareControl { call, state: None });
+                out.notice(
+                    NoticeKind::Info,
+                    "the viewer can only watch: it cannot ask for control",
+                );
             }
             E::CallRinging { call } => out.event(AppEvent::CallRinging { id: call }),
             E::CallAnswered {

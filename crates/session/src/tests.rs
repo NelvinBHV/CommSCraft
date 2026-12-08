@@ -5775,6 +5775,221 @@ a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na
     );
 }
 
+/// Function 43, our own share the viewer may ask to control (as the Windows client shares a
+/// desktop, observed in the lab): video and RDP in one offer; the viewer's answer starts both
+/// streams; the final offers go out one at a time with both lines; the viewer's re-INVITE with
+/// RDP alone (once it has control) is answered with our RDP line and the video rejected, and
+/// the call becomes an RDP share.
+#[test]
+fn sharing_the_own_screen_as_video_then_rdp() {
+    let (mut e, mut server, _) = signed_in();
+    let call = e.next_call_id();
+    let mut local = media_local(41000, 4);
+    if let Some(ice) = local.ice.as_mut() {
+        for c in &mut ice.candidates {
+            c.transport = commscraft_sdp::Transport::TcpPassive;
+            c.port = 41000;
+        }
+    }
+    let out = e.command(
+        Command::ShareHybrid {
+            to: "sip:bob@contoso.com".into(),
+            local: Box::new(local.clone()),
+            video: Box::new(video_local(42004, 5)),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    let invite = find(&out, "INVITE");
+    let body = String::from_utf8_lossy(&invite.body).to_string();
+    assert!(
+        body.contains("m=applicationsharing 41000 TCP/RTP/SAVP 127\r\n"),
+        "{body}"
+    );
+    assert!(body.contains("a=x-applicationsharing-contentflow:sendonly\r\n"));
+    assert!(body.contains("m=video 42004 RTP/SAVP 122 123") && body.contains("a=sendonly\r\n"));
+    assert!(!body.contains("m=audio"));
+    // The Windows viewer's answer: RDP inactive beside the video (observed in the lab).
+    let answer_sdp = "v=0\r\no=- 2 0 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+m=applicationsharing 5000 TCP/RTP/SAVP 127\r\na=ice-ufrag:cccc\r\na=ice-pwd:dddddddddddddddddddddddd\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.20 5000 typ host\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=setup:passive\r\na=connection:existing\r\na=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\na=x-applicationsharing-session-id:1\r\n\
+a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:inactive\r\n\
+m=video 51632 RTP/SAVP 122 123\r\na=x-ssrc-range:5000-5099\r\na=rtcp-fb:* x-message app send:src,x-pli recv:src,x-pli\r\na=rtcp-rsize\r\na=label:applicationsharing-video\r\n\
+a=ice-ufrag:eeee\r\na=ice-pwd:ffffffffffffffffffffffff\r\na=candidate:1 1 UDP 2130706431 192.0.2.20 51632 typ host\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=rtcp:51633\r\na=recvonly\r\na=rtpmap:122 X-H264UC/90000\r\na=fmtp:122 packetization-mode=1;mst-mode=NI-TC\r\na=rtpmap:123 x-ulpfecuc/90000\r\n";
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &invite,
+            200,
+            Some("application/sdp"),
+            answer_sdp,
+            &[],
+        ),
+        NOW,
+    );
+    assert!(sends(&out).iter().any(|m| m.method() == Some("ACK")));
+    let ev = events(&out);
+    assert!(ev
+        .iter()
+        .any(|x| matches!(x, Event::CallVideo { call: c, .. } if *c == call)));
+    assert!(ev.iter().any(|x| matches!(x,
+        Event::ScreenRdp { call: c, rdp, controlling: true } if *c == call && rdp.remote_rtp.1 == 5000)));
+
+    // The data stream's final offer: one re-INVITE with both lines …
+    let mut fin = local.clone();
+    fin.remote_candidates = vec![(1, "192.0.2.20:5000".parse().unwrap())];
+    let out = e.command(
+        Command::UpdateCall {
+            call,
+            local: Box::new(fin),
+        },
+        NOW,
+    );
+    let reinvite = find(&out, "INVITE");
+    let body = String::from_utf8_lossy(&reinvite.body).to_string();
+    assert!(
+        body.contains("a=remote-candidates:1 192.0.2.20 5000") && body.contains("m=video 42004"),
+        "{body}"
+    );
+    // … and the video's final offer waits until it is answered.
+    let out = e.command(
+        Command::SetCallVideo {
+            call,
+            video: Box::new(video_local(42006, 5)),
+        },
+        NOW,
+    );
+    assert!(sends(&out).iter().all(|m| m.method() != Some("INVITE")));
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &reinvite,
+            200,
+            Some("application/sdp"),
+            answer_sdp,
+            &[],
+        ),
+        NOW,
+    );
+    let next = find(&out, "INVITE");
+    let body = String::from_utf8_lossy(&next.body).to_string();
+    assert!(
+        body.contains("m=video 42006") && body.contains("a=remote-candidates:1 192.0.2.20 5000"),
+        "{body}"
+    );
+    let _ = e.on_message(
+        &answer(
+            &mut server,
+            &next,
+            200,
+            Some("application/sdp"),
+            answer_sdp,
+            &[],
+        ),
+        NOW,
+    );
+
+    // The viewer has control: its re-INVITE with RDP alone.
+    let switch = "v=0\r\no=- 2 3 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+m=applicationsharing 5000 TCP/RTP/SAVP 127\r\na=ice-ufrag:cccc\r\na=ice-pwd:dddddddddddddddddddddddd\r\n\
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.20 5000 typ host\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=remote-candidates:1 192.0.2.30 41000 2 192.0.2.30 41000\r\na=setup:passive\r\na=connection:existing\r\n\
+a=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\na=x-applicationsharing-session-id:1\r\n\
+a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n\
+m=video 0 RTP/SAVP 122\r\n";
+    let re = peer_request(
+        &mut server,
+        &invite,
+        "INVITE",
+        2,
+        Some("application/sdp"),
+        switch,
+        &[],
+    );
+    let out = e.on_message(&re, NOW);
+    let ok = sends(&out)
+        .into_iter()
+        .find(|m| m.status_code() == Some(200))
+        .expect("200 to the switch");
+    let body = String::from_utf8_lossy(&ok.body).to_string();
+    assert!(
+        body.contains("a=x-applicationsharing-role:sharer\r\n"),
+        "{body}"
+    );
+    assert!(body.contains("a=x-applicationsharing-contentflow:sendonly\r\n"));
+    assert!(
+        body.contains("a=connection:existing\r\n") && body.contains("m=video 0 "),
+        "{body}"
+    );
+    assert!(events(&out)
+        .iter()
+        .any(|x| matches!(x, Event::ScreenToRdp { call: c } if *c == call)));
+    // From now on an RDP share: a later update has no video line.
+    let mut fin = local;
+    fin.remote_candidates = vec![(1, "192.0.2.20:5000".parse().unwrap())];
+    let out = e.command(
+        Command::UpdateCall {
+            call,
+            local: Box::new(fin),
+        },
+        NOW,
+    );
+    let body = String::from_utf8_lossy(&find(&out, "INVITE").body).to_string();
+    assert!(
+        body.contains("role:sharer") && !body.contains("m=video"),
+        "{body}"
+    );
+}
+
+/// A viewer that takes only the video of our share (CommSCraft's viewer rejects RDP): no control,
+/// reported once.
+#[test]
+fn a_viewer_without_rdp_watches_the_video() {
+    let (mut e, mut server, _) = signed_in();
+    let call = e.next_call_id();
+    let out = e.command(
+        Command::ShareHybrid {
+            to: "sip:bob@contoso.com".into(),
+            local: Box::new(media_local(41000, 4)),
+            video: Box::new(video_local(42004, 5)),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    let invite = find(&out, "INVITE");
+    let answer_sdp = "v=0\r\no=- 2 0 IN IP4 192.0.2.20\r\ns=session\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\n\
+m=applicationsharing 0 TCP/RTP/SAVP 127\r\n\
+m=video 51632 RTP/SAVP 122 123\r\na=x-ssrc-range:5000-5099\r\na=rtcp-fb:* x-message app send:src,x-pli recv:src,x-pli\r\na=rtcp-rsize\r\na=label:applicationsharing-video\r\n\
+a=ice-ufrag:eeee\r\na=ice-pwd:ffffffffffffffffffffffff\r\na=candidate:1 1 UDP 2130706431 192.0.2.20 51632 typ host\r\n\
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=rtcp:51633\r\na=recvonly\r\na=rtpmap:122 X-H264UC/90000\r\na=fmtp:122 packetization-mode=1;mst-mode=NI-TC\r\na=rtpmap:123 x-ulpfecuc/90000\r\n";
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &invite,
+            200,
+            Some("application/sdp"),
+            answer_sdp,
+            &[],
+        ),
+        NOW,
+    );
+    let ev = events(&out);
+    assert!(ev
+        .iter()
+        .any(|x| matches!(x, Event::CallVideo { call: c, .. } if *c == call)));
+    assert!(ev
+        .iter()
+        .any(|x| matches!(x, Event::ScreenRdpRefused { call: c } if *c == call)));
+    assert!(!ev.iter().any(|x| matches!(x, Event::ScreenRdp { .. })));
+    assert!(!ev.iter().any(|x| matches!(x, Event::CallEnded { .. })));
+}
+
 /// An answer in the sharer role to our RDP share is refused and the call ends.
 #[test]
 fn an_rdp_share_answered_by_a_sharer_is_refused() {

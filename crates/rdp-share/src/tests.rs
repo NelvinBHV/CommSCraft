@@ -368,3 +368,63 @@ fn participant_entries_and_answers_follow_the_windows_sharer() {
     assert!(contains(&all, &[1, 0, 0, 0, 1, 0, 0, 0, 0x09, 0x00]));
     assert!(!s.has_control());
 }
+
+#[test]
+fn a_paused_stream_is_announced_on_joining_and_resumed_with_the_whole_screen() {
+    // Paused before the viewer joins (the screen goes beside as video): nothing goes out yet.
+    let mut s = sharer();
+    assert!(s.set_paused(true).unwrap().is_empty());
+    let (v, first) = viewer();
+    let mut p = Pair {
+        s,
+        v,
+        to_sharer: first,
+        to_viewer: Vec::new(),
+        sharer_events: Vec::new(),
+        viewer_events: Vec::new(),
+    };
+    // The joining entries carry the Graphics Stream-Paused PDU (type 0x000A, length 4).
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        if p.to_sharer.is_empty() && p.to_viewer.is_empty() {
+            break;
+        }
+        let bytes = std::mem::take(&mut p.to_sharer);
+        for e in p.s.on_bytes(&bytes).unwrap() {
+            if let Event::Send(b) = e {
+                seen.extend_from_slice(&b);
+                p.to_viewer.extend(b);
+            }
+        }
+        let bytes = std::mem::take(&mut p.to_viewer);
+        for e in p.v.on_bytes(&bytes).unwrap() {
+            if let ViewerEvent::Send(b) = e {
+                p.to_sharer.extend(b);
+            }
+        }
+    }
+    assert!(p.s.active());
+    assert!(contains(&seen, &[0x0A, 0x00, 0x04, 0x00]));
+    // Pausing again changes nothing.
+    assert!(p.s.set_paused(true).unwrap().is_empty());
+
+    // The first frame goes out, then the same picture is nothing new …
+    let shot = picture(0);
+    let first =
+        p.s.frame(&shot, W, H, usize::from(W) * 4, Format::Bgrx)
+            .unwrap();
+    p.deliver(first);
+    assert!(p
+        .s
+        .frame(&shot, W, H, usize::from(W) * 4, Format::Bgrx)
+        .unwrap()
+        .is_empty());
+    // … until the stream resumes (type 0x000B): then the whole screen goes out again.
+    let resumed = p.s.set_paused(false).unwrap().concat();
+    assert!(contains(&resumed, &[0x0B, 0x00, 0x04, 0x00]));
+    assert!(!p
+        .s
+        .frame(&shot, W, H, usize::from(W) * 4, Format::Bgrx)
+        .unwrap()
+        .is_empty());
+}

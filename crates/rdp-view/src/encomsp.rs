@@ -6,7 +6,8 @@
 //! (§2.2.4.4, p. 20) and the graphics stream pause and resume (§2.2.5); the application and
 //! window lists (§2.2.3) are skipped by their length. Encoded is the Change Participant Control
 //! Level PDU (§2.2.4.3, p. 19). For the sharing manager's side (our own share, crate
-//! `rdp-share`) the request is decoded too, and Participant-Created and the response encoded.
+//! `rdp-share`) the request is decoded too, and Participant-Created, the response and the
+//! graphics stream pause and resume encoded.
 //!
 //! Security by design: every PDU is checked against its header length (§3.1.5.1) and against
 //! the channel payload; a name holds at most 1 024 characters (§2.2.2, p. 12); a PDU too short
@@ -184,6 +185,20 @@ pub fn participant_created(id: u32, group: u32, flags: u16, name: &str) -> Vec<u
     for u in units {
         b.extend_from_slice(&u.to_le_bytes());
     }
+    b
+}
+
+/// The Graphics Stream-Paused or -Resumed PDU of the sharing manager: the common header alone
+/// ([MS-RDPEMC] v20240423 §2.2.5.1, §2.2.5.2, p. 20).
+pub fn graphics_stream(paused: bool) -> Vec<u8> {
+    let kind = if paused {
+        GRAPHICS_STREAM_PAUSED
+    } else {
+        GRAPHICS_STREAM_RESUMED
+    };
+    let mut b = Vec::with_capacity(HEADER);
+    b.extend_from_slice(&kind.to_le_bytes());
+    b.extend_from_slice(&4u16.to_le_bytes());
     b
 }
 

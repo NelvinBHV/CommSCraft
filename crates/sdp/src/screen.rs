@@ -365,6 +365,15 @@ pub fn rdp_sharer_offer(local: &Local, policy: Encryption) -> Result<String, Err
 }
 
 fn rdp_offer(local: &Local, policy: Encryption, sharer: bool) -> Result<String, Error> {
+    let (one, section) = rdp_section(local, policy, sharer)?;
+    let mut out = header(&one);
+    out.push_str(&section);
+    Ok(out)
+}
+
+/// The `m=applicationsharing` section of our RDP offer and the description it was made of
+/// (component 1 only, the passive candidate first).
+fn rdp_section(local: &Local, policy: Encryption, sharer: bool) -> Result<(Local, String), Error> {
     let encrypted = policy != Encryption::Off && local.key.is_some();
     if policy == Encryption::Required && !encrypted {
         return Err(Error::Unencrypted);
@@ -386,8 +395,7 @@ fn rdp_offer(local: &Local, policy: Encryption, sharer: bool) -> Result<String, 
         .as_ref()
         .and_then(|i| i.candidates.first())
         .map_or(one.rtp_port, |c| c.port);
-    let mut out = header(&one);
-    out.push_str(&format!("m=applicationsharing {port} {proto} 127\r\n"));
+    let mut out = format!("m=applicationsharing {port} {proto} 127\r\n");
     transport_attributes(&one, &mut out);
     if encrypted {
         if let Some(k) = &one.key {
@@ -406,7 +414,149 @@ fn rdp_offer(local: &Local, policy: Encryption, sharer: bool) -> Result<String, 
     } else {
         "a=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n"
     });
+    Ok((one, out))
+}
+
+/// Our offer as sharer of the own screen when the viewer may ask for control, 1:1 (function 43):
+/// as the Windows client offers a shared desktop (observed in the lab) – the RDP line of
+/// [`rdp_sharer_offer`] (our data stream: ICE-TCP, key, sharer role, content flow sendonly) and
+/// the screen video line of [`sharer_offer`] in one description. The Windows viewer takes both:
+/// the RDP line with content flow inactive – the RDP session runs, without a picture, and
+/// carries the request for control – and the picture as video; once control is given it
+/// re-invites with RDP alone ([`switch_answer`]). A viewer that rejects the RDP line (port 0)
+/// just watches the video. `local` is the data stream's description, `video` the screen video's.
+pub fn hybrid_sharer_offer(
+    local: &Local,
+    video: &VideoLocal,
+    policy: Encryption,
+) -> Result<String, Error> {
+    let (one, rdp) = rdp_section(local, policy, true)?;
+    let proto = match policy {
+        Encryption::Required => "RTP/SAVP",
+        _ => "RTP/AVP",
+    };
+    let mut v = video.clone();
+    v.media.direction = Direction::SendOnly;
+    if policy == Encryption::Off {
+        v.media.key = None;
+    }
+    let mut out = header(&one);
+    out.push_str(&format!(
+        "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"
+    ));
+    out.push_str(&format!(
+        "a=x-mediasettings:{SCREEN_VIDEO_LABEL}=required\r\n"
+    ));
+    out.push_str(&rdp);
+    let mut section = super::video::labelled_video_section(
+        &v,
+        proto,
+        super::video::H264UC_PT,
+        Some(super::video::ULPFEC_PT),
+        SCREEN_VIDEO_LABEL,
+    )?;
+    // The video stream has sockets of its own; another address gets its own connection line.
+    if v.media.address != one.address {
+        let (fam, addr) = match v.media.address {
+            std::net::IpAddr::V4(a) => ("IP4", a.to_string()),
+            std::net::IpAddr::V6(a) => ("IP6", a.to_string()),
+        };
+        if let Some(end) = section.find("\r\n") {
+            section.insert_str(end + 2, &format!("c=IN {fam} {addr}\r\n"));
+        }
+    }
+    out.push_str(&section);
     Ok(out)
+}
+
+/// Whether the viewer's re-offer asks to switch our video-based share to RDP (observed in the
+/// lab: once the sharer gives control, the Windows viewer re-invites with the RDP line in the
+/// viewer role, content flow recvonly, and the screen video line rejected with port 0).
+pub fn offers_switch_to_rdp(offer: &[u8]) -> bool {
+    parse(offer).ok().is_some_and(|s| {
+        let rdp = s.media.iter().any(|m| {
+            m.kind == "applicationsharing"
+                && m.port != 0
+                && m.attr("x-applicationsharing-role").map(str::trim) == Some("viewer")
+                && m.attr("x-applicationsharing-contentflow").map(str::trim) == Some("recvonly")
+        });
+        rdp && screen_line(&s).is_none()
+    })
+}
+
+/// Our answer as sharer to the viewer's switch ([`offers_switch_to_rdp`]), as the Windows sharer
+/// answers it (observed in the lab): the RDP line of our data stream with the path ICE chose –
+/// our selected candidate, the viewer's as remote candidate, `a=connection:existing` –, the
+/// sharer role and content flow sendonly; every other line rejected with port 0. The viewer's
+/// key must be the one it gave at the start (SD-13); `remote_key` is checked by the caller.
+pub fn switch_answer(
+    offer: &[u8],
+    local: &Local,
+    policy: Encryption,
+) -> Result<(String, NegotiatedRdp), Error> {
+    let s = parse(offer)?;
+    let index = s
+        .media
+        .iter()
+        .position(|m| m.kind == "applicationsharing" && m.port != 0)
+        .ok_or(Error::Syntax("no RDP line"))?;
+    let m = s.media.get(index).ok_or(Error::Syntax("no RDP line"))?;
+    if !m.formats.contains(&127) {
+        return Err(Error::Syntax("no x-data payload type"));
+    }
+    let remote_key = keys_of(m).into_iter().next();
+    if policy == Encryption::Required && remote_key.is_none() {
+        return Err(Error::Unencrypted);
+    }
+    if let (Some(mine), Some(theirs)) = (&local.key, &remote_key) {
+        if mine.key == theirs.key {
+            return Err(Error::Crypto("peer reused our key"));
+        }
+    }
+    let (rtp, _) = endpoints(&s, m)?;
+    let (one, mut section) = rdp_section(local, policy, true)?;
+    // The viewer's candidate as remote candidate when ICE gave us none yet.
+    if one.remote_candidates.is_empty() {
+        if let Some(c) = ice_of(m).and_then(|i| i.candidates.into_iter().find(|c| c.component == 1))
+        {
+            let mut with = one.clone();
+            let a = std::net::SocketAddr::new(c.address, c.port);
+            with.remote_candidates = vec![(1, a), (2, a)];
+            section = rdp_section(&with, policy, true)?.1;
+        }
+    }
+    let mut out = header(&one);
+    out.push_str(&format!(
+        "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"
+    ));
+    for (i, line) in s.media.iter().enumerate() {
+        if i == index {
+            out.push_str(&section);
+        } else {
+            let fmts: Vec<String> = line.formats.iter().map(u8::to_string).collect();
+            let fmts = if fmts.is_empty() {
+                "0".to_string()
+            } else {
+                fmts.join(" ")
+            };
+            out.push_str(&format!("m={} 0 {} {fmts}\r\n", line.kind, line.proto));
+        }
+    }
+    let session_id = m
+        .attr("x-applicationsharing-session-id")
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(str::to_string);
+    Ok((
+        out,
+        NegotiatedRdp {
+            remote_key,
+            remote_ice: ice_of(m),
+            remote_rtp: rtp,
+            session_id,
+            abs_send_time: abs_send_time_of(m).map(|(id, _)| id),
+        },
+    ))
 }
 
 /// The MCU's answer to [`rdp_viewer_offer`]: its active `m=applicationsharing` line (the reverse

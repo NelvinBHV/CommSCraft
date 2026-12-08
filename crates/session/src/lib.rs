@@ -444,6 +444,17 @@ pub enum Command {
         local: Box<sdp::Local>,
         policy: sdp::Encryption,
     },
+    /// Function 43: share the own screen so the viewer may ask for control, as the Windows client
+    /// shares a desktop: the screen as video (`video`) and an RDP session (`local`, the data
+    /// stream's description) in one call. The call gets the next call ID; the answer comes as
+    /// [`Event::CallVideo`] and – when the viewer takes RDP too – [`Event::ScreenRdp`]; once the
+    /// viewer has control it switches the call to RDP ([`Event::ScreenToRdp`]).
+    ShareHybrid {
+        to: String,
+        local: Box<sdp::Local>,
+        video: Box<sdp::video::VideoLocal>,
+        policy: sdp::Encryption,
+    },
     /// Function 43: view a shared screen (video-based screen sharing, receive only).
     AcceptScreenShare {
         call: CallId,
@@ -689,6 +700,15 @@ pub enum Event {
         rdp: Box<sdp::screen::NegotiatedRdp>,
         controlling: bool,
     },
+    /// Our video-based share became RDP (function 43): the viewer got control and re-invited
+    /// with RDP alone – stop the screen video, show the screen over RDP.
+    ScreenToRdp {
+        call: CallId,
+    },
+    /// The viewer of our share took the video but not RDP: it cannot ask for control.
+    ScreenRdpRefused {
+        call: CallId,
+    },
     /// The call is established; the adapter starts ICE and media with these parameters.
     CallAnswered {
         call: CallId,
@@ -924,6 +944,9 @@ pub struct Engine<R: Random> {
     /// Incoming calls answered early in a reliable 183 (SD-51), until accepted or ended.
     early_answers: std::collections::BTreeMap<CallId, call::EarlyAnswer>,
     rdp_calls: std::collections::BTreeSet<CallId>,
+    /// Function 43: our shares offered as video and RDP (in `screen_calls` and `share_calls`
+    /// until the switch to RDP), with their re-INVITE in flight.
+    hybrid_calls: std::collections::BTreeMap<CallId, call::Hybrid>,
     /// File transfer calls (sent or received) and their file.
     file_calls: std::collections::BTreeMap<CallId, file::FileCall>,
     /// The routing rules the user published last.
@@ -1062,6 +1085,7 @@ impl<R: Random> Engine<R> {
             share_calls: std::collections::BTreeSet::new(),
             early_answers: std::collections::BTreeMap::new(),
             rdp_calls: std::collections::BTreeSet::new(),
+            hybrid_calls: std::collections::BTreeMap::new(),
             file_calls: std::collections::BTreeMap::new(),
             routing_rules: pres::Forwarding::default(),
             routing_known: false,
@@ -2706,6 +2730,14 @@ impl<R: Random> Engine<R> {
             Command::ShareRdp { to, local, policy } => {
                 let _ = self.share_rdp(&to, *local, policy, now, &mut out);
             }
+            Command::ShareHybrid {
+                to,
+                local,
+                video,
+                policy,
+            } => {
+                let _ = self.share_hybrid(&to, *local, *video, policy, now, &mut out);
+            }
             Command::Call { to, local, policy } => {
                 self.start_call(&to, *local, policy, now, &mut out)
             }
@@ -3513,9 +3545,14 @@ impl<R: Random> Engine<R> {
                 self.on_call_failed(id, code, out)
             }
             Purpose::Refer(id) => self.on_refer_answered(id, code, now, out),
-            Purpose::CallReinvite(id) => out.push(Output::Event(Event::Notice(format!(
-                "call {id}: update refused ({code})"
-            )))),
+            Purpose::CallReinvite(id) => {
+                if let Some(h) = self.hybrid_calls.get_mut(&id) {
+                    h.busy = false;
+                }
+                out.push(Output::Event(Event::Notice(format!(
+                    "call {id}: update refused ({code})"
+                ))))
+            }
             Purpose::C3p(id) => out.push(Output::Event(Event::Notice(format!(
                 "[{id}] conference command failed ({code})"
             )))),

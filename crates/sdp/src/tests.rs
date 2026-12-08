@@ -960,6 +960,82 @@ a=x-applicationsharing-session-id:1\r\na=x-applicationsharing-role:viewer\r\na=x
     );
 }
 
+/// Function 43, our own share the viewer may control: RDP and screen video in one offer, as the
+/// Windows sharer offers a desktop (observed in the lab); the viewer's later re-offer with RDP alone
+/// is the switch, answered with our RDP line on the chosen path and the video rejected.
+#[test]
+fn hybrid_share_offer_and_the_switch_to_rdp() {
+    let mut data = local();
+    data.key = Some(Key::new(2, [6; 30]));
+    if let Some(ice) = data.ice.as_mut() {
+        let mut passive = ice.candidates[0].clone();
+        passive.transport = Transport::TcpPassive;
+        passive.port = 41000;
+        ice.candidates = vec![passive];
+    }
+    let mut video = video_local();
+    video.media.key = Some(Key::new(1, [7; 30]));
+    let o = screen::hybrid_sharer_offer(&data, &video, Encryption::Required).unwrap();
+    let s = parse(o.as_bytes()).unwrap();
+    assert_eq!(s.media.len(), 2, "{o}");
+    let rdp = &s.media[0];
+    assert_eq!((rdp.kind.as_str(), rdp.port), ("applicationsharing", 41000));
+    assert_eq!(rdp.attr("x-applicationsharing-role"), Some("sharer"));
+    assert_eq!(
+        rdp.attr("x-applicationsharing-contentflow"),
+        Some("sendonly")
+    );
+    let v = &s.media[1];
+    assert_eq!(v.kind, "video");
+    assert_eq!(v.attr("label"), Some(screen::SCREEN_VIDEO_LABEL));
+    assert!(o.contains("a=sendonly\r\n"));
+    assert!(o.contains("a=x-mediasettings:applicationsharing-video=required\r\n"));
+    // The viewer takes it like a video share.
+    assert!(screen::offered(o.as_bytes()) && screen::offered_rdp_sharer(o.as_bytes()));
+    // Not under "required" without a data key.
+    let mut plain = data.clone();
+    plain.key = None;
+    assert!(screen::hybrid_sharer_offer(&plain, &video, Encryption::Required).is_err());
+
+    // The Windows viewer's re-offer once it has control (observed in the lab).
+    let switch = "v=0\r\no=- 0 3 IN IP4 192.0.2.40\r\ns=session\r\nc=IN IP4 192.0.2.40\r\nb=CT:99980\r\nt=0 0\r\n\
+a=x-mediabw:applicationsharing-video send=12000;recv=12000\r\n\
+m=applicationsharing 6000 TCP/RTP/SAVP 127\r\na=ice-ufrag:aaaa\r\na=ice-pwd:bbbbbbbbbbbbbbbbbbbbbbbb\r\n\
+a=candidate:3 1 TCP-PASS 174455807 192.0.2.40 6000 typ relay raddr 192.0.2.41 rport 4326\r\n\
+a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n\
+a=remote-candidates:1 192.0.2.30 41000 2 192.0.2.30 41000\r\na=setup:passive\r\na=connection:existing\r\n\
+a=rtpmap:127 x-data/90000\r\na=rtcp-mux\r\n\
+a=extmap:1 http:\\\\www.webrtc.org\\experiments\\rtp-hdrext\\abs-send-time\r\n\
+a=x-applicationsharing-session-id:1\r\na=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:recvonly\r\n\
+m=video 0 RTP/SAVP 122\r\n";
+    assert!(screen::offers_switch_to_rdp(switch.as_bytes()));
+    // The first answer (RDP inactive, video taken) and our own offer are no switch.
+    assert!(!screen::offers_switch_to_rdp(o.as_bytes()));
+    let inactive = switch.replace("contentflow:recvonly", "contentflow:inactive");
+    assert!(!screen::offers_switch_to_rdp(inactive.as_bytes()));
+
+    let (body, n) = screen::switch_answer(switch.as_bytes(), &data, Encryption::Required).unwrap();
+    let a = parse(body.as_bytes()).unwrap();
+    assert_eq!(a.media.len(), 2, "{body}");
+    assert_eq!(a.media[0].port, 41000);
+    assert_eq!(a.media[0].attr("x-applicationsharing-role"), Some("sharer"));
+    assert_eq!(
+        a.media[0].attr("x-applicationsharing-contentflow"),
+        Some("sendonly")
+    );
+    assert!(body.contains("a=connection:existing\r\n"), "{body}");
+    assert!(
+        body.contains("a=remote-candidates:1 192.0.2.40 6000 2 192.0.2.40 6000\r\n"),
+        "{body}"
+    );
+    assert_eq!((a.media[1].kind.as_str(), a.media[1].port), ("video", 0));
+    assert_eq!(n.remote_key.map(|k| k.tag), Some(2));
+    assert_eq!(n.abs_send_time, Some(1));
+    // Without the viewer's key under "required": refused.
+    let unkeyed = switch.replace("a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1\r\n", "");
+    assert!(screen::switch_answer(unkeyed.as_bytes(), &data, Encryption::Required).is_err());
+}
+
 /// [MS-RTPRADEX] §3.1/SD-23: "RED" is case-sensitive, the binding symmetric, dynamic only.
 #[test]
 fn redundant_audio_negotiation() {
