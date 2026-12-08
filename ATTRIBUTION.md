@@ -1,6 +1,6 @@
 # Attribution and provenance of assets
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-11-30 · **Change:** minor (person segmentation model)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (eframe's default icon in vendor/eframe)
 
 Every non-code asset of CommSCraft – images, icons, sounds, fonts – has a row here, added in the
 same commit as the asset (rule in `AGENTS.md` / `CLAUDE.md`). No asset is taken from Microsoft
@@ -33,6 +33,7 @@ UI Selection Stinger) were superseded by the owner's own sound pack and are not 
 | `docs/ui/screenshots/windows.png` | `d55771270eeafd66ee764f219a4868f3c24213e5de2a27558d7be16d6ef7da85` | Screenshot of the CommSCraft desktop client's own build (`commscraft --demo … --screenshot`), synthetic demo data only; own drawn line icons only | `MIT OR Apache-2.0` |
 | `assets/icons/lucide-subset.ttf` | `2d15f7b5832abaa9ec8fb9c10b1364d1e5c5a15a79bae23b05192e685afbfe41` | Lucide icon font, npm package `lucide-static` 1.70.0 (`font/lucide.ttf`, integrity `sha512-A9UgY98g94IuHQY7rl7/AFwHX7T1qNpzryim+Kw5CGhdV2STobtBY+ib/Z44ohyqXEJB88gvXFAeJ87uOOHKLw==`), cut to the 44 glyphs listed in `assets/icons/README.md` with fontTools 4.67.0 (`pyftsubset --no-hinting --desubroutinize`) | ISC (`assets/icons/LUCIDE-LICENSE.txt`; parts derived from Feather, MIT, same file) |
 | `assets/icons/LUCIDE-LICENSE.txt` | `b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57` | `LICENSE` of `lucide-static` 1.70.0 | ISC / MIT |
+| `vendor/eframe/data/icon.png` | `9e076c34e32a0b0ef35c62ebf6be8b5594a4601e7bcd478b681e9eff1f327973` | eframe's default window icon, part of the published eframe 0.37.0 crate (egui project) carried in `vendor/eframe`; compiled in as eframe's fallback, CommSCraft sets its own icon | MIT or Apache-2.0 (`vendor/eframe/LICENSE-MIT`, `LICENSE-APACHE`) |
 
 ## Fonts
 
