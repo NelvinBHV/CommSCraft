@@ -1,6 +1,6 @@
 # CommSCraft parity with the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (row 43: the switch from video sharing to RDP)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (row 43 done; a leftover of the removed test status removed from the totals)
 
 The assessment of how close CommSCraft is to the Skype for Business desktop client for Windows.
 [`ROADMAP.md`](./ROADMAP.md) summarizes it; [`gaps.md`](gaps.md) itemizes the shortfalls.
@@ -78,6 +78,6 @@ Evidence status comes from the protocol analysis ([`protocol/function-matrix.md`
 | 51 | Audio codec SILK | MS-SDPEXT, draft-vos-silk-02 | T | deferred until the owner's legal clearance (calls use G.722 and G.711) |
 | 52 | File transfer 1:1 | none public | N | done (sending and receiving a file in a call of its own: the INVITE with the SDP and the file description (`application/ms-filetransfer+xml`, publishFile) in a multipart body, the data stream `m=data` over ICE-TCP with SRTP, the final offer, then downloadFile, progress, cancel and the answers as INFO; the file in the data stream in framed blocks (start, data, end); the control messages and the framing observed in the lab and confirmed by a secondary source – no public specification: `ft`, `sdp::file`, `session`, `client::file_call`, CLI `/sendfile`, `/acceptfile`, `/declinefile`); desktop client: the paper clip and Present → send a file in a 1:1 conversation, an offered file accepted or declined, progress, cancel and the result in the conversation, saved under a new name in the download folder, never overwriting, both ways with the Windows client |
 
-**Totals (2026-12-08, measured from this table):** evidence B 24 · B\* 17 · T 9 · N 2 · implemented: **43** as a whole, **0** in parts, **0** not started, 9 not planned/not a goal/deferred (telephony is no goal: functions 33, 37, 38, 39, 47). Feature parity with the Windows client (`scripts/parity.py`): **100 %** ([`releases.md`](releases.md)). Nothing is `verified-interoperable` in this document; interop runs belong to the owner ([`interop-tests.md`](interop-tests.md)). · **40** of them also
+**Totals (2026-12-08, measured from this table):** evidence B 24 · B\* 17 · T 9 · N 2 · implemented: **43** as a whole, **0** in parts, **0** not started, 9 not planned/not a goal/deferred (telephony is no goal: functions 33, 37, 38, 39, 47). Feature parity with the Windows client (`scripts/parity.py`): **100 %** ([`releases.md`](releases.md)). Nothing is `verified-interoperable` in this document; interop runs belong to the owner ([`interop-tests.md`](interop-tests.md)).
 
 The functions are reachable through the command-line tool `commscraft-cli`. The desktop client `commscraft` (egui) offers so far sign-in, contacts and presence, chat 1:1 and in groups, audio calls and meetings (in their main flows); the other functions are gated there with a reason ([`ui/README.md`](ui/README.md)). The rows above count the code, not the interface.

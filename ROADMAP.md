@@ -2,7 +2,7 @@
 
 **Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (control of a shared window)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (status lines checked against the code)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -33,8 +33,9 @@ transfer can come later from interop captures.
 
 ## What comes next
 
-1. **M3 – audio 1:1** (built): the owner's first calls (IT-23 … IT-29); remaining optional
-   parts in [`docs/gaps.md`](docs/gaps.md).
+1. **M3 – audio 1:1** (built, nothing missing before the gate – early answer as the callee, the
+   TCP-only mode, own music on hold and bandwidth management of video exist): the owner's first
+   calls (IT-23 … IT-29).
 2. **M4 – conferences and telephony** (closed 2026-11-01): meetings (scheduling, options, lobby, audio, presenter commands, announcements), transfer, forwarding, team/delegate ringing, delegates, QoE (PSTN calling, phone dial-out, call park and E911 were removed on 2026-11-29: telephony with phone numbers is no goal); optional remainders in [`docs/gaps.md`](docs/gaps.md).
 3. **M5 – video** (closed 2026-11-09): 1:1 and meeting video with H.264 UC, simulcast, FEC, rate adaptation, picture control, bandwidth management, GPU encoding and decoding, the received video in a sandboxed process; optional remainders in [`docs/gaps.md`](docs/gaps.md).
 4. **M6 – viewing shared screens** (closed 2026-11-16): screens shared by video and windows shared over RDP, 1:1, in meetings and in our own ad-hoc conferences; sharing one's own screen comes later.
@@ -52,6 +53,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-08 | Status lines checked against the code: M3 is built with nothing missing before its gate (early answer as the callee, the TCP-only mode, own music on hold and bandwidth management of video exist); the alpha gate's six workflows all exist, also watching a shared screen; the current focus is the visual parity of the desktop client; drawing on slides is listed as missing in the desktop client; a leftover of the removed test status taken out of the parity totals |
 | 2026-12-08 | Control of a shared window (version 1.3.5): a single window may be shared with control, 1:1 and in meetings – CLI `/sharerdp` (the desktop's dialog lists screens and windows), desktop client *Share a window – control possible*. A window's frames come with alpha (GNOME) and are taken as their colour planes; a frame of another size than the session's screen is placed at its top left and the viewer's points are kept inside it. The viewer's wheel now turns where the pointer is: the application sharing MCU sends wheel events at 0, 0, which moved the pointer to the corner. Function 43 is done as a whole |
 | 2026-12-08 | Control in meetings (version 1.3.4): our own screen shared over RDP to a meeting's application sharing MCU, so attendees may ask for and get control – CLI `/sharerdp N`, desktop client *Share my screen – control possible* in a meeting. The MCU takes bitmap updates only without the compression header (NO_BITMAP_COMPRESSION_HDR) and a larger screen only when the desktop is announced as resizable; the sharer lists the attendees the MCU names back with the MCU's own entry, sends each control level also as Change Participant Control Level to the MCU and echoes the MCU's request tag in its answer, as the Windows sharer does. Asking for control of a screen shared in a meeting works too; a response to giving control back is no longer reported as a refusal |
 | 2026-12-08 | The switch from video sharing to RDP (version 1.3.3): *Share my screen – control possible* in the desktop client now shares as the Windows client does – the offer carries the RDP line beside the labelled video line, the viewer watches the video while the RDP session waits beside it with the graphics stream paused ([MS-RDPEMC] §2.2.5); when the user grants control, the viewer asks for RDP alone by re-INVITE, CommSCraft answers it, stops the video and resumes the graphics stream with the whole screen. Giving control back keeps the share on RDP, as with the Windows client; a viewer without RDP keeps watching the video. One capture feeds both halves (`screen-capture`). Still missing: control in meetings. |
