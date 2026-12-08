@@ -184,6 +184,7 @@ fn run(
     let mut sharer = match rs::Sharer::new(rs::Config {
         width,
         height,
+        meeting: viewer_uri.contains(";opaque=app:conf:"),
         viewer_uri,
     }) {
         Ok(s) => s,

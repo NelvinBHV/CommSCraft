@@ -970,6 +970,52 @@ impl<R: Random> Engine<R> {
         }
     }
 
+    /// `ShareConferenceRdp` (function 43): share our screen in the conference over RDP, so
+    /// attendees may ask for control – the INVITE to its application sharing MCU (CS-01, dial-in
+    /// only) with our RDP sharer offer (`sdp::screen::rdp_sharer_offer`: sharer role, content flow
+    /// `sendonly`, CS-02), as the Windows client shares a window in a meeting (observed in the
+    /// lab). The MCU answers in the viewer role; the final offer follows ICE, our active TCP
+    /// candidate towards its passive one (observed in the lab). A sharer before us gets a BYE
+    /// from the MCU (CS-07).
+    pub(crate) fn share_conference_rdp(
+        &mut self,
+        id: ConversationId,
+        local: sdp::Local,
+        policy: sdp::Encryption,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
+        self.forget_ended_calls(id);
+        let uri = match self.group_mut(id) {
+            Some(g) if g.lobby_since.is_some() => {
+                out.push(Output::Event(Event::Notice("still in the lobby".into())));
+                return;
+            }
+            Some(g) if g.share_call.is_some() => {
+                out.push(Output::Event(Event::Notice("already presenting".into())));
+                return;
+            }
+            Some(g) => g.roster.as_uri.clone(),
+            None => None,
+        };
+        let Some(uri) = uri else {
+            out.push(Output::Event(Event::Notice(
+                "this conference has no application sharing".into(),
+            )));
+            return;
+        };
+        let Some(call) = self.share_rdp(&uri, local, policy, now, out) else {
+            return;
+        };
+        if let Some(g) = self.group_mut(id) {
+            g.share_call = Some(call);
+        }
+        out.push(Output::Event(Event::ConferenceShare {
+            conversation: id,
+            call,
+        }));
+    }
+
     /// `ViewConferenceRdp` (function 43): view a window shared in the conference – a call to its
     /// application sharing MCU with our RDP viewer offer (`sdp::screen::rdp_viewer_offer`);
     /// the call belongs to the conversation and ends with it.

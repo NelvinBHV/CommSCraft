@@ -71,6 +71,8 @@ const MAY_REQUEST_CONTROL: u16 = 0x0008;
 
 /// Most bytes of one reassembled static channel message (design; `encomsp` PDUs are small).
 const MAX_CHANNEL_MESSAGE: usize = 64 * 1024;
+/// Most participants listed in a meeting (design).
+const MAX_PARTICIPANTS: usize = 1024;
 /// Largest screen side (as the viewer takes it, `rdp-view`).
 pub const MAX_SIDE: u16 = commscraft_rdp_view::MAX_SIDE;
 
@@ -85,6 +87,11 @@ const SHARE_ID: u32 = 0x0001_03ea;
 /// sharing manager, design: one viewer per 1:1 share).
 const VIEWER_ID: u32 = 1;
 const VIEWER_GROUP: u32 = 1;
+/// The group of every participant in a meeting ([MS-CONFAS] v20240423 §3.2.5.2.1).
+const MEETING_GROUP: u32 = 3_766_552_189;
+/// The MCU's own entry in a meeting: the ID the Windows sharer gives it (observed in the lab,
+/// relayed by the MCU), named by the MCU's URI.
+const MCU_ID: u32 = 0x8000_0001;
 /// CHANNEL_FLAG_FIRST | CHANNEL_FLAG_LAST ([MS-RDPBCGR] §2.2.6.1.1).
 const CHANNEL_FIRST: u32 = 0x0000_0001;
 const CHANNEL_LAST: u32 = 0x0000_0002;
@@ -166,6 +173,18 @@ pub struct Config {
     pub height: u16,
     /// The viewer's SIP URI: its name in the participant list (MS-RTASPF §3.1).
     pub viewer_uri: String,
+    /// The viewer is the application sharing MCU of a meeting ([MS-CONFAS] v20240423 §1.3):
+    /// it names the participants (Participant-Created PDUs on `encomsp`, observed in the lab)
+    /// and the sharer lists them back; otherwise the one viewer is the participant.
+    pub meeting: bool,
+}
+
+/// A participant in the sharer's list ([MS-RDPEMC] v20240423 §2.2.4.1).
+#[derive(Debug, Clone)]
+struct Participant {
+    id: u32,
+    group: u32,
+    name: String,
 }
 
 enum State {
@@ -195,7 +214,14 @@ pub struct Sharer {
     screen: screen::Screen,
     /// The session's color depth (the viewer's, from its Client Core Data).
     depth: Depth,
-    /// The viewer may use mouse and keyboard ([MS-RDPEMC] MAY_INTERACT).
+    /// The participants who watch: the viewer in a 1:1 share, the MCU's participants in a
+    /// meeting.
+    viewers: Vec<Participant>,
+    /// Our own ID in a meeting, as the MCU named it (IS_PARTICIPANT).
+    own_id: Option<u32>,
+    /// The participant who asked for control or has it.
+    holder: u32,
+    /// The holder may use mouse and keyboard ([MS-RDPEMC] MAY_INTERACT).
     control: bool,
     /// A request for control waits for the user's answer.
     asked: bool,
@@ -207,6 +233,8 @@ pub struct Sharer {
     /// ALLOW_CONTROL_REQUESTS and took a response with other flags as refused, observed in the
     /// lab).
     requested: u16,
+    /// The tag of that request, echoed in the response (see `encomsp::Pdu::ControlChange`).
+    tag: u32,
 }
 
 pub(crate) fn protocol(step: &str, e: impl std::fmt::Display) -> Error {
@@ -238,7 +266,19 @@ impl Sharer {
                 config.width, config.height
             )));
         }
+        let viewers = if config.meeting {
+            Vec::new()
+        } else {
+            vec![Participant {
+                id: VIEWER_ID,
+                group: VIEWER_GROUP,
+                name: config.viewer_uri.clone(),
+            }]
+        };
         Ok(Sharer {
+            viewers,
+            own_id: None,
+            holder: VIEWER_ID,
             screen: screen::Screen::new(config.width, config.height),
             depth: Depth::Bpp32,
             config,
@@ -252,6 +292,7 @@ impl Sharer {
             asked: false,
             paused: false,
             requested: 0,
+            tag: 0,
         })
     }
 
@@ -268,6 +309,14 @@ impl Sharer {
     /// Whether the viewer has control.
     pub fn has_control(&self) -> bool {
         self.control
+    }
+
+    /// The name (SIP URI) of the participant who asked for control or has it.
+    pub fn holder(&self) -> Option<&str> {
+        self.viewers
+            .iter()
+            .find(|p| p.id == self.holder)
+            .map(|p| p.name.as_str())
     }
 
     /// A captured frame for the viewer: over the graphics pipeline when the viewer takes it
@@ -305,7 +354,7 @@ impl Sharer {
         }
         self.asked = false;
         let flags = if grant { self.requested } else { 0 };
-        let mut message = encomsp::control_response(flags, VIEWER_ID, 0);
+        let mut message = encomsp::control_response_tagged(flags, self.holder, 0, self.tag);
         let mut events = Vec::new();
         if grant {
             self.control = true;
@@ -313,6 +362,7 @@ impl Sharer {
         }
         // The entry follows the response either way, as with the Windows sharer; without it
         // the Windows viewer offered no new request after a refusal (observed in the lab).
+        message.extend(self.meeting_level(self.holder));
         message.extend(self.viewer_entry(false));
         Ok((self.on_encomsp(message)?, events))
     }
@@ -324,8 +374,16 @@ impl Sharer {
         if self.control == on {
             return Ok(Vec::new());
         }
+        if !self.viewers.iter().any(|p| p.id == self.holder) {
+            // Nobody asked: the first participant who watches (a meeting's MCU named them).
+            match self.viewers.first() {
+                Some(p) => self.holder = p.id,
+                None => return Ok(Vec::new()),
+            }
+        }
         self.control = on;
-        let entry = self.viewer_entry(false);
+        let mut entry = self.meeting_level(self.holder);
+        entry.extend(self.viewer_entry(false));
         self.on_encomsp(entry)
     }
 
@@ -355,6 +413,31 @@ impl Sharer {
     /// update and after taking control back, 0x0A on granting); the Windows viewer offers
     /// "Request Control" only with 0x0008 and took other grants as refused.
     fn viewer_entry(&self, first: bool) -> Vec<u8> {
+        self.entry(self.holder, first)
+    }
+
+    /// The entry of participant `id` (nothing for an unknown ID).
+    fn entry(&self, id: u32, first: bool) -> Vec<u8> {
+        let Some(p) = self.viewers.iter().find(|p| p.id == id) else {
+            return Vec::new();
+        };
+        let flags = if first {
+            encomsp::MAY_VIEW | encomsp::IS_PARTICIPANT
+        } else if self.control && id == self.holder {
+            encomsp::MAY_INTERACT | MAY_REQUEST_CONTROL
+        } else {
+            encomsp::MAY_VIEW | MAY_REQUEST_CONTROL
+        };
+        encomsp::participant_created(p.id, p.group, flags, &p.name)
+    }
+
+    /// The MCU's own entry in a meeting: MAY_INTERACT while anyone has control (the Windows
+    /// sharer grants it to the MCU too; observed in the lab, without it the MCU passed on no
+    /// input). Nothing in a 1:1 share.
+    fn mcu_entry(&self, first: bool) -> Vec<u8> {
+        if !self.config.meeting {
+            return Vec::new();
+        }
         let flags = if first {
             encomsp::MAY_VIEW | encomsp::IS_PARTICIPANT
         } else if self.control {
@@ -362,7 +445,24 @@ impl Sharer {
         } else {
             encomsp::MAY_VIEW | MAY_REQUEST_CONTROL
         };
-        encomsp::participant_created(VIEWER_ID, VIEWER_GROUP, flags, &self.config.viewer_uri)
+        encomsp::participant_created(MCU_ID, MEETING_GROUP, flags, &self.config.viewer_uri)
+    }
+
+    /// In a meeting, participant `id`'s level for the MCU (Change Participant Control Level,
+    /// as the Windows sharer sends it, observed in the lab) and the MCU's entry, ahead of the
+    /// participant's own entry. Nothing in a 1:1 share.
+    fn meeting_level(&self, id: u32) -> Vec<u8> {
+        if !self.config.meeting {
+            return Vec::new();
+        }
+        let flags = if self.control && id == self.holder {
+            encomsp::MAY_INTERACT | MAY_REQUEST_CONTROL
+        } else {
+            encomsp::MAY_VIEW | MAY_REQUEST_CONTROL
+        };
+        let mut b = encomsp::control_level(flags, id);
+        b.extend(self.mcu_entry(false));
+        b
     }
 
     /// A message on `encomsp` in one chunk (CHANNEL_PDU_HEADER, §2.2.6.1.1); nothing when the
@@ -621,7 +721,11 @@ impl Sharer {
                         pref_bits_per_pix: self.depth.bits(),
                         desktop_width: self.config.width,
                         desktop_height: self.config.height,
-                        desktop_resize_flag: false,
+                        // In a meeting the MCU asks for 1 024 × 768 and kept that size (the
+                        // rest of a larger screen cut off) until the flag announced a desktop
+                        // of another size ([MS-RDPBCGR] v20260309 §2.2.7.1.2 desktopResizeFlag;
+                        // observed in the lab). A 1:1 viewer takes the size without it.
+                        desktop_resize_flag: self.config.meeting,
                         drawing_flags: BitmapDrawingFlags::empty(),
                     }),
                     CapabilitySet::Order(Order::new(
@@ -691,7 +795,17 @@ impl Sharer {
         let share = ironrdp_pdu::rdp::headers::decode_share_control(ctx)
             .map_err(|e| protocol("confirm active", e))?;
         match share.pdu {
-            ShareControlPdu::ClientConfirmActive(_) => Ok(State::WaitFinalization),
+            ShareControlPdu::ClientConfirmActive(c) => {
+                for cs in &c.pdu.capability_sets {
+                    if let CapabilitySet::General(g) = cs {
+                        self.screen.set_bare(
+                            g.extra_flags
+                                .contains(GeneralExtraFlags::NO_BITMAP_COMPRESSION_HDR),
+                        );
+                    }
+                }
+                Ok(State::WaitFinalization)
+            }
             _ => Ok(State::WaitConfirmActive),
         }
     }
@@ -738,8 +852,18 @@ impl Sharer {
         self.state = State::Active;
         out.push(Event::Active);
         // Joined, then the first update, as the Windows sharer sends them (observed in the lab).
-        let mut entries = self.viewer_entry(true);
-        entries.extend(self.viewer_entry(false));
+        let mut entries = Vec::new();
+        if self.config.meeting {
+            // In a meeting the MCU names the participants first (`on_multiparty`).
+            // The whole desktop is shared ([MS-RDPEMC] §2.2.3.1; the Windows sharer sends it in
+            // a meeting, observed in the lab), then the MCU's own entry, as a 1:1 viewer's.
+            entries.extend(encomsp::filter_updated(false));
+            entries.extend(self.mcu_entry(true));
+            entries.extend(self.mcu_entry(false));
+        } else {
+            entries.extend(self.viewer_entry(true));
+            entries.extend(self.viewer_entry(false));
+        }
         if self.paused {
             entries.extend(encomsp::graphics_stream(true));
         }
@@ -848,26 +972,44 @@ impl Sharer {
         let pdus = encomsp::decode(message)
             .map_err(|e| protocol("multiparty channel", format!("{e:?}")))?;
         for pdu in pdus {
-            let encomsp::Pdu::ControlChange { flags, id } = pdu else {
-                continue;
+            let (flags, id, tag) = match pdu {
+                encomsp::Pdu::ControlChange { flags, id, tag } => (flags, id, tag),
+                encomsp::Pdu::ParticipantCreated {
+                    id,
+                    group,
+                    flags,
+                    name,
+                } if self.config.meeting => {
+                    self.on_participant(id, group, flags, name, out)?;
+                    continue;
+                }
+                encomsp::Pdu::ParticipantRemoved { id, .. } if self.config.meeting => {
+                    self.on_participant_left(id, out);
+                    continue;
+                }
+                _ => continue,
             };
-            if id != VIEWER_ID {
+            if !self.viewers.iter().any(|p| p.id == id) {
                 continue;
             }
             if flags & encomsp::REQUEST_INTERACT != 0 {
                 if !self.control && !self.asked {
+                    self.holder = id;
+                    self.tag = tag;
                     self.asked = true;
                     self.requested = flags;
                     out.push(Event::ControlRequest(true));
                 }
-            } else {
+            } else if id == self.holder {
                 // The viewer gives control back: taken at once, confirmed with its entry.
                 self.asked = false;
                 if self.control {
                     self.control = false;
                     out.push(Event::ControlRequest(false));
                     out.push(Event::Control(false));
-                    let mut answer = encomsp::control_response(encomsp::REQUEST_VIEW, VIEWER_ID, 0);
+                    let mut answer =
+                        encomsp::control_response_tagged(encomsp::REQUEST_VIEW, id, 0, tag);
+                    answer.extend(self.meeting_level(self.holder));
                     answer.extend(self.viewer_entry(false));
                     for message in self.on_encomsp(answer)? {
                         out.push(Event::Send(message));
@@ -876,6 +1018,55 @@ impl Sharer {
             }
         }
         Ok(())
+    }
+
+    /// A participant the meeting's MCU names: our own entry (IS_PARTICIPANT) gives our ID, every
+    /// other participant is listed back with MAY_VIEW and the flag that offers "Request
+    /// Control" (inference from the 1:1 sharer; observed in the lab: the Windows viewer in the
+    /// meeting offered no "Request Control" before).
+    fn on_participant(
+        &mut self,
+        id: u32,
+        group: u32,
+        flags: u16,
+        name: String,
+        out: &mut Vec<Event>,
+    ) -> Result<(), Error> {
+        if flags & encomsp::IS_PARTICIPANT != 0 {
+            self.own_id = Some(id);
+            return Ok(());
+        }
+        if self.own_id == Some(id) || self.viewers.iter().any(|p| p.id == id) {
+            return Ok(());
+        }
+        // A bounded list (design: an MCU meeting has at most a few hundred participants).
+        if self.viewers.len() >= MAX_PARTICIPANTS {
+            return Ok(());
+        }
+        let group = if group == 0 { MEETING_GROUP } else { group };
+        self.viewers.push(Participant { id, group, name });
+        let mut entry = self.meeting_level(id);
+        entry.extend(self.entry(id, false));
+        for message in self.on_encomsp(entry)? {
+            out.push(Event::Send(message));
+        }
+        Ok(())
+    }
+
+    /// A participant left the meeting: a request of theirs is void, their control ends.
+    fn on_participant_left(&mut self, id: u32, out: &mut Vec<Event>) {
+        self.viewers.retain(|p| p.id != id);
+        if id != self.holder {
+            return;
+        }
+        if self.asked {
+            self.asked = false;
+            out.push(Event::ControlRequest(false));
+        }
+        if self.control {
+            self.control = false;
+            out.push(Event::Control(false));
+        }
     }
 
     fn on_fast_path_input(&mut self, events: &[FastPathInputEvent], out: &mut Vec<Event>) {

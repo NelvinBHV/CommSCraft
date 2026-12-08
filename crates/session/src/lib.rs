@@ -396,6 +396,14 @@ pub enum Command {
         video: Box<sdp::video::VideoLocal>,
         policy: sdp::Encryption,
     },
+    /// Function 43: share our screen in a conference over RDP, so attendees may ask for control –
+    /// an INVITE to its application sharing MCU with our RDP sharer offer (MS-CONFAS CS-01, CS-02;
+    /// our data stream's parameters).
+    ShareConferenceRdp {
+        conversation: ConversationId,
+        local: Box<sdp::Local>,
+        policy: sdp::Encryption,
+    },
     /// Function 43: view a window shared in a conference over RDP (its application sharing MCU;
     /// our data stream's parameters).
     ViewConferenceRdp {
@@ -1130,6 +1138,15 @@ impl<R: Random> Engine<R> {
             .get(&conversation)
             .and_then(|c| c.group.as_ref())
             .and_then(|g| g.focus.clone())
+    }
+
+    /// The application sharing MCU of a group conversation ([MS-CONFAS] v20240423 §1.3), once
+    /// the roster named it.
+    pub fn conference_sharing_uri(&self, conversation: ConversationId) -> Option<String> {
+        self.convs
+            .get(&conversation)
+            .and_then(|c| c.group.as_ref())
+            .and_then(|g| g.roster.as_uri.clone())
     }
 
     pub fn is_registered(&self) -> bool {
@@ -2693,6 +2710,11 @@ impl<R: Random> Engine<R> {
                 video,
                 policy,
             } => self.share_conference_screen(conversation, *video, policy, now, &mut out),
+            Command::ShareConferenceRdp {
+                conversation,
+                local,
+                policy,
+            } => self.share_conference_rdp(conversation, *local, policy, now, &mut out),
             Command::ViewConferenceRdp {
                 conversation,
                 local,

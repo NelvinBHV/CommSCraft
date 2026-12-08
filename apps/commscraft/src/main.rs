@@ -1159,8 +1159,9 @@ impl DesktopApp {
 
     /// Sharing the own screen with the conversation's peer: the desktop's dialog runs in a
     /// thread of its own (it waits for the user), then the capture goes to the worker. With
-    /// `control` the screen goes over RDP (1:1 only): the RemoteDesktop portal's one dialog
-    /// picks it and allows keyboard and pointer, which the viewer gets only once given control.
+    /// `control` the screen goes over RDP (in a meeting to its MCU): the RemoteDesktop portal's
+    /// one dialog picks it and allows keyboard and pointer, which a viewer gets only once given
+    /// control.
     fn share_screen(&mut self, key: commscraft_ui::model::ConvKey, windows: bool, control: bool) {
         // A peer (1:1), or a meeting's conversation (its application sharing MCU).
         let Some(c) = self.ui.state.conversation(key) else {
@@ -1181,16 +1182,17 @@ impl DesktopApp {
             .name("share-portal".into())
             .spawn(move || {
                 if control {
-                    let result = match conference {
-                        Some(_) => Err("control is offered only in a call with one person".into()),
-                        None => rdp_capture(windows).and_then(|capture| {
-                            tx.try_send(ToWorker::ShareRdp {
-                                to: peer,
-                                capture: session::ScreenCapture(capture),
-                            })
-                            .map_err(|e| e.to_string())
-                        }),
-                    };
+                    let result = rdp_capture(windows).and_then(|capture| {
+                        let capture = session::ScreenCapture(capture);
+                        match conference {
+                            Some(conversation) => tx.try_send(ToWorker::ShareConferenceRdp {
+                                conversation,
+                                capture,
+                            }),
+                            None => tx.try_send(ToWorker::ShareRdp { to: peer, capture }),
+                        }
+                        .map_err(|e| e.to_string())
+                    });
                     if let Err(e) = result {
                         let _ = notices.send(AppEvent::Notice(
                             NoticeKind::Warning,

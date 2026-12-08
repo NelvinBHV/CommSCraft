@@ -90,6 +90,12 @@ pub enum ToWorker {
         to: String,
         capture: ScreenCapture,
     },
+    /// Share the captured screen in meeting `conversation` over RDP to its application sharing
+    /// MCU, so attendees may get control (function 43, [MS-CONFAS] v20240423 §3.2.5.1).
+    ShareConferenceRdp {
+        conversation: u32,
+        capture: ScreenCapture,
+    },
     /// The user's answer to the viewer's request for control of our screen.
     AnswerControl {
         call: u32,
@@ -1062,6 +1068,9 @@ struct Videos {
     /// share → call, and the control shown per call.
     rdp_shares: BTreeMap<u32, rdp_share_call::ShareHandle>,
     rdp_share_to: BTreeMap<u32, String>,
+    /// Share → meeting, until its call goes out; meeting → share, until the call is known.
+    rdp_share_conf: BTreeMap<u32, u32>,
+    conf_rdp_share: BTreeMap<u32, u32>,
     rdp_share_call: BTreeMap<u32, u32>,
     share_control: BTreeMap<u32, ShareControl>,
     /// Our screen shared as video with an RDP session beside it (the viewer may ask for
@@ -1133,6 +1142,8 @@ impl Videos {
             share_tx,
             rdp_shares: BTreeMap::new(),
             rdp_share_to: BTreeMap::new(),
+            rdp_share_conf: BTreeMap::new(),
+            conf_rdp_share: BTreeMap::new(),
             rdp_share_call: BTreeMap::new(),
             share_control: BTreeMap::new(),
             hybrid_ready: BTreeMap::new(),
@@ -2486,6 +2497,21 @@ impl Session {
                 }
                 self.start_hybrid(id, out)
             }
+            S::Ready(id, local) if self.v.rdp_share_conf.contains_key(&id) => {
+                let Some(conversation) = self.v.rdp_share_conf.remove(&id) else {
+                    return Vec::new();
+                };
+                self.v.conf_rdp_share.insert(conversation, id);
+                let policy = self.policy();
+                self.engine.command(
+                    C::ShareConferenceRdp {
+                        conversation,
+                        local,
+                        policy,
+                    },
+                    t,
+                )
+            }
             S::Ready(id, local) => {
                 let Some(to) = self.v.rdp_share_to.remove(&id) else {
                     return Vec::new();
@@ -2574,7 +2600,9 @@ impl Session {
                         let _ = h.tx.send(video_call::ToVideo::Stop);
                     }
                 }
-                let pending = self.v.rdp_share_to.remove(&id).is_some();
+                self.v.conf_rdp_share.retain(|_, s| *s != id);
+                let pending = self.v.rdp_share_to.remove(&id).is_some()
+                    | self.v.rdp_share_conf.remove(&id).is_some();
                 match self.v.rdp_share_call.remove(&id) {
                     Some(call) => {
                         self.v.share_control.remove(&call);
@@ -2791,6 +2819,8 @@ impl Session {
             let _ = h.tx.send(rdp_share_call::ToShare::Stop);
         }
         self.v.rdp_share_to.clear();
+        self.v.rdp_share_conf.clear();
+        self.v.conf_rdp_share.clear();
         self.v.rdp_share_call.clear();
         self.v.share_control.clear();
         for (_, (h, _)) in std::mem::take(&mut self.content) {
@@ -3522,6 +3552,33 @@ impl Session {
                 o
             }
             ToWorker::CreateStaticMeeting => self.engine.command(C::ScheduleStaticMeeting, t),
+            ToWorker::ShareConferenceRdp {
+                conversation,
+                capture,
+            } => {
+                // In a meeting the MCU stands for the attendees: RDP alone, as the Windows
+                // client shares to it (observed in the lab).
+                let Some(mcu) = self.engine.conference_sharing_uri(conversation) else {
+                    out.notice(
+                        NoticeKind::Warning,
+                        "this meeting has no application sharing",
+                    );
+                    return Vec::new();
+                };
+                let id = self.next_id();
+                let h = rdp_share_call::spawn(
+                    id,
+                    self.local_ip,
+                    self.engine.own_aor().to_string(),
+                    mcu,
+                    capture.0,
+                    None,
+                    self.v.share_tx.clone(),
+                );
+                self.v.rdp_shares.insert(id, h);
+                self.v.rdp_share_conf.insert(id, conversation);
+                Vec::new()
+            }
             ToWorker::ShareRdp { to, capture } => {
                 // As the Windows client shares a desktop: the screen as video, an RDP session
                 // beside it for the request for control, RDP alone once the viewer has control.
@@ -5267,7 +5324,26 @@ impl Session {
             // Our screen in a meeting: a call of its own (its own small window with "stop
             // presenting"), not on the meeting's stage.
             E::ConferenceShare { conversation, call } => {
-                if let Some(vid) = self.v.conf_share_video.remove(&conversation) {
+                if let Some(id) = self.v.conf_rdp_share.remove(&conversation) {
+                    // Over RDP: the sharing bar offers control as in a 1:1 share.
+                    self.v.rdp_share_call.insert(id, call);
+                    self.v.share_control.insert(call, ShareControl::default());
+                    self.outgoing.insert(call);
+                    out.event(AppEvent::CallStarted {
+                        id: call,
+                        peer: String::new(),
+                        incoming: false,
+                        at: t,
+                    });
+                    out.event(AppEvent::CallKind {
+                        id: call,
+                        kind: CallKind::Sharing,
+                    });
+                    out.event(AppEvent::ShareControl {
+                        call,
+                        state: Some(ShareControl::default()),
+                    });
+                } else if let Some(vid) = self.v.conf_share_video.remove(&conversation) {
                     self.v.of_call.insert(call, vid);
                     self.v.own_shares.insert(call);
                     self.outgoing.insert(call);

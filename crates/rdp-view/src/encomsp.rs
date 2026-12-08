@@ -16,6 +16,8 @@
 
 /// ODTYPE_PARTICIPANT_REMOVED ([MS-RDPEMC] §2.2.1, p. 12).
 const PARTICIPANT_REMOVED: u16 = 0x0007;
+/// ODTYPE_FILTER_STATE_UPDATED (§2.2.1, p. 11).
+const FILTER_STATE_UPDATED: u16 = 0x0001;
 /// ODTYPE_PARTICIPANT_CREATED.
 const PARTICIPANT_CREATED: u16 = 0x0008;
 /// ODTYPE_PARTICIPANT_CTRL_CHANGED (the request a participant sends).
@@ -61,7 +63,13 @@ pub enum Pdu {
     /// The answer to a control level request (§2.2.4.4).
     ControlResponse { flags: u16, id: u32, reason: u32 },
     /// A participant asks for a control level (§2.2.4.3; received by the sharing manager).
-    ControlChange { flags: u16, id: u32 },
+    ControlChange {
+        flags: u16,
+        id: u32,
+        /// Four octets after the fields, 0 when absent: a meeting's MCU sends them (observed in
+        /// the lab; not in §2.2.4.3) and they go back in the response's last four octets.
+        tag: u32,
+    },
     /// The sharer paused the graphics stream (§2.2.5.1).
     GraphicsPaused,
     /// The graphics stream runs again (§2.2.5.2).
@@ -141,6 +149,7 @@ pub fn decode(payload: &[u8]) -> Result<Vec<Pdu>, Error> {
             PARTICIPANT_CTRL_CHANGE => out.push(Pdu::ControlChange {
                 flags: u16_at(pdu, 4).ok_or(short.clone())?,
                 id: u32_at(pdu, 6).ok_or(short)?,
+                tag: u32_at(pdu, 10).unwrap_or(0),
             }),
             PARTICIPANT_CTRL_CHANGE_RESPONSE => out.push(Pdu::ControlResponse {
                 flags: u16_at(pdu, 4).ok_or(short.clone())?,
@@ -164,6 +173,19 @@ pub fn control_change(flags: u16, id: u32) -> Vec<u8> {
     b.extend_from_slice(&10u16.to_le_bytes());
     b.extend_from_slice(&flags.to_le_bytes());
     b.extend_from_slice(&id.to_le_bytes());
+    b
+}
+
+/// The Change Participant Control Level PDU as the sharing manager sends it to a meeting's MCU:
+/// the participant's new level, four zero octets after the fields (14 octets, as the MCU relays
+/// the Windows sharer's PDUs; observed in the lab).
+pub fn control_level(flags: u16, id: u32) -> Vec<u8> {
+    let mut b = Vec::with_capacity(14);
+    b.extend_from_slice(&PARTICIPANT_CTRL_CHANGE.to_le_bytes());
+    b.extend_from_slice(&14u16.to_le_bytes());
+    b.extend_from_slice(&flags.to_le_bytes());
+    b.extend_from_slice(&id.to_le_bytes());
+    b.extend_from_slice(&[0; 4]);
     b
 }
 
@@ -208,13 +230,28 @@ pub fn graphics_stream(paused: bool) -> Vec<u8> {
 /// Windows viewer ended the session on the 14 octets of the fields alone, and octets after the
 /// fields are reserved, §3.2.5.1.1).
 pub fn control_response(flags: u16, id: u32, reason: u32) -> Vec<u8> {
+    control_response_tagged(flags, id, reason, 0)
+}
+
+/// The response with the request's `tag` as its last four octets (see [`Pdu::ControlChange`]).
+pub fn control_response_tagged(flags: u16, id: u32, reason: u32, tag: u32) -> Vec<u8> {
     let mut b = Vec::with_capacity(18);
     b.extend_from_slice(&PARTICIPANT_CTRL_CHANGE_RESPONSE.to_le_bytes());
     b.extend_from_slice(&18u16.to_le_bytes());
     b.extend_from_slice(&flags.to_le_bytes());
     b.extend_from_slice(&id.to_le_bytes());
     b.extend_from_slice(&reason.to_le_bytes());
-    b.extend_from_slice(&[0; 4]);
+    b.extend_from_slice(&tag.to_le_bytes());
+    b
+}
+
+/// The Filter-Updated PDU (§2.2.3.1, p. 13): `enabled` sets FILTER_ENABLED; off, the whole
+/// desktop is shared (§3.2.5.1.3).
+pub fn filter_updated(enabled: bool) -> Vec<u8> {
+    let mut b = Vec::with_capacity(HEADER + 1);
+    b.extend_from_slice(&FILTER_STATE_UPDATED.to_le_bytes());
+    b.extend_from_slice(&5u16.to_le_bytes());
+    b.push(u8::from(enabled));
     b
 }
 
@@ -329,6 +366,31 @@ mod tests {
         );
     }
 
+    /// What the sharing manager sends in a meeting, and the MCU's request with its tag.
+    #[test]
+    fn meeting_pdus_and_the_tagged_request() {
+        // MS-RDPEMC §4.1.1: filter off.
+        assert_eq!(filter_updated(false), [0x01, 0x00, 0x05, 0x00, 0x00]);
+        assert_eq!(
+            control_level(0x000A, 0xA000_0001),
+            [0x09, 0x00, 0x0E, 0x00, 0x0A, 0x00, 0x01, 0x00, 0x00, 0xA0, 0, 0, 0, 0]
+        );
+        let ask = [
+            0x09, 0x00, 0x0E, 0x00, 0x0A, 0x00, 0x01, 0x00, 0x00, 0xA0, 0x70, 0xE5, 0xC8, 0x20,
+        ];
+        assert_eq!(
+            decode(&ask).unwrap(),
+            vec![Pdu::ControlChange {
+                flags: 0x000A,
+                id: 0xA000_0001,
+                tag: 0x20C8_E570
+            }]
+        );
+        let answer = control_response_tagged(0x000A, 0xA000_0001, 0, 0x20C8_E570);
+        assert_eq!(answer.len(), 18);
+        assert_eq!(&answer[14..], &[0x70, 0xE5, 0xC8, 0x20]);
+    }
+
     /// Hostile lengths and names are refused (§3.1.5.1, §2.2.2).
     #[test]
     fn our_entry_is_followed_by_id_without_the_participant_flag() {
@@ -370,6 +432,7 @@ mod tests {
                 Pdu::ControlChange {
                     flags: REQUEST_VIEW | REQUEST_INTERACT,
                     id: 3,
+                    tag: 0,
                 },
             ]
         );
