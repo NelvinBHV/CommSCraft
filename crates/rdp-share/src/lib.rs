@@ -144,6 +144,72 @@ pub enum RemoteInput {
     },
 }
 
+impl RemoteInput {
+    /// The input with its point kept inside a picture of `width × height` (a shared window
+    /// smaller than the session's screen: the rest of the screen is black, a point there goes
+    /// to the window's edge). Keys stay as they are.
+    pub fn within(self, width: u16, height: u16) -> RemoteInput {
+        let (mx, my) = (width.saturating_sub(1), height.saturating_sub(1));
+        match self {
+            RemoteInput::Move { x, y } => RemoteInput::Move {
+                x: x.min(mx),
+                y: y.min(my),
+            },
+            RemoteInput::Button { x, y, button, down } => RemoteInput::Button {
+                x: x.min(mx),
+                y: y.min(my),
+                button,
+                down,
+            },
+            RemoteInput::Wheel {
+                x,
+                y,
+                delta,
+                horizontal,
+            } => RemoteInput::Wheel {
+                x: x.min(mx),
+                y: y.min(my),
+                delta,
+                horizontal,
+            },
+            other => other,
+        }
+    }
+}
+
+/// A frame of another size than the session's screen of `into_w × into_h` (a shared window
+/// that was resized: the RDP session keeps the size it announced), placed at the top left:
+/// cut where it is larger, black where it is smaller. The result has `into_w × 4` bytes per
+/// row.
+pub fn fit(
+    pixels: &[u8],
+    width: u16,
+    height: u16,
+    stride: usize,
+    into_w: u16,
+    into_h: u16,
+) -> Result<Vec<u8>, FrameError> {
+    let row = usize::from(width) * 4;
+    if stride < row
+        || pixels.len() < stride.saturating_mul(usize::from(height).saturating_sub(1)) + row
+    {
+        return Err(FrameError::Buffer);
+    }
+    let out_row = usize::from(into_w) * 4;
+    let mut out = vec![0u8; out_row * usize::from(into_h)];
+    let copy = usize::from(width.min(into_w)) * 4;
+    for y in 0..usize::from(height.min(into_h)) {
+        let from = pixels
+            .get(y * stride..y * stride + copy)
+            .ok_or(FrameError::Buffer)?;
+        let to = out
+            .get_mut(y * out_row..y * out_row + copy)
+            .ok_or(FrameError::Buffer)?;
+        to.copy_from_slice(from);
+    }
+    Ok(out)
+}
+
 /// What the sharer reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {

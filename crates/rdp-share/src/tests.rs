@@ -561,3 +561,56 @@ fn a_one_to_one_share_ignores_participants_named_by_the_viewer() {
     assert_eq!(from_mcu(&mut p.s, &other), (Vec::new(), Vec::new()));
     assert_eq!(p.s.holder(), Some("sip:mara@beispiel.invalid"));
 }
+
+#[test]
+fn a_resized_window_is_placed_into_the_session_screen() {
+    // 3 × 2 pixels with a stride of 16 bytes (4 bytes of padding per row), values 1…6.
+    let mut px = vec![0xEEu8; 16 * 2];
+    for (i, p) in [(0, 1u8), (1, 2), (2, 3), (4, 4), (5, 5), (6, 6)] {
+        let at = (i / 4) * 16 + (i % 4) * 4;
+        px[at..at + 4].copy_from_slice(&[p; 4]);
+    }
+    // Smaller than the screen of 4 × 3: at the top left, black around it.
+    let out = fit(&px, 3, 2, 16, 4, 3).unwrap();
+    assert_eq!(out.len(), 4 * 3 * 4);
+    let at = |x: usize, y: usize| out[(y * 4 + x) * 4];
+    assert_eq!((at(0, 0), at(2, 0), at(3, 0)), (1, 3, 0));
+    assert_eq!((at(0, 1), at(2, 1), at(0, 2)), (4, 6, 0));
+    // Larger than the screen of 2 × 1: cut.
+    assert_eq!(
+        fit(&px, 3, 2, 16, 2, 1).unwrap(),
+        [[1u8; 4], [2; 4]].concat()
+    );
+    // A buffer shorter than its rows, a stride shorter than a row.
+    assert_eq!(fit(&px[..20], 3, 2, 16, 4, 3), Err(FrameError::Buffer));
+    assert_eq!(fit(&px, 3, 2, 8, 4, 3), Err(FrameError::Buffer));
+}
+
+#[test]
+fn points_beside_a_smaller_window_go_to_its_edge() {
+    let click = RemoteInput::Button {
+        x: 900,
+        y: 10,
+        button: Button::Left,
+        down: true,
+    };
+    assert_eq!(
+        click.within(640, 480),
+        RemoteInput::Button {
+            x: 639,
+            y: 10,
+            button: Button::Left,
+            down: true,
+        }
+    );
+    assert_eq!(
+        RemoteInput::Move { x: 5, y: 700 }.within(640, 480),
+        RemoteInput::Move { x: 5, y: 479 }
+    );
+    let key = RemoteInput::Key {
+        scancode: 0x1e,
+        extended: false,
+        down: true,
+    };
+    assert_eq!(key.within(1, 1), key);
+}
