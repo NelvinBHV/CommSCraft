@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.3.9** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (meeting content as in the Windows client, version 1.3.8)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (M2 and M3 closed, version 1.3.9)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -33,9 +33,10 @@ transfer can come later from interop captures.
 
 ## What comes next
 
-1. **M3 – audio 1:1** (built, nothing missing before the gate – early answer as the callee, the
-   TCP-only mode, own music on hold and bandwidth management of video exist): the owner's first
-   calls (IT-23 … IT-29).
+1. **M2 – presence, contacts, IM and M3 – audio 1:1** (closed 2026-12-08): presence, contact
+   list, address book search, 1:1 and group IM; calls with G.711/G.722 over ICE/TURN with SRTP,
+   hold/resume, DTMF, relay through the Edge, early answer as the callee, the TCP-only mode, own
+   music on hold and bandwidth management of video.
 2. **M4 – conferences and telephony** (closed 2026-11-01): meetings (scheduling, options, lobby, audio, presenter commands, announcements), transfer, forwarding, team/delegate ringing, delegates, QoE (PSTN calling, phone dial-out, call park and E911 were removed on 2026-11-29: telephony with phone numbers is no goal); optional remainders in [`docs/gaps.md`](docs/gaps.md).
 3. **M5 – video** (closed 2026-11-09): 1:1 and meeting video with H.264 UC, simulcast, FEC, rate adaptation, picture control, bandwidth management, GPU encoding and decoding, the received video in a sandboxed process; optional remainders in [`docs/gaps.md`](docs/gaps.md).
 4. **M6 – viewing shared screens** (closed 2026-11-16): screens shared by video and windows shared over RDP, 1:1, in meetings and in our own ad-hoc conferences; sharing one's own screen comes later.
@@ -53,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-08 | Milestones M2 (presence, contacts, IM) and M3 (audio 1:1) closed (version 1.3.9): their functions are built with nothing missing before the gates, so all milestones M1 to M7 are closed; what remains is the desktop client's visual parity and the optional rows in `docs/gaps.md`. |
 | 2026-12-08 | Meeting content in the desktop client as in the Windows client (version 1.3.8): the Present menu has the Windows client's entries – sharing, "More …" with the choice of a whiteboard or a poll, and "Manage content", which opens the content pane beside the stage; with the meeting's audio and once we are let in, the content is joined by itself, so a presented whiteboard or poll shows at once; the whiteboard takes the stage with its tools in a column at its right and the participants small at the bottom right, the window grows to it; a presented poll takes the stage with its choices, the share of the votes as bars, "I don't want to vote" and whether voting is open; the poll dialog opens over its conversation window. |
 | 2026-12-08 | A minimized main window no longer freezes the other windows (version 1.3.7): on Wayland the compositor withholds a minimized window's frames, and eframe then ran no interface pass, so the conversation and call windows – drawn in the main window's pass – stood still, no new window opened and an incoming call went unnoticed until the main window came back. eframe 0.37.0 is carried with that change in `vendor/eframe` (`PATCH.md`): the pass runs without painting the hidden window |
 | 2026-12-08 | The meeting view in the desktop client as in the Windows client (version 1.3.6): the stage shows every other participant as a square tile – the photo or the person's outline, the name on a band, the audio state – and our own smaller tile beside them; the head shows the connection bars and the call's length at the right; a group conversation's window is titled by its size; the participants pane has a presence dot per person, sorted by name, *Invite more people* and *Participant actions* at its foot, and the window grows by the pane. Waiting in a meeting's lobby has its own stage; joining the meeting's audio or video waits until we are let in (the focus turned it away from the lobby); accepting an invitation into a meeting follows the audio options like joining one |
