@@ -2,7 +2,7 @@
 
 **Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (the meeting view of the desktop client, version 1.3.6)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (windows keep drawing while the main window is minimized, version 1.3.7)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -53,6 +53,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-08 | A minimized main window no longer freezes the other windows (version 1.3.7): on Wayland the compositor withholds a minimized window's frames, and eframe then ran no interface pass, so the conversation and call windows – drawn in the main window's pass – stood still, no new window opened and an incoming call went unnoticed until the main window came back. eframe 0.37.0 is carried with that change in `vendor/eframe` (`PATCH.md`): the pass runs without painting the hidden window |
 | 2026-12-08 | The meeting view in the desktop client as in the Windows client (version 1.3.6): the stage shows every other participant as a square tile – the photo or the person's outline, the name on a band, the audio state – and our own smaller tile beside them; the head shows the connection bars and the call's length at the right; a group conversation's window is titled by its size; the participants pane has a presence dot per person, sorted by name, *Invite more people* and *Participant actions* at its foot, and the window grows by the pane. Waiting in a meeting's lobby has its own stage; joining the meeting's audio or video waits until we are let in (the focus turned it away from the lobby); accepting an invitation into a meeting follows the audio options like joining one |
 | 2026-12-08 | Status lines checked against the code: M3 is built with nothing missing before its gate (early answer as the callee, the TCP-only mode, own music on hold and bandwidth management of video exist); the alpha gate's six workflows all exist, also watching a shared screen; the current focus is the visual parity of the desktop client; drawing on slides is listed as missing in the desktop client; a leftover of the removed test status taken out of the parity totals |
 | 2026-12-08 | Control of a shared window (version 1.3.5): a single window may be shared with control, 1:1 and in meetings – CLI `/sharerdp` (the desktop's dialog lists screens and windows), desktop client *Share a window – control possible*. A window's frames come with alpha (GNOME) and are taken as their colour planes; a frame of another size than the session's screen is placed at its top left and the viewer's points are kept inside it. The viewer's wheel now turns where the pointer is: the application sharing MCU sends wheel events at 0, 0, which moved the pointer to the corner. Function 43 is done as a whole |
