@@ -2,7 +2,7 @@
 
 **Version 1.0.0** · **Stage: M1, M5, M6 and M7 done** · M0 done · M2, M3 built · M1, M4, M5, M6 and M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (windows keep drawing while the main window is minimized, version 1.3.7)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (meeting content as in the Windows client, version 1.3.8)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **989 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **991 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -53,6 +53,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-08 | Meeting content in the desktop client as in the Windows client (version 1.3.8): the Present menu has the Windows client's entries – sharing, "More …" with the choice of a whiteboard or a poll, and "Manage content", which opens the content pane beside the stage; with the meeting's audio and once we are let in, the content is joined by itself, so a presented whiteboard or poll shows at once; the whiteboard takes the stage with its tools in a column at its right and the participants small at the bottom right, the window grows to it; a presented poll takes the stage with its choices, the share of the votes as bars, "I don't want to vote" and whether voting is open; the poll dialog opens over its conversation window. |
 | 2026-12-08 | A minimized main window no longer freezes the other windows (version 1.3.7): on Wayland the compositor withholds a minimized window's frames, and eframe then ran no interface pass, so the conversation and call windows – drawn in the main window's pass – stood still, no new window opened and an incoming call went unnoticed until the main window came back. eframe 0.37.0 is carried with that change in `vendor/eframe` (`PATCH.md`): the pass runs without painting the hidden window |
 | 2026-12-08 | The meeting view in the desktop client as in the Windows client (version 1.3.6): the stage shows every other participant as a square tile – the photo or the person's outline, the name on a band, the audio state – and our own smaller tile beside them; the head shows the connection bars and the call's length at the right; a group conversation's window is titled by its size; the participants pane has a presence dot per person, sorted by name, *Invite more people* and *Participant actions* at its foot, and the window grows by the pane. Waiting in a meeting's lobby has its own stage; joining the meeting's audio or video waits until we are let in (the focus turned it away from the lobby); accepting an invitation into a meeting follows the audio options like joining one |
 | 2026-12-08 | Status lines checked against the code: M3 is built with nothing missing before its gate (early answer as the callee, the TCP-only mode, own music on hold and bandwidth management of video exist); the alpha gate's six workflows all exist, also watching a shared screen; the current focus is the visual parity of the desktop client; drawing on slides is listed as missing in the desktop client; a leftover of the removed test status taken out of the parity totals |

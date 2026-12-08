@@ -733,6 +733,14 @@ pub struct CommsUi {
     pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
     /// Conversations whose presented whiteboard the user closed.
     pub(crate) board_closed: BTreeSet<ConvKey>,
+    /// Conversations whose content pane is open ("Manage content").
+    pub(crate) content_pane: BTreeSet<ConvKey>,
+    /// Meetings whose content we joined by ourselves (once each).
+    pub(crate) content_asked: BTreeSet<ConvKey>,
+    /// Conversation windows grown to show a whiteboard.
+    pub(crate) board_grown: BTreeSet<ConvKey>,
+    /// "What would you like to start?" open for this conversation.
+    pub(crate) start_picker: Option<ConvKey>,
     pub(crate) board_tool: BoardTool,
     pub(crate) board_color: [u8; 3],
     /// The stroke being drawn, in whiteboard units.
@@ -865,6 +873,10 @@ impl CommsUi {
             im_hidden: BTreeSet::new(),
             board_open: std::collections::BTreeMap::new(),
             board_closed: BTreeSet::new(),
+            content_pane: BTreeSet::new(),
+            content_asked: BTreeSet::new(),
+            board_grown: BTreeSet::new(),
+            start_picker: None,
             board_tool: BoardTool::Pen,
             board_color: [0, 0, 0],
             board_draft: Vec::new(),
@@ -1305,6 +1317,34 @@ impl CommsUi {
     pub fn apply(&mut self, e: crate::model::AppEvent) {
         self.apply_event(e);
         self.release_media_after_lobby();
+        self.join_meeting_content();
+    }
+
+    /// As the Windows client: in a meeting with audio, once we are let in, its content (the web
+    /// conferencing server: whiteboards, slides, polls) is joined too, so what others present
+    /// is shown.
+    fn join_meeting_content(&mut self) {
+        if !self.state.capabilities.meeting_content.usable() {
+            return;
+        }
+        let me = self.state.me.uri.clone();
+        let keys: Vec<ConvKey> = self
+            .state
+            .calls
+            .iter()
+            .filter(|c| matches!(c.state, crate::model::CallState::Connected { .. }))
+            .filter_map(|c| self.state.conversation_of_call(c))
+            .collect();
+        for key in keys {
+            let Some(c) = self.state.conversation(key) else {
+                continue;
+            };
+            let admitted = c.participants.iter().any(|p| p.uri == me && !p.waiting);
+            let open = c.is_group() && c.state == crate::model::ConvState::Open;
+            if open && admitted && c.content.is_none() && self.content_asked.insert(key) {
+                self.intents.push(UiIntent::JoinContent { key });
+            }
+        }
     }
 
     /// How long a meeting's media waits for a roster that names us (a focus that sends none).
@@ -1712,7 +1752,6 @@ impl CommsUi {
             views::conv_window::meeting_options_dialog(self, ctx);
             views::conv_window::entry_info_dialog(self, ctx);
             views::conv_window::end_meeting_dialog(self, ctx);
-            views::conv_window::poll_dialog(self, ctx);
             views::conv_window::meeting_audio_dialog(self, ctx);
             views::conv_window::show_all(self, ctx, &pal);
         }

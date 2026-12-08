@@ -467,6 +467,11 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
     if let Some(m) = app.state.conversation_mut(key) {
         m.unread = 0;
     }
+    start_picker(app, ui, pal, key);
+    // The poll dialog over its conversation window, not over the main window.
+    if app.poll_dialog.as_ref().is_some_and(|p| p.0 == key) {
+        poll_dialog(app, &ui.ctx().clone());
+    }
     // A call: as in the Windows client the IM is a pane left of the stage, hidden at first
     // unless the conversation already has messages; hidden, the stage fills the window.
     let active = app
@@ -554,8 +559,8 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
             .show(ui, |ui| stage_or_board(app, ui, pal, key, &call, &c.title));
         return;
     }
-    // A whiteboard is shown: the IM becomes a pane left of it, as in the Windows client.
-    if let Some(board) = crate::views::whiteboard::board_of(app, key) {
+    // A whiteboard or poll is shown: the IM becomes a pane left of it, as in the Windows client.
+    if let Some(shown) = crate::views::content::on_stage(app, key) {
         side_panel(app, ui, pal, key, &c);
         let width = IM_PANE_WIDTH.min(ui.available_width() * 0.4);
         egui::Panel::left(("conv-im", key.0))
@@ -571,7 +576,7 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
         egui::CentralPanel::default()
             .frame(Frame::new().fill(STAGE).inner_margin(Margin::same(10)))
             .show(ui, |ui| {
-                crate::views::whiteboard::stage(app, ui, pal, key, board)
+                crate::views::content::stage(app, ui, pal, key, shown)
             });
         return;
     }
@@ -619,17 +624,31 @@ fn stage_or_board(
     call: &Call,
     title: &str,
 ) {
-    let Some(board) = crate::views::whiteboard::board_of(app, key) else {
-        stage(app, ui, pal, call, title);
-        return;
-    };
-    egui::Panel::bottom(("board-stage", key.0))
-        .resizable(true)
-        .default_size(220.0)
-        .frame(Frame::new().fill(STAGE))
-        .show(ui, |ui| stage(app, ui, pal, call, title));
-    crate::views::whiteboard::stage(app, ui, pal, key, board);
+    let board = crate::views::content::on_stage(app, key);
+    // As the Windows client: the window grows to the content's size once it is shown
+    // (embedded windows keep their size).
+    match board {
+        Some(_) if !ui.ctx().embed_viewports() && app.board_grown.insert(key) => {
+            let r = ui.ctx().content_rect();
+            let size = egui::vec2(
+                r.width().max(BOARD_WINDOW.x),
+                r.height().max(BOARD_WINDOW.y),
+            );
+            if size != r.size() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+        }
+        None => {
+            app.board_grown.remove(&key);
+        }
+        _ => {}
+    }
+    stage(app, ui, pal, call, title, board.map(|b| (key, b)));
 }
+
+/// The conversation window's size with a whiteboard (about the Windows client's).
+const BOARD_WINDOW: egui::Vec2 = egui::vec2(980.0, 660.0);
 
 /// The IM pane's width beside a call's stage (design: as wide as the Windows client's).
 const IM_PANE_WIDTH: f32 = 320.0;
@@ -933,7 +952,7 @@ fn file_cards(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &C
 /// Participants and meeting content at the right.
 fn side_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &Conversation) {
     let t = app.t;
-    if app.participants_open.contains(&key) || c.content.is_some() {
+    if app.participants_open.contains(&key) || app.content_pane.contains(&key) {
         egui::Panel::left(("conv-side", key.0))
             .resizable(true)
             .default_size(IM_PANE_WIDTH)
@@ -1077,8 +1096,29 @@ fn side_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &C
                     // The meeting's content when shown without the participants (the Windows
                     // client keeps it out of the participants pane; "Present" opens it).
                     let roster = app.participants_open.contains(&key);
-                    if !roster && c.is_group() && c.state == ConvState::Open {
-                        crate::views::content::block(app, ui, pal, key);
+                    if !roster && app.content_pane.contains(&key) {
+                        // "Manage content", with a close button as the participants have.
+                        ui.horizontal(|ui| {
+                            ui.add_space((ui.available_width() - 22.0).max(0.0));
+                            if icons::button(
+                                ui,
+                                Icon::Close,
+                                t.close,
+                                20.0,
+                                false,
+                                true,
+                                pal.muted,
+                                pal.primary,
+                            )
+                            .on_hover_text(t.close)
+                            .clicked()
+                            {
+                                app.content_pane.remove(&key);
+                            }
+                        });
+                        if c.is_group() && c.state == ConvState::Open {
+                            crate::views::content::block(app, ui, pal, key);
+                        }
                     }
                 });
             });
@@ -1354,7 +1394,7 @@ pub fn meeting_audio_dialog(app: &mut CommsUi, ctx: &egui::Context) {
 }
 
 /// A new poll: the question and up to seven choices, as the Windows client's poll dialog.
-pub fn poll_dialog(app: &mut CommsUi, ctx: &egui::Context) {
+fn poll_dialog(app: &mut CommsUi, ctx: &egui::Context) {
     let t = app.t;
     let Some((key, mut question, mut choices)) = app.poll_dialog.take() else {
         return;
@@ -1475,9 +1515,12 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
         .conversation(key)
         .is_some_and(|c| c.peer.is_some() && c.room.is_none())
         && app.state.capabilities.file_transfer.usable();
-    if ui
-        .add_enabled(one_peer, egui::Button::new(t.file_send))
-        .clicked()
+    let is_group = app.state.conversation(key).is_some_and(|c| c.is_group());
+    // In a meeting the Windows client offers no file here (its attachments are meeting content).
+    if !is_group
+        && ui
+            .add_enabled(one_peer, egui::Button::new(t.file_send))
+            .clicked()
     {
         app.emit(UiIntent::SendFile { key });
         ui.close();
@@ -1515,50 +1558,107 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
-    // New content (MS-PSOM §3.2.4.1.4): a whiteboard at once, a poll after its dialog.
+    // As the Windows client: "More …" asks what to start (a whiteboard or a poll), "Manage
+    // content" opens the meeting's content.
     let in_meeting = app
         .state
         .conversation(key)
         .is_some_and(|c| c.is_group() && c.session.is_some());
     let gate = app.state.capabilities.meeting_content.clone();
-    if ui
-        .add_enabled(
-            in_meeting && gate.usable(),
-            egui::Button::new(t.whiteboard_new),
-        )
-        .clicked()
-    {
-        if let Some(c) = app.state.conversation_mut(key) {
-            if c.content.is_none() {
-                c.content = Some(crate::content::MeetingContent::default());
-            }
+    if is_group {
+        ui.separator();
+        if ui
+            .add_enabled(
+                in_meeting && gate.usable(),
+                egui::Button::new(t.content_more),
+            )
+            .clicked()
+        {
+            app.start_picker = Some(key);
+            ui.close();
         }
-        app.board_closed.remove(&key);
-        app.emit(UiIntent::CreateContent {
-            key,
-            content: crate::content::NewContent::Whiteboard {
-                title: t.content_whiteboard.to_string(),
-            },
+        ui.separator();
+        if ui
+            .add_enabled(gate.usable(), egui::Button::new(t.content_manage))
+            .on_hover_text(t.content_show_tip)
+            .clicked()
+        {
+            if app
+                .state
+                .conversation(key)
+                .is_some_and(|c| c.content.is_none())
+            {
+                app.emit(UiIntent::JoinContent { key });
+            }
+            app.content_pane.insert(key);
+            ui.close();
+        }
+    }
+}
+
+/// A new whiteboard in the meeting (MS-PSOM §3.2.4.1.4), shown at once.
+fn new_whiteboard(app: &mut CommsUi, key: ConvKey) {
+    let t = app.t;
+    if let Some(c) = app.state.conversation_mut(key) {
+        if c.content.is_none() {
+            c.content = Some(crate::content::MeetingContent::default());
+        }
+    }
+    app.board_closed.remove(&key);
+    app.emit(UiIntent::CreateContent {
+        key,
+        content: crate::content::NewContent::Whiteboard {
+            title: t.content_whiteboard.to_string(),
+        },
+    });
+}
+
+/// "What would you like to start?": a whiteboard or a poll, as the Windows client's choice
+/// over the stage.
+fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
+    if app.start_picker != Some(key) {
+        return;
+    }
+    let t = app.t;
+    let light = egui::Color32::from_gray(235);
+    let modal = egui::Modal::new(egui::Id::unique(("start-picker", key.0)))
+        .frame(
+            Frame::new()
+                .fill(egui::Color32::from_gray(48))
+                .inner_margin(Margin::same(20)),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new(t.content_start_what)
+                    .size(theme::text::HEADING)
+                    .color(light),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                for (label, board) in [(t.content_start_board, true), (t.content_start_poll, false)]
+                {
+                    let b = egui::Button::new(RichText::new(label).color(light))
+                        .min_size(egui::vec2(120.0, 90.0))
+                        .fill(egui::Color32::from_gray(64));
+                    if ui.add(b).clicked() {
+                        app.start_picker = None;
+                        if board {
+                            new_whiteboard(app, key);
+                        } else {
+                            app.poll_dialog = Some((key, String::new(), vec![String::new(); 3]));
+                        }
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            if ui.button(t.close).clicked() {
+                app.start_picker = None;
+            }
         });
-        ui.close();
+    if modal.should_close() {
+        app.start_picker = None;
     }
-    if ui
-        .add_enabled(in_meeting && gate.usable(), egui::Button::new(t.poll_new))
-        .clicked()
-    {
-        app.poll_dialog = Some((key, String::new(), vec![String::new(); 3]));
-        ui.close();
-    }
-    ui.separator();
-    let is_group = app.state.conversation(key).is_some_and(|c| c.is_group());
-    let gate = app.state.capabilities.meeting_content.clone();
-    if ui
-        .add_enabled(is_group && gate.usable(), egui::Button::new(t.content_show))
-        .clicked()
-    {
-        app.emit(UiIntent::JoinContent { key });
-        ui.close();
-    }
+    let _ = pal;
 }
 
 /// A presenter's commands for one participant.
@@ -2168,7 +2268,14 @@ fn quality_badge(
         });
 }
 
-fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str) {
+fn stage(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    call: &Call,
+    title: &str,
+    board: Option<(ConvKey, (i64, crate::content::ContentKind))>,
+) {
     let t = app.t;
     let caps = app.state.capabilities.clone();
     let connected = matches!(call.state, CallState::Connected { .. });
@@ -2266,6 +2373,30 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
     let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
     captions_overlay(app, ui, call, rect);
     transcript_badge(app, ui, call, rect);
+    // A whiteboard (its tools at the right) or a poll takes the stage, the participants small at
+    // the bottom right, as in the Windows client.
+    if let Some((key, shown)) = board {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        crate::views::content::stage(app, &mut child, pal, key, shown);
+        let tools = if shown.1 == crate::content::ContentKind::Whiteboard {
+            crate::views::whiteboard::TOOLS_WIDTH
+        } else {
+            0.0
+        };
+        let canvas = rect.with_max_x(rect.right() - tools);
+        let small = egui::Rect::from_min_max(
+            egui::pos2(
+                canvas.right() - canvas.width() * 0.32,
+                canvas.bottom() - canvas.height() * 0.28,
+            ),
+            canvas.right_bottom() - egui::vec2(8.0, 8.0),
+        );
+        if call.conference.is_some() {
+            meeting_gallery(app, ui, call, small);
+        }
+        ui.horizontal_centered(|ui| stage_controls(app, ui, pal, call, connected, &caps));
+        return;
+    }
     match video_texture(app, ui, call.id) {
         Some(tex) => {
             // The picture as large as fits, aspect kept, centred.
