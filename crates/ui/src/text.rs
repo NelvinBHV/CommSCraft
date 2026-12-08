@@ -799,6 +799,11 @@ texts! {
     cap_meeting_content: "Besprechungsinhalte", "Meeting content";
     content_title: "Besprechungsinhalte", "Meeting content";
     content_show: "Inhalte anzeigen", "Show content";
+    content_manage: "Inhalte verwalten", "Manage content";
+    content_more: "Mehr …", "More …";
+    content_start_what: "Was möchten Sie starten?", "What would you like to start?";
+    content_start_board: "Whiteboard", "Whiteboard";
+    content_start_poll: "Umfrage", "Poll";
     content_show_tip: "Verbindet mit dem Webkonferenz-Server dieser Besprechung: Whiteboards, Folien, Umfragen", "Connects to this meeting's web conferencing server: whiteboards, slides, polls";
     content_connecting: "Verbindung wird aufgebaut …", "Connecting …";
     content_none: "Keine Inhalte in dieser Besprechung.", "No content in this meeting.";
@@ -817,6 +822,8 @@ texts! {
     content_poll_open: "Abstimmung offen", "Voting open";
     content_poll_closed: "Abstimmung geschlossen", "Voting closed";
     content_your_vote: "Ihre Stimme", "Your vote";
+    poll_no_vote: "Ich möchte nicht abstimmen", "I don't want to vote";
+    poll_responses: "Antworten gesamt", "Total responses";
     content_not_drawn: "Folien werden hier noch nicht gezeigt; angezeigt werden Titel, Stand und Anzahl.", "Slides are not shown here yet; titles, position and counts are shown.";
     board_show: "Whiteboard zeigen", "Show the whiteboard";
     board_pen: "Stift", "Pen";

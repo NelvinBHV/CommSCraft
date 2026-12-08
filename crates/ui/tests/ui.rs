@@ -542,10 +542,14 @@ fn meeting_content_shows_polls_with_voting() {
     open_conversation(&mut h, "Projekt Nord");
     button(&h, "Präsentieren").click();
     h.run();
-    button(&h, "Inhalte anzeigen").click();
+    button(&h, "Inhalte verwalten").click();
     h.run();
     h.run();
-    assert!(h.query_by_label_contains("Welcher Termin passt?").is_some());
+    // In the content pane and, presented, on the stage.
+    assert!(h
+        .query_all_by_label_contains("Welcher Termin passt?")
+        .next()
+        .is_some());
     assert!(h
         .query_by_label_contains("Präsentiert von: Anna Weber")
         .is_some());
@@ -571,7 +575,7 @@ fn a_whiteboard_is_shown_and_drawn_on() {
     open_conversation(&mut h, "Projekt Nord");
     button(&h, "Präsentieren").click();
     h.run();
-    button(&h, "Inhalte anzeigen").click();
+    button(&h, "Inhalte verwalten").click();
     h.run();
     h.run();
     assert!(h.query_by_label_contains("2 Anmerkungen").is_some());
@@ -622,7 +626,8 @@ fn a_whiteboard_is_shown_and_drawn_on() {
         } if *k == key => Some(points.clone()),
         _ => None,
     });
-    let points = stroke.expect("a pen stroke");
+    let points =
+        stroke.unwrap_or_else(|| panic!("a pen stroke: {:?} canvas {canvas:?}", h.state().intents));
     assert!(points.len() >= 3, "{points:?}");
     let (a, b) = (points[0], points[points.len() - 1]);
     assert_eq!(
@@ -702,14 +707,18 @@ fn whiteboards_and_polls_are_created_from_the_present_menu() {
     open_conversation(&mut h, "Projekt Nord");
     button(&h, "Präsentieren").click();
     h.run();
-    button(&h, "Whiteboard öffnen").click();
+    button(&h, "Mehr …").click();
+    h.run();
+    button(&h, "Whiteboard").click();
     h.run();
     let key = h.state().ui.selected_conversation().unwrap();
     assert!(h.state().intents.iter().any(|i| matches!(i,
         UiIntent::CreateContent { key: k, content: NewContent::Whiteboard { .. } } if *k == key)));
     button(&h, "Präsentieren").click();
     h.run();
-    button(&h, "Umfrage erstellen").click();
+    button(&h, "Mehr …").click();
+    h.run();
+    button(&h, "Umfrage").click();
     h.run();
     for (label, text) in [
         ("Frage", "Mittag?"),
@@ -3266,4 +3275,84 @@ fn a_group_conversation_is_titled_by_its_size() {
     let t = Lang::En.texts();
     assert_eq!(t.conversation_title(1), "Conversation (1 Participant)");
     assert_eq!(t.conversation_title(3), "Conversation (3 Participants)");
+}
+
+/// As the Windows client: with the meeting's audio connected and once we are let in, its content
+/// is joined by itself, once.
+#[test]
+fn the_meeting_content_is_joined_with_the_audio() {
+    let mut ui = demo_quiet();
+    let me = ui.state.me.uri.clone();
+    let key = open_meeting(&mut ui).unwrap();
+    if let Some(c) = ui.state.conversation_mut(key) {
+        c.content = None;
+    }
+    let roster = |me: &str, waiting: bool| AppEvent::Participants {
+        session: 7,
+        participants: vec![
+            member("sip:tim@beispiel.invalid", "Tim", false),
+            member(me, "Ich", waiting),
+        ],
+    };
+    ui.apply(roster(&me, true));
+    ui.apply(AppEvent::CallStarted {
+        id: 21,
+        peer: String::new(),
+        incoming: false,
+        at: NOW,
+    });
+    ui.apply(AppEvent::ConferenceCall { id: 21, session: 7 });
+    ui.apply(AppEvent::CallConnected { id: 21, at: NOW });
+    let joins = |ui: &mut CommsUi| {
+        ui.take_intents()
+            .iter()
+            .filter(|i| matches!(i, UiIntent::JoinContent { key: k } if *k == key))
+            .count()
+    };
+    // Still in the lobby: nothing yet.
+    assert_eq!(joins(&mut ui), 0);
+    ui.apply(roster(&me, false));
+    assert_eq!(joins(&mut ui), 1);
+    // Not again.
+    ui.apply(roster(&me, false));
+    assert_eq!(joins(&mut ui), 0);
+}
+
+/// A presented poll takes the stage as in the Windows client: its choices vote, "I don't want to
+/// vote" is where everybody starts.
+#[test]
+fn a_presented_poll_is_on_the_stage() {
+    let mut ui = demo_quiet();
+    let key = open_meeting(&mut ui).unwrap();
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    button(&h, "Präsentieren").click();
+    h.run();
+    button(&h, "Inhalte verwalten").click();
+    h.run();
+    h.run();
+    if let Some(m) = h
+        .state_mut()
+        .ui
+        .state
+        .conversation_mut(key)
+        .and_then(|c| c.content.as_mut())
+    {
+        m.presented = 2;
+    }
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Ich möchte nicht abstimmen").is_some());
+    assert!(h.query_by_label_contains("Antworten gesamt").is_some());
+    h.query_all_by_label("Mittwoch")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::RadioButton)
+        .expect("a choice")
+        .click();
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::Vote {
+        key,
+        content: 2,
+        choice: 1
+    }));
 }

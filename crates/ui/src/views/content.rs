@@ -6,7 +6,7 @@ use crate::content::{ContentItem, ContentKind, ContentState, MeetingContent};
 use crate::model::{ConvKey, Gate};
 use crate::theme::{self, Palette};
 use crate::widgets;
-use egui::{RichText, Ui};
+use egui::{Color32, RichText, Ui};
 
 fn kind_word(app: &CommsUi, k: ContentKind) -> &'static str {
     let t = app.t;
@@ -197,4 +197,144 @@ fn entry(
             }
         }
     }
+}
+
+/// What the conversation's stage shows of the meeting's content: a whiteboard (one the user
+/// opened, else the presented one), else the presented poll, unless the user closed it.
+pub fn on_stage(app: &CommsUi, key: ConvKey) -> Option<(i64, ContentKind)> {
+    if let Some(id) = crate::views::whiteboard::board_of(app, key) {
+        return Some((id, ContentKind::Whiteboard));
+    }
+    let m = app.state.conversation(key)?.content.as_ref()?;
+    let poll = m
+        .items
+        .iter()
+        .any(|i| i.id == m.presented && i.kind == ContentKind::Poll && i.poll.is_some());
+    (poll && !app.board_closed.contains(&key)).then_some((m.presented, ContentKind::Poll))
+}
+
+/// The stage's content: the whiteboard with its tools or the poll.
+pub fn stage(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    key: ConvKey,
+    shown: (i64, ContentKind),
+) {
+    match shown.1 {
+        ContentKind::Whiteboard => crate::views::whiteboard::stage(app, ui, pal, key, shown.0),
+        _ => poll_stage(app, ui, key, shown.0),
+    }
+}
+
+/// A presented poll on the stage, as the Windows client shows it: the question, each choice with
+/// its share of the votes, "I don't want to vote" and whether voting is open.
+fn poll_stage(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, content: i64) {
+    let t = app.t;
+    let Some(p) = app
+        .state
+        .conversation(key)
+        .and_then(|c| c.content.as_ref())
+        .and_then(|m| m.items.iter().find(|i| i.id == content))
+        .and_then(|i| i.poll.clone())
+    else {
+        return;
+    };
+    // At least room for the question and the bars (an embedded window grows to it).
+    let rect = egui::Rect::from_min_size(
+        ui.max_rect().min,
+        ui.max_rect().size().max(egui::vec2(420.0, 300.0)),
+    );
+    ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+    let ink = Color32::from_gray(40);
+    let muted = Color32::from_gray(110);
+    let accent = Color32::from_rgb(30, 110, 190);
+    let mut area = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(26.0, 22.0)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let ui_p = &mut area;
+    ui_p.label(
+        RichText::new(&p.question)
+            .size(theme::text::HEADING + 4.0)
+            .color(accent),
+    );
+    ui_p.add_space(14.0);
+    let total: i64 = p.results.iter().copied().filter(|n| *n > 0).sum();
+    let width = ui_p.available_width();
+    for (i, choice) in p.choices.iter().enumerate() {
+        if choice.is_empty() {
+            continue;
+        }
+        let index = i as i64;
+        let count = p.results.get(i).copied().unwrap_or(0).max(0);
+        let share = if total > 0 {
+            count.saturating_mul(100) / total
+        } else {
+            0
+        };
+        let mine = p.my_vote == Some(index);
+        ui_p.horizontal(|ui| {
+            let r = ui.add_enabled(
+                p.open,
+                egui::RadioButton::new(mine, RichText::new(choice).color(ink)),
+            );
+            if r.clicked() && !mine {
+                app.emit(UiIntent::Vote {
+                    key,
+                    content,
+                    choice: index,
+                });
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("{share} %")).color(ink).strong());
+            });
+        });
+        // The share as a bar, the votes below it at the right.
+        let (bar, _) = ui_p.allocate_exact_size(egui::vec2(width, 4.0), egui::Sense::hover());
+        let bar = bar.with_min_x(bar.left() + 16.0);
+        ui_p.painter()
+            .rect_filled(bar, 1.0, Color32::from_gray(200));
+        let filled = bar.with_max_x(bar.left() + bar.width() * share as f32 / 100.0);
+        ui_p.painter().rect_filled(filled, 1.0, accent);
+        ui_p.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            ui.label(
+                RichText::new(count.to_string())
+                    .size(theme::text::SMALL)
+                    .color(muted),
+            );
+        });
+        ui_p.add_space(8.0);
+    }
+    ui_p.separator();
+    // Not voting is where everybody starts (the vote cannot be taken back here).
+    ui_p.add_enabled(
+        false,
+        egui::RadioButton::new(
+            p.my_vote.is_none(),
+            RichText::new(t.poll_no_vote).color(ink),
+        ),
+    );
+    ui_p.add_space(12.0);
+    ui_p.horizontal(|ui| {
+        ui.label(
+            RichText::new(if p.open {
+                t.content_poll_open
+            } else {
+                t.content_poll_closed
+            })
+            .size(theme::text::SMALL)
+            .color(muted),
+        );
+        ui.label(
+            RichText::new(format!("| {}: {total}", t.poll_responses))
+                .size(theme::text::SMALL)
+                .color(muted),
+        );
+        if ui.small_button(t.board_close).clicked() {
+            app.board_closed.insert(key);
+        }
+    });
+    ui.advance_cursor_after_rect(rect);
 }

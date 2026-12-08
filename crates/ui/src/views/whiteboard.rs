@@ -42,7 +42,13 @@ fn color(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
-/// The whiteboard with its tools.
+/// The smallest stage: the tools and some board beside them.
+const MIN_STAGE: Vec2 = Vec2::new(TOOLS_WIDTH + 360.0, 260.0);
+
+/// The width of the tools at the whiteboard's right.
+pub const TOOLS_WIDTH: f32 = 132.0;
+
+/// The whiteboard with its tools in a column at its right, as in the Windows client.
 pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, content: i64) {
     let t = app.t;
     let Some(item) = app
@@ -54,30 +60,42 @@ pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, conten
     else {
         return;
     };
-    ui.horizontal_wrapped(|ui| {
-        let title = if item.title.is_empty() {
-            t.content_whiteboard.to_string()
-        } else {
-            item.title.clone()
-        };
-        ui.label(egui::RichText::new(title).color(Color32::WHITE));
-        ui.separator();
-        for (tool, label) in [
-            (BoardTool::Pen, t.board_pen),
-            (BoardTool::Highlighter, t.board_highlighter),
-            (BoardTool::Line, t.board_line),
-            (BoardTool::Text, t.board_text),
-            (BoardTool::Eraser, t.board_eraser),
-        ] {
-            if ui
-                .add(egui::Button::new(label).selected(app.board_tool == tool))
-                .clicked()
-            {
-                app.board_tool = tool;
-                app.board_draft.clear();
-            }
+    // At least room for some board beside the tools (an embedded window grows to it).
+    let rect = Rect::from_min_size(ui.max_rect().min, ui.max_rect().size().max(MIN_STAGE));
+    let tools = Rect::from_min_max(
+        Pos2::new(rect.right() - TOOLS_WIDTH, rect.top()),
+        rect.right_bottom(),
+    );
+    let board = rect.with_max_x(tools.left() - 6.0);
+    let mut col = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(tools.shrink2(Vec2::new(6.0, 0.0)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let ui_tools = &mut col;
+    let width = ui_tools.available_width();
+    let title = if item.title.is_empty() {
+        t.content_whiteboard.to_string()
+    } else {
+        item.title.clone()
+    };
+    ui_tools.add(egui::Label::new(egui::RichText::new(title).color(Color32::WHITE)).truncate());
+    ui_tools.add_space(6.0);
+    for (tool, label) in [
+        (BoardTool::Pen, t.board_pen),
+        (BoardTool::Highlighter, t.board_highlighter),
+        (BoardTool::Line, t.board_line),
+        (BoardTool::Text, t.board_text),
+        (BoardTool::Eraser, t.board_eraser),
+    ] {
+        let b = egui::Button::new(label).selected(app.board_tool == tool);
+        if ui_tools.add_sized([width, 24.0], b).clicked() {
+            app.board_tool = tool;
+            app.board_draft.clear();
         }
-        ui.separator();
+    }
+    ui_tools.add_space(6.0);
+    ui_tools.horizontal_wrapped(|ui| {
         for c in COLOURS {
             let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
             ui.painter().rect_filled(r, 3.0, color(c));
@@ -93,25 +111,31 @@ pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, conten
                 app.board_color = c;
             }
         }
-        ui.separator();
-        if ui
-            .add_enabled(!item.shapes.is_empty(), egui::Button::new(t.board_clear))
-            .clicked()
-        {
-            app.emit(UiIntent::Draw {
-                key,
-                content,
-                draw: Draw::Clear,
-            });
-        }
-        if ui.button(t.board_close).clicked() {
-            app.board_open.remove(&key);
-            app.board_closed.insert(key);
-            app.board_draft.clear();
-            app.board_typing = None;
-        }
     });
-    ui.add_space(6.0);
+    ui_tools.add_space(6.0);
+    if ui_tools
+        .add_enabled(
+            !item.shapes.is_empty(),
+            egui::Button::new(t.board_clear).min_size(Vec2::new(width, 24.0)),
+        )
+        .clicked()
+    {
+        app.emit(UiIntent::Draw {
+            key,
+            content,
+            draw: Draw::Clear,
+        });
+    }
+    if ui_tools
+        .add_sized([width, 24.0], egui::Button::new(t.board_close))
+        .clicked()
+    {
+        app.board_open.remove(&key);
+        app.board_closed.insert(key);
+        app.board_draft.clear();
+        app.board_typing = None;
+    }
+    let mut area = ui.new_child(egui::UiBuilder::new().max_rect(board));
     egui::ScrollArea::both()
         .id_salt(("board", key.0, content))
         .auto_shrink([false, false])
@@ -120,7 +144,11 @@ pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, conten
             drag: egui::containers::scroll_area::DragScroll::Never,
             ..Default::default()
         })
-        .show(ui, |ui| canvas(app, ui, pal, key, content, &item.shapes));
+        .show(&mut area, |ui| {
+            canvas(app, ui, pal, key, content, &item.shapes)
+        });
+    // The children take the whole stage: the parent knows the space is used.
+    ui.advance_cursor_after_rect(rect);
 }
 
 fn canvas(
