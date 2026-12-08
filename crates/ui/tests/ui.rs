@@ -3179,3 +3179,91 @@ fn in_the_modern_layout_a_one_to_one_chat_shows_the_persons_card_beside_it() {
     h.run();
     assert!(!h.state().ui.prefs.context_open);
 }
+
+/// One person in a meeting's roster.
+fn member(uri: &str, name: &str, waiting: bool) -> commscraft_ui::model::Participant {
+    commscraft_ui::model::Participant {
+        uri: uri.into(),
+        name: name.into(),
+        presenter: !waiting,
+        waiting,
+        muted: (!waiting).then_some(false),
+        in_chat: !waiting,
+        video: false,
+        sharing: false,
+        recording: false,
+    }
+}
+
+/// "Projekt Nord" opened as a meeting (session 7): its key.
+fn open_meeting(ui: &mut CommsUi) -> Option<commscraft_ui::model::ConvKey> {
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == "Projekt Nord")?;
+    c.state = commscraft_ui::model::ConvState::Open;
+    c.session = Some(7);
+    Some(c.key)
+}
+
+#[test]
+fn the_meeting_audio_waits_until_the_lobby_lets_us_in() {
+    let mut ui = demo_quiet();
+    let me = ui.state.me.uri.clone();
+    let key = open_meeting(&mut ui).unwrap();
+    let wait = |me: &str, waiting: bool| AppEvent::Participants {
+        session: 7,
+        participants: vec![
+            member("sip:tim@beispiel.invalid", "Tim", false),
+            member(me, "Ich", waiting),
+        ],
+    };
+    ui.apply(wait(&me, true));
+    ui.emit(UiIntent::JoinMeetingAudio { key });
+    // The focus turns media away from the lobby: nothing is sent yet.
+    assert!(!ui
+        .take_intents()
+        .iter()
+        .any(|i| matches!(i, UiIntent::JoinMeetingAudio { .. })));
+    // Let in: the audio follows by itself.
+    ui.apply(wait(&me, false));
+    assert!(ui
+        .take_intents()
+        .iter()
+        .any(|i| matches!(i, UiIntent::JoinMeetingAudio { key: k } if *k == key)));
+}
+
+#[test]
+fn waiting_in_the_lobby_has_its_own_stage() {
+    let mut ui = demo_quiet();
+    let me = ui.state.me.uri.clone();
+    let key = open_meeting(&mut ui).unwrap();
+    ui.apply(AppEvent::Participants {
+        session: 7,
+        participants: vec![
+            member("sip:tim@beispiel.invalid", "Tim", false),
+            member(&me, "Ich", true),
+        ],
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    assert!(h.query_by_label("Sie warten im Wartebereich").is_some());
+    h.get_by_label("Wartebereich verlassen").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::EndConversation { key: k } if *k == key)));
+}
+
+#[test]
+fn a_group_conversation_is_titled_by_its_size() {
+    let t = Lang::De.texts();
+    assert_eq!(t.conversation_title(2), "Unterhaltung (2 Teilnehmer)");
+    let t = Lang::En.texts();
+    assert_eq!(t.conversation_title(1), "Conversation (1 Participant)");
+    assert_eq!(t.conversation_title(3), "Conversation (3 Participants)");
+}

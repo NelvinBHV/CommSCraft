@@ -106,9 +106,10 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                     app.windows.retain(|x| *x != w);
                     continue;
                 };
+                let title = window_title(app, c);
                 (
                     ViewportId::from_hash_of(("conv", k.0)),
-                    c.title.clone(),
+                    title,
                     [620.0, 560.0],
                 )
             }
@@ -195,6 +196,19 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     control_requests(app, ctx, pal);
 }
 
+/// A conversation window's title: a group conversation by its size ("Unterhaltung (2
+/// Teilnehmer)", as the Windows client), else the other person.
+fn window_title(app: &CommsUi, c: &Conversation) -> String {
+    if !c.is_group() {
+        return c.title.clone();
+    }
+    let n = c.participants.iter().filter(|p| !p.waiting).count();
+    // We count ourselves before the roster says so.
+    let me = app.state.me.uri.as_str();
+    let n = n + usize::from(!c.participants.iter().any(|p| p.uri == me));
+    app.t.conversation_title(n.max(2))
+}
+
 /// The conversations as tabs of one window: the list on the left (from two on), the chosen one
 /// on the right; closing the window with several tabs asks which to close.
 fn tabbed_window(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette, convs: &[ConvKey]) {
@@ -215,7 +229,7 @@ fn tabbed_window(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette, convs: &
     let title = app
         .state
         .conversation(current)
-        .map(|c| c.title.clone())
+        .map(|c| window_title(app, c))
         .unwrap_or_default();
     let focus = matches!(app.focus_window, Some(Win::Conv(_)));
     let size = [if convs.len() > 1 { 820.0 } else { 620.0 }, 560.0];
@@ -467,9 +481,9 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
         if app.im_call_seen.insert(call.id) && c.messages.is_empty() {
             app.im_hidden.insert(key);
         }
-        // As the Windows client: the window grows by the pane when it opens and shrinks again
-        // when it closes (embedded windows keep their size).
-        let shown = !app.im_hidden.contains(&key);
+        // As the Windows client: the window grows by the pane (the IM or the participants) when
+        // it opens and shrinks again when it closes (embedded windows keep their size).
+        let shown = !app.im_hidden.contains(&key) || app.participants_open.contains(&key);
         if shown != app.im_widened.contains(&key) && !ui.ctx().embed_viewports() {
             // The window's own size (egui reports no inner rectangle for these viewports).
             let r = ui.ctx().content_rect();
@@ -561,11 +575,39 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
             });
         return;
     }
+    // We wait in the meeting's lobby: the stage says so, as in the Windows client.
+    let me = app.state.me.uri.clone();
+    if c.is_group() && c.participants.iter().any(|p| p.uri == me && p.waiting) {
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(STAGE).inner_margin(Margin::same(10)))
+            .show(ui, |ui| lobby_stage(app, ui, key));
+        return;
+    }
     conv_bar(app, ui, pal, key, &c);
     sharing_banner(app, ui, pal, key, &c);
     file_cards(app, ui, pal, key, &c);
     side_panel(app, ui, pal, key, &c);
     crate::views::chats::conversation_body(app, ui, pal, key);
+}
+
+/// The stage while we wait in a meeting's lobby (CB-23): what happens, and leaving.
+fn lobby_stage(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
+    let t = app.t;
+    let light = egui::Color32::from_gray(235);
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
+        ui.label(
+            RichText::new(t.lobby_wait_title)
+                .size(theme::text::HEADING)
+                .color(light),
+        );
+        ui.add_space(6.0);
+        ui.label(RichText::new(t.lobby_wait_text).color(light));
+        ui.add_space(16.0);
+        if ui.button(t.lobby_leave).clicked() {
+            app.emit(UiIntent::EndConversation { key });
+        }
+    });
 }
 
 /// The call's stage, or with a whiteboard shown the whiteboard above a smaller stage.
@@ -894,13 +936,21 @@ fn side_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &C
     if app.participants_open.contains(&key) || c.content.is_some() {
         egui::Panel::left(("conv-side", key.0))
             .resizable(true)
-            .default_size(260.0)
+            .default_size(IM_PANE_WIDTH)
             .frame(
                 Frame::new()
                     .fill(pal.surface)
                     .inner_margin(Margin::same(10)),
             )
             .show(ui, |ui| {
+                // As at the bottom of the Windows client's list: "Invite more people" and
+                // "Participant actions".
+                if app.participants_open.contains(&key) {
+                    egui::Panel::bottom(("conv-side-actions", key.0))
+                        .frame(Frame::new().inner_margin(Margin::symmetric(0, 8)))
+                        .show_separator_line(false)
+                        .show(ui, |ui| participant_actions(app, ui, key, c));
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if app.participants_open.contains(&key) {
                         // As in the Windows client: "PARTICIPANTS" with a close button.
@@ -995,10 +1045,19 @@ fn side_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &C
                             .collect();
                         let groups = [(t.presenters, true), (t.attendees, false)];
                         for (heading, role) in groups {
-                            let members: Vec<&Participant> = shown
+                            // Sorted by name, as in the Windows client.
+                            let mut members: Vec<&Participant> = shown
                                 .iter()
                                 .filter(|p| p.presenter == role || !c.is_group() && role)
                                 .collect();
+                            members.sort_by_cached_key(|p| {
+                                if p.name.is_empty() {
+                                    app.state.name_of(&p.uri)
+                                } else {
+                                    p.name.clone()
+                                }
+                                .to_lowercase()
+                            });
                             if members.is_empty() {
                                 continue;
                             }
@@ -1014,20 +1073,11 @@ fn side_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &C
                             }
                         }
                         ui.add_space(10.0);
-                        // "Invite more people", as at the bottom of the Windows client's list.
-                        let gate = app.state.capabilities.group_chat.clone();
-                        if ui
-                            .add_enabled(gate.usable(), egui::Button::new(t.invite_more))
-                            .clicked()
-                        {
-                            app.new_chat = Some(crate::app::NewChat {
-                                text: String::new(),
-                                purpose: crate::app::AddressFor::Invite(key),
-                            });
-                        }
-                        ui.add_space(10.0);
                     }
-                    if c.is_group() && c.state == ConvState::Open {
+                    // The meeting's content when shown without the participants (the Windows
+                    // client keeps it out of the participants pane; "Present" opens it).
+                    let roster = app.participants_open.contains(&key);
+                    if !roster && c.is_group() && c.state == ConvState::Open {
                         crate::views::content::block(app, ui, pal, key);
                     }
                 });
@@ -1035,8 +1085,48 @@ fn side_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &C
     }
 }
 
-/// One participant: picture, name (a presenter's menu when we present) and the symbols of
-/// what they take part in.
+/// The foot of the participants pane: "Invite more people" and, in a meeting, "Participant
+/// actions" (the audience muted or not, the meeting locked or not – for presenters), as the
+/// Windows client's buttons below its list.
+fn participant_actions(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, c: &Conversation) {
+    let t = app.t;
+    let me = app.state.me.uri.clone();
+    let presenter = c.participants.iter().any(|p| p.uri == me && p.presenter);
+    ui.horizontal_wrapped(|ui| {
+        // Whole words on the buttons: the second goes below when the pane is narrow.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let gate = app.state.capabilities.group_chat.clone();
+        if ui
+            .add_enabled(gate.usable(), egui::Button::new(t.invite_more))
+            .clicked()
+        {
+            app.new_chat = Some(crate::app::NewChat {
+                text: String::new(),
+                purpose: crate::app::AddressFor::Invite(key),
+            });
+        }
+        if c.is_group() && c.state == ConvState::Open {
+            ui.add_enabled_ui(presenter, |ui| {
+                ui.menu_button(t.participant_actions, |ui| {
+                    for (label, command) in [
+                        (t.mute_audience, ConfCommand::MuteAudience(true)),
+                        (t.unmute_audience, ConfCommand::MuteAudience(false)),
+                        (t.lock_meeting, ConfCommand::Lock(true)),
+                        (t.unlock_meeting, ConfCommand::Lock(false)),
+                    ] {
+                        if ui.button(label).clicked() {
+                            app.emit(UiIntent::ConferenceCommand { key, command });
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
+    });
+}
+
+/// One participant: a dot in the presence colour, the name (a presenter's menu when we
+/// present) and the symbols of what they take part in.
 fn participant_row(
     app: &mut CommsUi,
     ui: &mut Ui,
@@ -1052,8 +1142,19 @@ fn participant_row(
         p.name.clone()
     };
     ui.horizontal(|ui| {
-        let presence = app.state.contacts.get(&p.uri).map(|k| k.presence);
-        app.avatar(ui, Some(p.uri.as_str()), &name, 22.0, presence, pal);
+        // As in the Windows client: a dot in the presence colour before the name (the word on
+        // hovering it, never the colour alone).
+        let presence = if p.uri == app.state.me.uri {
+            Some(app.state.me.presence)
+        } else {
+            app.state.contacts.get(&p.uri).map(|k| k.presence)
+        };
+        let (dot, resp) = ui.allocate_exact_size(egui::vec2(12.0, 16.0), egui::Sense::hover());
+        let colour = presence.map_or(pal.quiet, |pr| widgets::presence_colour(pr, pal));
+        ui.painter().circle_filled(dot.center(), 4.5, colour);
+        if let Some(pr) = presence {
+            resp.on_hover_text(t.presence(pr));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, on, label, struck) in [
                 (Icon::Screen, p.sharing, t.sharing_mark, false),
@@ -1648,17 +1749,6 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             app.end_meeting = Some(key);
             ui.close();
         }
-        for (label, command) in [
-            (t.mute_audience, ConfCommand::MuteAudience(true)),
-            (t.unmute_audience, ConfCommand::MuteAudience(false)),
-            (t.lock_meeting, ConfCommand::Lock(true)),
-            (t.unlock_meeting, ConfCommand::Lock(false)),
-        ] {
-            if ui.button(label).clicked() {
-                app.emit(UiIntent::ConferenceCommand { key, command });
-                ui.close();
-            }
-        }
     }
     // As the Windows client's "more" menu: recordings, IM text size, font, help.
     ui.separator();
@@ -2088,9 +2178,17 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
         app.state.name_of(&call.peer)
     };
     let light = egui::Color32::from_gray(235);
-    let state = crate::views::calls::state_text(app, call.state, call.held, call.kind);
-    // As in the Windows client: the participants at the left, the state (with the call's
-    // length) and the add-people button at the right; the name is on the picture.
+    // As in the Windows client: a running call shows only its length; held, ringing and the
+    // like are said in words. The whole state stays the label's name and tooltip.
+    let full = crate::views::calls::state_text(app, call.state, call.held, call.kind);
+    let state = match call.state {
+        CallState::Connected { since } if !call.held => {
+            crate::format::duration(app.now.saturating_sub(since))
+        }
+        _ => full.clone(),
+    };
+    // As in the Windows client: the participants at the left; the connection quality, the
+    // call's length and the add-people button at the right; the name is on the picture.
     let key = app.state.conversation_of_call(call);
     let count = key
         .and_then(|k| app.state.conversation(k))
@@ -2121,11 +2219,6 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
                 .size(theme::text::HEADING - 2.0)
                 .color(light),
         );
-        // The connection quality, as in the Windows client after the participants.
-        if let Some(q) = app.state.call_quality.get(&call.id).cloned() {
-            ui.add_space(6.0);
-            quality_badge(app, ui, pal, &q, light);
-        }
         // Our screen over RDP: the sharing bar, where the viewer has its control button.
         if let Some(sc) = app.state.share_control.get(&call.id).copied() {
             ui.add_space(10.0);
@@ -2151,11 +2244,18 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
                 }
             }
             ui.add_space(8.0);
-            // Cut short when the window is narrow, never over the participants and quality.
-            ui.add(
+            // Cut short when the window is narrow, never over the participants.
+            let shown = ui.add(
                 egui::Label::new(RichText::new(&state).size(theme::text::SMALL).color(light))
                     .truncate(),
             );
+            shown.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, full.as_str()));
+            shown.on_hover_text(&full);
+            // The connection quality left of the length, as the Windows client's bars.
+            if let Some(q) = app.state.call_quality.get(&call.id).cloned() {
+                ui.add_space(6.0);
+                quality_badge(app, ui, pal, &q, light);
+            }
         });
     });
     let controls_h = 46.0;
@@ -2192,6 +2292,8 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
                 .request_repaint_after(std::time::Duration::from_millis(66));
         }
 
+        // A meeting with others in it: their tiles and ours, as the Windows client's gallery.
+        None if call.conference.is_some() && meeting_gallery(app, ui, call, rect) => {}
         None => {
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
@@ -2264,6 +2366,145 @@ fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, call: &Call, title: &str
         }
     }
     ui.horizontal_centered(|ui| stage_controls(app, ui, pal, call, connected, &caps));
+}
+
+/// Most tiles of others on a meeting's stage; the roster names the rest.
+const GALLERY_MAX: usize = 4;
+
+/// A meeting's gallery, as the Windows client's: every other participant (lobby excepted) as a
+/// square tile – the photo, or the person's outline on their colour –, the name on a dark band
+/// at the bottom and the audio state at the top left (a handset struck through when not in the
+/// audio, a microphone struck through when muted); our own tile smaller at the right, bottom
+/// aligned. False when nobody else is in the meeting (the stage then says so).
+fn meeting_gallery(app: &CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) -> bool {
+    let me = app.state.me.uri.clone();
+    let Some(c) = app
+        .state
+        .conversation_of_call(call)
+        .and_then(|k| app.state.conversation(k))
+    else {
+        return false;
+    };
+    let name_of = |p: &Participant| {
+        if p.name.is_empty() {
+            app.state.name_of(&p.uri)
+        } else {
+            p.name.clone()
+        }
+    };
+    let mut others: Vec<(String, Participant)> = c
+        .participants
+        .iter()
+        .filter(|p| p.uri != me && !p.waiting)
+        .map(|p| (name_of(p), p.clone()))
+        .collect();
+    if others.is_empty() {
+        return false;
+    }
+    others.sort_by_key(|(n, _)| n.to_lowercase());
+    others.truncate(GALLERY_MAX);
+    let ours = c.participants.iter().find(|p| p.uri == me).cloned();
+    let n = others.len() as f32;
+    let gap = 16.0;
+    // The large tiles side by side, ours at half their size beside them.
+    let side = ((rect.width() - gap * n) / (n + 0.5))
+        .min(rect.height() * 0.75)
+        .clamp(48.0, 260.0);
+    let small = side * 0.5;
+    let total = side * n + gap * (n - 1.0) + gap + small;
+    let left = rect.center().x - total / 2.0;
+    let top = rect.center().y - side / 2.0;
+    let painter = ui.painter().with_clip_rect(rect);
+    for (i, (name, p)) in others.iter().enumerate() {
+        let at = egui::pos2(left + (side + gap) * i as f32, top);
+        let tile = egui::Rect::from_min_size(at, egui::vec2(side, side));
+        gallery_tile(app, &painter, tile, &p.uri, name, p.muted);
+    }
+    let at = egui::pos2(left + (side + gap) * n, top + side - small);
+    let tile = egui::Rect::from_min_size(at, egui::vec2(small, small));
+    let me_name = app.state.me.name.clone();
+    gallery_tile(
+        app,
+        &painter,
+        tile,
+        &me,
+        &me_name,
+        ours.and_then(|p| p.muted).or(Some(false)),
+    );
+    true
+}
+
+/// One tile of the gallery (see [`meeting_gallery`]).
+fn gallery_tile(
+    app: &CommsUi,
+    painter: &egui::Painter,
+    tile: egui::Rect,
+    uri: &str,
+    name: &str,
+    muted: Option<bool>,
+) {
+    let white = egui::Color32::WHITE;
+    let painter = painter.with_clip_rect(tile.intersect(painter.clip_rect()));
+    match app.photo_texture(painter.ctx(), uri) {
+        Some(tex) => {
+            painter.image(
+                tex.id(),
+                tile,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                white,
+            );
+        }
+        None => {
+            let (bg, fg) = crate::widgets::avatar_colours(name);
+            painter.rect_filled(tile, 0.0, bg);
+            let (c, d) = (tile.center(), tile.width());
+            painter.circle_filled(c - egui::vec2(0.0, d * 0.12), d * 0.17, fg);
+            painter.add(egui::Shape::ellipse_filled(
+                c + egui::vec2(0.0, d * 0.32),
+                egui::vec2(d * 0.3, d * 0.22),
+                fg,
+            ));
+        }
+    }
+    // The name on a dark band at the bottom.
+    let band_h = (tile.height() * 0.18).clamp(16.0, 34.0);
+    let band = egui::Rect::from_min_max(
+        egui::pos2(tile.left(), tile.bottom() - band_h),
+        tile.right_bottom(),
+    );
+    painter.rect_filled(band, 0.0, egui::Color32::from_black_alpha(150));
+    let size = (band_h * 0.55).clamp(11.0, 18.0);
+    let galley = painter.layout(
+        name.to_string(),
+        egui::FontId::proportional(size),
+        white,
+        band.width() - 12.0,
+    );
+    painter.galley(
+        egui::pos2(band.left() + 6.0, band.center().y - galley.size().y / 2.0),
+        galley,
+        white,
+    );
+    // The audio state at the top left.
+    let mark = (tile.width() * 0.12).clamp(12.0, 24.0);
+    let r = egui::Rect::from_min_size(
+        tile.left_top() + egui::vec2(6.0, 6.0),
+        egui::vec2(mark, mark),
+    );
+    let struck = |p: &egui::Painter| {
+        p.line_segment(
+            [r.left_top(), r.right_bottom()],
+            egui::Stroke::new(1.5, white),
+        );
+    };
+    match muted {
+        None => icons::draw(&painter, r, Icon::HangUp, white),
+        Some(true) => {
+            icons::draw(&painter, r, Icon::Mic, white);
+            struck(&painter);
+        }
+        Some(false) => {}
+    }
 }
 
 /// Our screen shared over RDP: who is in control and the "Give control" menu, as the Windows

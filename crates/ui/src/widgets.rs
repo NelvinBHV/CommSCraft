@@ -38,7 +38,7 @@ pub fn initials(name: &str) -> String {
     out
 }
 
-fn avatar_colours(name: &str) -> (Color32, Color32) {
+pub(crate) fn avatar_colours(name: &str) -> (Color32, Color32) {
     // A stable choice from the name (FNV-1a), so a person keeps their colour.
     let mut h: u32 = 0x811C_9DC5;
     for b in name.bytes() {

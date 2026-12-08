@@ -358,7 +358,9 @@ pub fn run(app: &mut DesktopApp, line: &str) {
         "joinlink" => app.handle(UiIntent::JoinMeetingLink {
             link: arg.trim().to_string(),
         }),
-        "accept" => app.handle(UiIntent::AcceptInvitation {
+        // As the notification's "Join" button: through the interface, so its audio choice
+        // follows.
+        "accept" => app.ui.emit(UiIntent::AcceptInvitation {
             index: arg.parse().unwrap_or(0),
         }),
         // The content of the selected meeting conversation; `vote CONTENT CHOICE` in its polls.
