@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 commscraft-audio-alsa = { path = "../audio-alsa" }
+getrandom.workspace = true
 commscraft-avedgea = { path = "../avedgea" }
 commscraft-call-media = { path = "../call-media" }
 commscraft-discovery = { path = "../discovery" }

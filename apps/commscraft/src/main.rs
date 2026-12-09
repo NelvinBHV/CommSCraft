@@ -1872,8 +1872,8 @@ struct Transcript {
     writer: Option<commscraft_client::transcript::Writer>,
     /// The captions were off before (switched off again when it ends).
     captions_were_off: bool,
-    /// In a meeting: the poll that asks for the consent (its question, and its ID once the
-    /// meeting content reports it; I-23), and when it was asked for.
+    /// In a meeting: the poll that asks for the consent (the request's random tag, and the
+    /// poll's ID once the meeting content reports it; I-23), and when it was asked for.
     poll: Option<(String, Option<i64>)>,
     poll_asked: std::time::Instant,
 }
@@ -1936,8 +1936,13 @@ impl DesktopApp {
             .conversation(key)
             .is_some_and(|c| c.focus.is_some());
         let poll = if meeting {
-            use commscraft_client::transcript::{poll_choices, poll_note, poll_question};
-            let question = poll_question(&me);
+            use commscraft_client::transcript::{poll_choices, poll_note, poll_question, poll_tag};
+            // The request's random tag finds its poll again (issue #381); without randomness
+            // nothing is asked.
+            let Some(tag) = poll_tag() else {
+                return;
+            };
+            let question = poll_question(&me, &tag);
             self.handle(UiIntent::CreateContent {
                 key,
                 content: commscraft_ui::content::NewContent::Poll {
@@ -1949,7 +1954,7 @@ impl DesktopApp {
                 key,
                 text: poll_note(&me),
             });
-            Some((question, None))
+            Some((tag, None))
         } else {
             self.handle(UiIntent::SendMessage {
                 key,
@@ -2157,19 +2162,15 @@ impl DesktopApp {
                     if Some(t.key) != key {
                         continue;
                     }
-                    let Some((question, id)) = t.poll.as_mut() else {
+                    let Some((tag, id)) = t.poll.as_mut() else {
                         continue;
                     };
                     match change {
-                        // The server may change spacing or cut the text: our poll is the first
-                        // that starts like the question asked.
+                        // Our poll is the first whose question starts with this request's tag
+                        // (the server may change spacing).
                         Ch::PollQuestion {
                             id: p, question: q, ..
-                        } if id.is_none()
-                            && q.trim().starts_with(
-                                question.split(':').next().unwrap_or(question.as_str()),
-                            ) =>
-                        {
+                        } if id.is_none() && commscraft_client::transcript::is_our_poll(q, tag) => {
                             *id = Some(*p)
                         }
                         Ch::PollResults { id: p, results } if *id == Some(*p) => {
@@ -2179,7 +2180,14 @@ impl DesktopApp {
                                     .and_then(|n| usize::try_from(*n).ok())
                                     .unwrap_or(0)
                             };
-                            if let Some(c) = t.consent.on_poll(count(0), count(1)) {
+                            // Our own "yes" is nobody else's consent (issue #380).
+                            let own_yes = key
+                                .and_then(|k| self.ui.state.conversation(k))
+                                .and_then(|c| c.content.as_ref())
+                                .and_then(|m| m.items.iter().find(|i| i.id == *p))
+                                .and_then(|i| i.poll.as_ref())
+                                .is_some_and(|poll| poll.my_vote == Some(0));
+                            if let Some(c) = t.consent.on_poll(count(0), count(1), own_yes) {
                                 changes.push((*call, c));
                             }
                         }
