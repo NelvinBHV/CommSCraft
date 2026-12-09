@@ -381,6 +381,90 @@ fn the_search_finds_contacts() {
 }
 
 #[test]
+fn the_classic_search_lists_people_as_in_the_windows_client() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    let f = field(&h, "search");
+    f.focus();
+    f.type_text("anna");
+    h.run();
+    // One tab, the people as contact rows; no conversations, messages or history.
+    assert!(h.query_by_label("MEINE KONTAKTE").is_some());
+    assert!(h.query_by_label_contains("Anna Weber, ").is_some());
+    assert!(h.query_by_label_contains("Verlauf laden").is_none());
+    assert!(h.query_by_label("NACHRICHTEN").is_none());
+}
+
+#[test]
+fn the_classic_search_adds_the_address_book_and_says_when_nothing_matched() {
+    let mut h = harness(online(), (420.0, 760.0));
+    h.run();
+    let f = field(&h, "search");
+    f.focus();
+    f.type_text("qxz");
+    // The address book is asked once the text rests (not on every key).
+    h.run();
+    assert!(!h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::SearchDirectory { .. })));
+    for _ in 0..8 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.run();
+    }
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::SearchDirectory { text } if text == "qxz")));
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::SearchResults(Vec::new()));
+    h.run();
+    assert!(h
+        .query_by_label_contains("Keine genaue Übereinstimmung gefunden")
+        .is_some());
+    h.state_mut().ui.state.apply(AppEvent::SearchResults(vec![
+        commscraft_ui::model::Contact::new(
+            "sip:qxz@beispiel.invalid",
+            "Quentin Xaver Zander",
+            commscraft_ui::model::Source::Directory,
+        ),
+    ]));
+    h.run();
+    assert!(h
+        .query_all_by_label_contains("Quentin Xaver Zander")
+        .next()
+        .is_some());
+    assert!(h
+        .query_by_label_contains("Keine genaue Übereinstimmung gefunden")
+        .is_none());
+}
+
+#[test]
+fn earlier_conversations_are_limited_to_the_person() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    h.query_all_by_label_contains("Anna Weber, ")
+        .next()
+        .expect("Anna's row")
+        .click_secondary();
+    h.run();
+    h.get_by_label("Frühere Unterhaltungen suchen").click();
+    h.run();
+    assert!(h
+        .query_by_label_contains("Frühere Unterhaltungen mit Anna Weber")
+        .is_some());
+    h.get_by_label("Alle anzeigen").click();
+    h.run();
+    assert!(h
+        .query_by_label_contains("Frühere Unterhaltungen mit")
+        .is_none());
+}
+
+#[test]
 fn english_texts_render() {
     let mut h = harness(demo_ui(Lang::En), (420.0, 760.0));
     h.run();
@@ -2325,7 +2409,9 @@ fn the_voice_enhancement_is_chosen_in_the_options() {
 #[test]
 fn the_search_finds_messages_and_the_loaded_history() {
     use commscraft_ui::model::HistoryEntry;
+    // The modern layout's search covers conversations, messages and the history.
     let mut ui = online();
+    ui.prefs.modern_layout = true;
     ui.state.apply(AppEvent::ConversationStarted {
         session: 6,
         peer: "sip:tim@beispiel.invalid".into(),
@@ -2339,7 +2425,7 @@ fn the_search_finds_messages_and_the_loaded_history() {
         at: NOW,
         urgent: false,
     });
-    let mut h = harness(ui, (420.0, 900.0));
+    let mut h = harness(ui, (1440.0, 900.0));
     h.run();
     let f = field(&h, "search");
     f.focus();
