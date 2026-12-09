@@ -157,7 +157,7 @@ texts! {
     copy: "Kopieren", "Copy";
     find_previous: "Frühere Unterhaltungen suchen", "Find previous conversations";
     status_alert: "Für Statusänderungsbenachrichtigungen markieren", "Tag for status change alerts";
-    rel_none: "Niemand hat diese Beziehung.", "No one has this relationship.";
+    rel_none: "Niemand hat diese Beziehung.", "No one is in this access level.";
     status_group_online: "Online", "Online";
     status_group_away: "Abwesend", "Away";
     status_group_unknown: "Unbekannt", "Unknown";
@@ -167,7 +167,9 @@ texts! {
     status_none_unknown: "Bei niemandem ist der Status unbekannt.", "No one's status is unknown.";
     status_none_unavailable: "Niemand ist nicht verfügbar.", "No one is unavailable.";
     no_new_subscribers: "Niemand Neues hat Sie hinzugefügt.", "Nobody new has added you.";
-    added_you: "hat Sie zur Kontaktliste hinzugefügt", "added you to their contacts";
+    new_about: "Hier stehen Personen, die Sie als Kontakt hinzugefügt haben. Fügen Sie sie Ihrer Kontaktliste hinzu, damit sie Sie erreichen und sehen, wann Sie da sind.", "People who added you as a contact are listed here. Add them to your contacts so they can reach you and see when you are around.";
+    clear_request: "Anfrage löschen", "Clear request";
+    block_contact: "Kontakt blockieren", "Block contact";
     distribution_group: "Verteilerliste", "Distribution list";
     dg_loading: "Mitglieder werden aus dem Adressbuch geholt …", "Getting the members from the address book …";
     dg_failed: "Mitglieder nicht verfügbar", "Members not available";

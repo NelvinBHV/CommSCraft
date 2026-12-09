@@ -978,20 +978,93 @@ fn a_distribution_group_lists_its_members_when_open() {
 fn the_new_view_adds_a_subscriber_to_the_contacts() {
     let mut h = harness(demo_quiet(), (420.0, 760.0));
     h.run();
+    // The contacts tab counts the new people, as the Windows client does.
+    assert_eq!(h.state().ui.state.subscribers.len(), 1);
     h.get_by_label("NEU").click();
     h.run();
-    assert!(h.query_by_label_contains("Jana Koch").is_some());
-    h.get_by_label("Zu Kontakten hinzufügen").click();
+    assert!(h
+        .query_by_label_contains("Personen, die Sie als Kontakt hinzugefügt haben")
+        .is_some());
+    // A contact row with the status, the actions in its menu.
+    h.get_by_label("Jana Koch, Verfügbar").click_secondary();
+    h.run();
+    h.get_by_label("Zu Kontakten hinzufügen").hover();
+    h.run();
+    h.get_by_label("Andere Kontakte").click();
     h.run();
     let i = &h.state().intents;
     assert!(i.iter().any(
-        |i| matches!(i, UiIntent::AddContact { uri, name, group: None }
-        if uri.starts_with("sip:jana.koch@") && name == "Jana Koch")
+        |i| matches!(i, UiIntent::AddContact { uri, group: None, .. }
+        if uri.starts_with("sip:jana.koch@"))
     ));
     assert!(i
         .iter()
         .any(|i| matches!(i, UiIntent::AcknowledgeSubscriber { uri } if uri.starts_with("sip:jana.koch@"))));
     assert!(h.state().ui.state.subscribers.is_empty());
+}
+
+#[test]
+fn a_request_from_another_domain_shows_the_address() {
+    // A name on a request from outside the own domain is chosen by the other side: the row
+    // shows the address next to it, so it cannot pass for a colleague.
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::NewSubscriber(commscraft_ui::model::Subscriber {
+            uri: "sip:jana.koch@fremd.invalid".into(),
+            name: "Jana Koch\u{202e}".into(),
+            presence: commscraft_ui::model::Presence::Unknown,
+        }));
+    h.run();
+    h.get_by_label("NEU").click();
+    h.run();
+    assert!(h
+        .query_all_by_label_contains("Jana Koch (jana.koch@fremd.invalid)")
+        .next()
+        .is_some());
+    // The colleague from the own domain keeps the plain name.
+    assert!(h.query_by_label("Jana Koch, Verfügbar").is_some());
+}
+
+#[test]
+fn a_right_click_on_the_name_opens_the_row_menu() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    h.get_by_label("NEU").click();
+    h.run();
+    // The name's own text, not the row: the click reaches the row beneath.
+    h.get_by_label("Jana Koch").click_secondary();
+    h.run();
+    assert!(h.query_by_label("Anfrage löschen").is_some());
+}
+
+#[test]
+fn a_request_is_cleared_or_blocked_from_its_menu() {
+    for (item, blocks) in [("Anfrage löschen", false), ("Kontakt blockieren", true)] {
+        let mut h = harness(demo_quiet(), (420.0, 760.0));
+        h.run();
+        h.get_by_label("NEU").click();
+        h.run();
+        h.get_by_label("Jana Koch, Verfügbar").click_secondary();
+        h.run();
+        h.get_by_label(item).click();
+        h.run();
+        let i = &h.state().intents;
+        assert!(i
+            .iter()
+            .any(|i| matches!(i, UiIntent::AcknowledgeSubscriber { .. })));
+        assert_eq!(
+            i.iter().any(|i| matches!(
+                i,
+                UiIntent::SetRelation { uri, relation: Some(commscraft_ui::model::Relation::Blocked) }
+                if uri.starts_with("sip:jana.koch@")
+            )),
+            blocks
+        );
+        assert!(!i.iter().any(|i| matches!(i, UiIntent::AddContact { .. })));
+        assert!(h.state().ui.state.subscribers.is_empty());
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (preferences and autostart files, fuzzing: issues #382, #387, #388, #389)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (contact requests: the address beside a name from another domain)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -159,6 +159,12 @@ This page lists the rules every crate follows and how each is enforced. The gene
   private (0700) when CommSCraft creates it (issue #379); it ends at 64 MiB, and a write that
   fails ends the transcript, said in the chat and the call window (issue #385). The chat hears
   "discarded" only once the file is deleted, else that it could not be (issue #384).
+- **Contact requests:** the name on a request from someone who added the user comes from the
+  request and, for an address outside the own domain, is chosen by the other side (inference).
+  The *New* view therefore shows the address next to such a name and always on hover, prefers
+  the name from the contact list or contact card, and cleans it like all display text. Nothing
+  happens without the user: adding, clearing and blocking are explicit menu actions, and
+  blocking also answers the request.
 - **Credentials in HTTP requests:** the `Authorization` value is moved, not copied, into a buffer
   wiped when dropped, and so is the request head that carries it (sized up front so it never
   moves; issue #354).

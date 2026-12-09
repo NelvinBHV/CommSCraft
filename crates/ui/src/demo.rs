@@ -342,6 +342,7 @@ pub fn populate(state: &mut AppState, now: u64, lang: Lang) {
     state.apply(AppEvent::NewSubscriber(crate::model::Subscriber {
         uri: uri("jana.koch"),
         name: "Jana Koch".into(),
+        presence: crate::model::Presence::Available,
     }));
     // The plain groups of the contact list (for moving and adding into them).
     let mut groups: Vec<String> = state.contacts.values().map(|c| c.group.clone()).collect();

@@ -5663,9 +5663,18 @@ impl Session {
                 self.routing = f;
             }
             E::NewSubscriber { uri, name } => {
+                // Their presence and contact card, as for a contact: the view shows the status,
+                // and the name from the card (the subscription skips addresses already watched).
+                more.extend(self.engine.command(
+                    C::WatchPresence {
+                        uris: vec![uri.clone()],
+                    },
+                    now(),
+                ));
                 out.event(AppEvent::NewSubscriber(commscraft_ui::model::Subscriber {
                     uri,
                     name,
+                    presence: commscraft_ui::model::Presence::Unknown,
                 }))
             }
             E::Diagnostic {
