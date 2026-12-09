@@ -1,0 +1,47 @@
+# Coverage-guided fuzzing of the parsers that read hostile input (issue #389), on standard
+# GitHub-hosted runners only (no runners or services that cause costs). Weekly ten minutes per
+# target; a change to the fuzz targets runs each one for a minute. A crash fails the job and
+# keeps the input as an artifact.
+name: fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+  pull_request:
+    paths: ["fuzz/**", ".github/workflows/fuzz.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [sip, sdp, xml, stun, rtp, psom]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Toolchain (nightly, for the sanitizer)
+        run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      - name: cargo-fuzz (pinned)
+        run: cargo install --locked cargo-fuzz --version 0.13.2
+      - name: Fuzz ${{ matrix.target }}
+        env:
+          SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+        run: cargo fuzz run --fuzz-dir fuzz ${{ matrix.target }} -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=2048
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

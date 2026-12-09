@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (transcript file: issues #379, #384, #385)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (preferences and autostart files, fuzzing: issues #382, #387, #388, #389)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -141,10 +141,12 @@ This page lists the rules every crate follows and how each is enforced. The gene
   sends back only bounded text; the client drops audio when the helper is behind, the helper
   drops the queue of a stream that ended (issue #318) and ends with the client
   (`PR_SET_PDEATHSIG`).
-- **Local state files:** the per-account trust file and the endpoint ID are written to a new
+- **Local state files:** the per-account trust file, the endpoint ID, the desktop client's
+  preferences (issues #382, #388) and its autostart entry (issue #387) are written to a new
   0600 file that is renamed into place, never through a symbolic link, and read only as regular
-  files – opened with `O_NOFOLLOW`, checked on the opened file and bounded (256 KiB; issue #355);
-  their directory is a real directory set to 0700 (issue #320).
+  files – opened with `O_NOFOLLOW`, checked on the opened file and bounded (256 KiB, the
+  preferences 64 KiB; issue #355); CommSCraft's own directory is a real directory set to 0700
+  (issue #320), the autostart entry lives in the desktop's autostart folder.
 - **Transcript consent:** a transcript runs only while every present participant agreed. In the
   chat only the words the request asks for count ("ja"/"yes", "nein"/"no", "stopp"/"stop"; no
   "ok" or single letters, issue #383); agreeing counts from present participants, declining and
@@ -167,4 +169,7 @@ This page lists the rules every crate follows and how each is enforced. The gene
   The desktop client is built without eframe's `accesskit` feature for now: its Linux adapter
   still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` are listed as
   unmaintained (RUSTSEC-2026-0370 … 0372); the screen reader bridge follows with zbus 6.
-- **Planned CI additions (free runners only):** longer fuzzing runs as a scheduled job.
+- **Fuzzing (issue #389):** coverage-guided fuzz targets (cargo-fuzz, libFuzzer) for the parsers
+  that read hostile input – SIP, SDP, XML, STUN/MS-TURN, RTP/RTCP and MS-PSOM – in `fuzz/`; the
+  workflow `fuzz` runs each for ten minutes every week and for a minute when the targets change,
+  on free runners only, and keeps a crashing input as an artifact.
