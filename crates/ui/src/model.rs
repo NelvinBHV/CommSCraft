@@ -1368,11 +1368,15 @@ pub fn relation_key(uri: &str) -> String {
     label(base).to_ascii_lowercase()
 }
 
-/// Someone who added the user to their contact list.
+/// Someone who added the user to their contact list. The name is the one the server reports
+/// for the request; for someone outside the own domain it is chosen by the other side
+/// (inference), so the view always shows the address too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscriber {
     pub uri: String,
     pub name: String,
+    /// Watched like a contact's while the request is listed (as the Windows client shows it).
+    pub presence: Presence,
 }
 
 /// Members of a distribution group kept at most.
@@ -1915,6 +1919,11 @@ impl AppState {
                             }
                             m.note = clean(&note, 1024, false);
                         }
+                    }
+                }
+                for s in &mut self.subscribers {
+                    if s.uri.eq_ignore_ascii_case(&uri) {
+                        s.presence = presence.unwrap_or(Presence::Offline);
                     }
                 }
                 for d in &mut self.delegators {
@@ -2838,6 +2847,7 @@ impl AppState {
                     self.subscribers.push(Subscriber {
                         uri,
                         name: label(&s.name),
+                        presence: s.presence,
                     });
                 }
             }

@@ -316,7 +316,13 @@ fn tabs(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         + app.state.unread_total();
     ui.horizontal(|ui| {
         for (tab, icon, label, badge) in [
-            (MainTab::Contacts, Icon::Person, t.tab_contacts, 0),
+            // The number of new people who added the user, as the Windows client shows it.
+            (
+                MainTab::Contacts,
+                Icon::Person,
+                t.tab_contacts,
+                app.state.subscribers.len(),
+            ),
             (
                 MainTab::Conversations,
                 Icon::Clock,
@@ -996,7 +1002,13 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 ui.painter()
                     .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, pal.border));
                 ui.add_space(2.0);
-                let head = format!("{} ({})", name.to_uppercase(), members.len());
+                // The Windows client counts the members of the own groups only, not of the
+                // favourites, the status and the relationship sections.
+                let head = if grouped && name != t.favorites {
+                    format!("{} ({})", name.to_uppercase(), members.len())
+                } else {
+                    name.to_uppercase()
+                };
                 let movable = grouped && !fixed.contains(&name);
                 let header = ui
                     .horizontal(|ui| {
@@ -1219,6 +1231,17 @@ pub fn contact_row_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: &str) 
 }
 
 fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> egui::Response {
+    contact_row_with(app, ui, pal, c, contact_menu)
+}
+
+/// A contact row with the given context menu.
+fn contact_row_with(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    pal: &Palette,
+    c: &Contact,
+    menu: fn(&mut CommsUi, &mut Ui, &str),
+) -> egui::Response {
     let t = app.t;
     let two_lines = !app.prefs.compact_contacts;
     // Rows and photos a little larger, as the Windows client's (I-26).
@@ -1233,6 +1256,9 @@ fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> eg
             .max_rect(rect.shrink2(Vec2::new(4.0, 2.0)))
             .layout(Layout::left_to_right(Align::Center)),
     );
+    // The texts are not selectable, so a click or right-click on the name reaches the row (its
+    // menu and the double-click open anywhere on it, as in the Windows client).
+    child.style_mut().interaction.selectable_labels = false;
     app.avatar(
         &mut child,
         Some(c.uri.as_str()),
@@ -1314,7 +1340,7 @@ fn contact_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, c: &Contact) -> eg
         // The modern layout shows the chosen contact's card beside the list.
         app.open_card(&c.uri);
     }
-    resp.context_menu(|ui| contact_menu(app, ui, &c.uri));
+    resp.context_menu(|ui| menu(app, ui, &c.uri));
     resp
 }
 
@@ -1498,44 +1524,117 @@ fn group_menu(app: &mut CommsUi, header: &egui::Response, name: &str, empty: boo
 /// People who added the user: add them, or let them be.
 fn subscribers(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
+    // As in the Windows client: a note on what the view lists, then each person as a contact
+    // row with the status; adding, clearing and blocking are in the row's menu.
+    ui.add(
+        egui::Label::new(
+            RichText::new(t.new_about)
+                .size(theme::text::SMALL)
+                .color(pal.ink),
+        )
+        .wrap(),
+    );
+    ui.add_space(8.0);
     let list = app.state.subscribers.clone();
     if list.is_empty() {
         ui.label(RichText::new(t.no_new_subscribers).color(pal.muted));
     }
-    for s in list {
-        ui.horizontal(|ui| {
-            let name = if s.name.is_empty() {
-                app.state.name_of(&s.uri)
-            } else {
-                s.name.clone()
-            };
-            app.avatar(ui, Some(s.uri.as_str()), &name, 30.0, None, pal);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(&name).color(pal.ink));
-                ui.label(
-                    RichText::new(t.added_you)
-                        .size(theme::text::SMALL)
-                        .color(pal.muted),
-                );
-                ui.horizontal(|ui| {
-                    if ui.button(t.add_to_contacts).clicked() {
-                        app.emit(UiIntent::AddContact {
-                            uri: s.uri.clone(),
-                            name: s.name.clone(),
-                            group: None,
-                        });
-                        app.emit(UiIntent::AcknowledgeSubscriber { uri: s.uri.clone() });
-                        app.state.subscribers.retain(|x| x.uri != s.uri);
-                    }
-                    if ui.button(t.ignore).clicked() {
-                        app.emit(UiIntent::AcknowledgeSubscriber { uri: s.uri.clone() });
-                        app.state.subscribers.retain(|x| x.uri != s.uri);
-                    }
-                });
-            });
+    egui::ScrollArea::vertical()
+        .id_salt("subscribers")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for s in list {
+                let row = subscriber_contact(&app.state, &s);
+                let bare = s.uri.strip_prefix("sip:").unwrap_or(&s.uri).to_string();
+                contact_row_with(app, ui, pal, &row, subscriber_menu).on_hover_text(bare);
+            }
         });
-        ui.add_space(6.0);
+}
+
+/// The domain of a SIP address, lower case (empty without one).
+fn domain_of(uri: &str) -> String {
+    uri.rsplit_once('@')
+        .map(|(_, d)| d.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// The row shown for someone who added the user. The name comes from the contact list or the
+/// contact card if known, else from the request; for an address outside the own domain the
+/// address stands next to the name, as such a name is chosen by the other side and could
+/// copy a colleague's (security: no spoofed identity on a request).
+pub(crate) fn subscriber_contact(
+    state: &crate::model::AppState,
+    s: &crate::model::Subscriber,
+) -> Contact {
+    let bare = s.uri.strip_prefix("sip:").unwrap_or(&s.uri);
+    let known = state.name_of(&s.uri);
+    let name = if known != bare && known != s.uri {
+        known
+    } else if !s.name.trim().is_empty() {
+        s.name.clone()
+    } else {
+        bare.to_string()
+    };
+    let foreign = domain_of(&s.uri) != domain_of(&state.me.uri);
+    let shown = if foreign && name != bare {
+        format!("{name} ({bare})")
+    } else {
+        name
+    };
+    let mut c = state
+        .contacts
+        .get(&s.uri)
+        .cloned()
+        .unwrap_or_else(|| Contact::new(&s.uri, &shown, crate::model::Source::Directory));
+    c.name = shown;
+    if !state.contacts.contains_key(&s.uri) {
+        c.presence = s.presence;
     }
+    c
+}
+
+/// The menu of a row in the "New" view: the contact menu, then clearing the request and
+/// blocking the person, as in the Windows client.
+fn subscriber_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
+    let t = app.t;
+    let before = app.state.contacts.contains_key(uri);
+    let added = |app: &CommsUi| {
+        app.intents
+            .iter()
+            .any(|i| matches!(i, UiIntent::AddContact { uri: u, .. } if u == uri))
+    };
+    let had = added(app);
+    contact_menu(app, ui, uri);
+    // Added to the contacts from the menu: the request is answered.
+    if !before && !had && added(app) {
+        clear_request(app, uri);
+    }
+    ui.separator();
+    if ui.button(t.clear_request).clicked() {
+        clear_request(app, uri);
+        ui.close();
+    }
+    let can_edit = app.state.capabilities.presence.usable();
+    if ui
+        .add_enabled(can_edit, egui::Button::new(t.block_contact))
+        .on_hover_text(t.rel_blocked_about)
+        .clicked()
+    {
+        app.emit(UiIntent::SetRelation {
+            uri: uri.to_string(),
+            relation: Some(crate::model::Relation::Blocked),
+        });
+        clear_request(app, uri);
+        ui.close();
+    }
+}
+
+/// Tells the server the request was seen and takes it off the list.
+fn clear_request(app: &mut CommsUi, uri: &str) {
+    app.emit(UiIntent::AcknowledgeSubscriber {
+        uri: uri.to_string(),
+    });
+    app.state.subscribers.retain(|x| x.uri != uri);
 }
 
 /// The name of a new group, or the new name of a group.

@@ -426,10 +426,19 @@ fn groups_subscribers_and_known_names() {
     let sub = commscraft_ui::model::Subscriber {
         uri: "sip:jana@beispiel.invalid".into(),
         name: "Jana".into(),
+        presence: commscraft_ui::model::Presence::Unknown,
     };
     s.apply(AppEvent::NewSubscriber(sub.clone()));
     s.apply(AppEvent::NewSubscriber(sub));
     assert_eq!(s.subscribers.len(), 1);
+    // Their presence is followed while the request is listed.
+    s.apply(AppEvent::Presence {
+        uri: "sip:JANA@beispiel.invalid".into(),
+        presence: Some(Presence::Busy),
+        note: String::new(),
+        name: None,
+    });
+    assert_eq!(s.subscribers[0].presence, Presence::Busy);
     // Only a real name counts, never the bare address.
     assert_eq!(s.known_name("sip:jana@beispiel.invalid"), "");
     s.apply(AppEvent::Contacts(vec![Contact::new(
