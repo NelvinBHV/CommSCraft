@@ -714,7 +714,12 @@ fn tab_tile(
 }
 
 /// View tabs (GROUPS, STATUS, …): upper-case words, the chosen one on a tile.
-fn sub_tabs<T: Copy + PartialEq>(ui: &mut Ui, pal: &Palette, current: &mut T, items: &[(T, &str)]) {
+pub(crate) fn sub_tabs<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    pal: &Palette,
+    current: &mut T,
+    items: &[(T, &str)],
+) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         for (v, label) in items {
@@ -741,10 +746,14 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     }
     ui.add_space(4.0);
     if !app.search.trim().is_empty() {
-        egui::ScrollArea::vertical()
-            .id_salt("search")
-            .auto_shrink([false, false])
-            .show(ui, |ui| crate::views::search::results(app, ui, pal));
+        if app.prefs.modern_layout {
+            egui::ScrollArea::vertical()
+                .id_salt("search")
+                .auto_shrink([false, false])
+                .show(ui, |ui| crate::views::search::results(app, ui, pal));
+        } else {
+            crate::views::search::people(app, ui, pal);
+        }
         return;
     }
     let mut view = app.contacts_view;
@@ -1815,7 +1824,14 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
         ui.close();
     }
     if ui.button(t.find_previous).clicked() {
-        app.search = name.clone();
+        // The modern layout's search covers the conversations; the classic layout limits its
+        // conversations tab to the person, as it has no search there (as in the Windows client).
+        if app.prefs.modern_layout {
+            app.search = name.clone();
+        } else {
+            app.search.clear();
+            app.previous_with = name.chars().take(128).collect();
+        }
         app.tab = crate::app::MainTab::Conversations;
         app.conv_filter = crate::app::ConvFilter::All;
         if app.state.history.is_none() && app.state.connection.is_online() {
@@ -1891,7 +1907,20 @@ pub(crate) fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         ],
     );
     app.conv_filter = f;
-    let needle = String::new();
+    // Limited to one person from the contact menu: said above the list, with a way back.
+    let needle = app.previous_with.trim().to_lowercase();
+    if !needle.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("{} {}", t.previous_with, app.previous_with))
+                    .size(theme::text::SMALL)
+                    .color(pal.ink),
+            );
+            if ui.small_button(t.previous_all).clicked() {
+                app.previous_with.clear();
+            }
+        });
+    }
     egui::ScrollArea::vertical()
         .id_salt("conversations")
         .auto_shrink([false, false])
@@ -1921,6 +1950,11 @@ pub(crate) fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             if app.conv_filter != ConvFilter::All || app.state.conversations.is_empty() {
                 for r in app.state.call_history.clone() {
                     if app.conv_filter == ConvFilter::Missed && r.direction != CallDirection::Missed
+                    {
+                        continue;
+                    }
+                    if !needle.is_empty()
+                        && !app.state.name_of(&r.peer).to_lowercase().contains(&needle)
                     {
                         continue;
                     }

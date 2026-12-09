@@ -695,6 +695,9 @@ pub struct CommsUi {
     pub(crate) selected_contact: Option<String>,
     pub(crate) selected_meeting: Option<usize>,
     pub(crate) search: String,
+    /// The person whose earlier conversations the conversations tab is limited to ("Find
+    /// previous conversations" in the contact menu); empty for all.
+    pub(crate) previous_with: String,
     pub(crate) focus_search: bool,
     pub(crate) drafts: BTreeMap<ConvKey, String>,
     pub(crate) focus_composer: bool,
@@ -848,6 +851,7 @@ impl CommsUi {
             selected_contact: None,
             selected_meeting: None,
             search: String::new(),
+            previous_with: String::new(),
             focus_search: false,
             drafts: BTreeMap::new(),
             focus_composer: false,

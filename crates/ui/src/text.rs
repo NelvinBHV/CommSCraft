@@ -767,6 +767,10 @@ texts! {
     meeting_sharing_body: "Bildschirme, die jemand direkt mit Ihnen teilt, zeigt diese Oberfläche; Freigaben innerhalb einer Besprechung noch nicht.", "Screens someone shares with you directly are shown here; sharing inside a meeting not yet.";
     persistent_chat: "Persistent Chat", "Persistent chat";
     search_results: "Suche", "Search";
+    search_my_contacts: "Meine Kontakte", "My contacts";
+    search_no_match: "Keine genaue Übereinstimmung gefunden. Versuchen Sie, die Suche einzugrenzen.", "No exact match found. Try narrowing the search.";
+    previous_with: "Frühere Unterhaltungen mit", "Earlier conversations with";
+    previous_all: "Alle anzeigen", "Show all";
     search_scope: "Durchsucht Kontakte, Unterhaltungen dieser Sitzung (Titel und Nachrichten), den geladenen Exchange-Verlauf und – wenn verfügbar – das Adressbuch des Servers.", "Searches contacts, this session's conversations (titles and messages), the loaded Exchange history and – when available – the server's address book.";
     search_messages: "Nachrichten", "Messages";
     search_history: "Verlauf (Exchange)", "History (Exchange)";
