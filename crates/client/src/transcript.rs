@@ -71,6 +71,20 @@ pub fn discarded_text() -> &'static str {
     "Die Mitschrift wurde beendet und verworfen. / The transcript was ended and discarded."
 }
 
+/// Said instead of [`discarded_text`] when the file could not be deleted (issue #384).
+pub fn discard_failed_text() -> &'static str {
+    "Die Mitschrift wurde beendet, konnte aber nicht gelöscht werden; die Datei wird von Hand gelöscht. / The transcript was ended but could not be deleted; the file will be deleted by hand."
+}
+
+/// Said when writing failed and the transcript ended (issue #385).
+pub fn failed_text() -> &'static str {
+    "Die Mitschrift wurde wegen eines Schreibfehlers beendet. / The transcript ended because it could not be written."
+}
+
+/// The most a transcript file grows to (issue #385): far more than a day of captions; past it
+/// the transcript ends.
+pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
+
 /// What an answer in the chat means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -302,6 +316,7 @@ pub fn folder() -> Option<PathBuf> {
 pub struct Writer {
     pub path: PathBuf,
     file: std::fs::File,
+    written: u64,
 }
 
 /// "2026-12-01 14:05" style local time from Unix seconds and an offset.
@@ -342,9 +357,15 @@ fn safe(title: &str) -> String {
 }
 
 impl Writer {
-    /// Opens a new transcript in `dir` for a call with `title` started at `at`.
+    /// Opens a new transcript in `dir` for a call with `title` started at `at`. A folder made
+    /// here is private (0700); the file is always private (0600), new and never followed through
+    /// a symbolic link (issue #379).
     pub fn create(dir: &Path, title: &str, at: u64, offset_s: i64) -> std::io::Result<Self> {
-        std::fs::create_dir_all(dir)?;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
         let when = stamp(at, offset_s, true).replace([' ', ':'], "-");
         let base = format!("Mitschrift-{when}-{}", safe(title));
         let mut path = dir.join(format!("{base}.txt"));
@@ -356,13 +377,19 @@ impl Writer {
         let mut file = std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&path)?;
-        writeln!(
-            file,
-            "Mitschrift (Live-Untertitel, auf diesem Gerät erzeugt) – {title} – {}\n",
+        let head = format!(
+            "Mitschrift (Live-Untertitel, auf diesem Gerät erzeugt) – {title} – {}\n\n",
             stamp(at, offset_s, true)
-        )?;
-        Ok(Writer { path, file })
+        );
+        file.write_all(head.as_bytes())?;
+        Ok(Writer {
+            path,
+            file,
+            written: head.len() as u64,
+        })
     }
 
     /// One caption line.
@@ -380,13 +407,21 @@ impl Writer {
                 .trim()
                 .to_string()
         };
-        writeln!(
-            self.file,
-            "[{}] {}: {}",
+        let line = format!(
+            "[{}] {}: {}\n",
             stamp(at, offset_s, false),
             clean(speaker),
             clean(text)
-        )?;
+        );
+        let after = self.written.saturating_add(line.len() as u64);
+        if after > MAX_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "the transcript reached its size limit",
+            ));
+        }
+        self.file.write_all(line.as_bytes())?;
+        self.written = after;
         self.file.flush()
     }
 
@@ -533,9 +568,20 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("[14:05:09] Anna Weber: Guten Morgen zusammen"));
         assert!(text.contains("[14:05:14] ich: Morgen!"));
+        // Private file in a private folder (issue #379).
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&dir), 0o700);
         let w2 = Writer::create(&dir, "Anna Weber / Budget", at, 3600).unwrap();
         assert!(w2.path.to_string_lossy().ends_with("-2.txt"));
         assert_eq!(w2.finish(true).unwrap(), None);
+        // The size limit ends writing (issue #385).
+        let mut w3 = Writer::create(&dir, "Limit", at, 0).unwrap();
+        w3.written = MAX_BYTES - 10;
+        let e = w3.line(at, 0, "Anna", "zu lang für den Rest").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+        let _ = w3.finish(true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
