@@ -1,0 +1,64 @@
+# Coverage-guided fuzzing of the parsers that read hostile input (issue #389): run with
+# cargo-fuzz on a nightly toolchain, see `.github/workflows/fuzz.yml`. Not a workspace member.
+[package]
+name = "commscraft-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+commscraft-sip-msg = { path = "../crates/sip-msg" }
+commscraft-sdp = { path = "../crates/sdp" }
+commscraft-xml = { path = "../crates/xml" }
+commscraft-stun = { path = "../crates/stun" }
+commscraft-rtp = { path = "../crates/rtp" }
+commscraft-psom = { path = "../crates/psom" }
+
+[[bin]]
+name = "sip"
+path = "fuzz_targets/sip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sdp"
+path = "fuzz_targets/sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xml"
+path = "fuzz_targets/xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stun"
+path = "fuzz_targets/stun.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rtp"
+path = "fuzz_targets/rtp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "psom"
+path = "fuzz_targets/psom.rs"
+test = false
+doc = false
+bench = false

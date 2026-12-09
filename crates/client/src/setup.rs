@@ -43,7 +43,7 @@ const MAX_CONFIG_FILE: u64 = 256 * 1024;
 /// The text of a regular file, never through a symbolic link (issue #320) and at most
 /// `MAX_CONFIG_FILE` octets (issue #355): opened with `O_NOFOLLOW` and checked on the opened
 /// file, so the checked object is the one read.
-pub(crate) fn read_regular(path: &std::path::Path) -> Option<String> {
+pub fn read_regular(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
@@ -64,7 +64,7 @@ pub(crate) fn read_regular(path: &std::path::Path) -> Option<String> {
 
 /// Writes `data` to a new 0600 file next to `path` and renames it over `path`: an existing
 /// symbolic link there is replaced, never written through (issue #320).
-pub(crate) fn replace_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+pub fn replace_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let dir = path
         .parent()

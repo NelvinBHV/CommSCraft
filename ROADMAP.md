@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.4.1** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.4.2** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (transcript file hardened, version 1.4.1)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (preferences and autostart files, fuzzing, version 1.4.2)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **994 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **995 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-09 | Local files and fuzzing (version 1.4.2; issues #382, #387, #388, #389): the desktop client's preferences and autostart entry are written like the other state files – a new private file renamed into place, never through a symbolic link – and the preferences are read only as a bounded regular file checked on the opened file; coverage-guided fuzz targets for SIP, SDP, XML, STUN/MS-TURN, RTP/RTCP and MS-PSOM in `fuzz/`, run weekly (ten minutes each) and on changes by the new `fuzz` workflow on free runners. |
 | 2026-12-09 | Transcript file hardened (version 1.4.1; issues #379, #384, #385): the file is created private (0600, never through a symbolic link) in a folder made private (0700) when CommSCraft creates it; it ends at 64 MiB, and a write that fails ends the transcript and says so in the chat and the call window; the chat hears "discarded" only once the file is really deleted, else that it could not be. |
 | 2026-12-09 | Transcript consent hardened (version 1.4.0; issues #380, #381, #383, #386): in a meeting the consent poll is found by a random tag at the start of its question instead of its first word; since a poll counts votes and not people, the transcript starts only once the "yes" votes – the requester's own not counted – reach the number of everybody present since the request, so a vote of someone who left never stands for someone who has not voted; in the chat only "ja/yes", "nein/no" and "stopp/stop" count (no "ok" or single letters), and declining or stopping counts only from people who took part. |
 | 2026-12-08 | Milestones M2 (presence, contacts, IM) and M3 (audio 1:1) closed (version 1.3.9): their functions are built with nothing missing before the gates, so all milestones M1 to M7 are closed; what remains is the desktop client's visual parity and the optional rows in `docs/gaps.md`. |

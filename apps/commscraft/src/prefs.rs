@@ -6,7 +6,6 @@
 //! unknown or malformed lines are skipped.
 
 use commscraft_ui::app::Prefs;
-use std::io::Write;
 use std::path::PathBuf;
 
 /// Largest file read.
@@ -423,13 +422,7 @@ pub fn format(p: &Prefs) -> String {
 
 /// The language chosen in the options, if the file names one.
 pub fn saved_lang() -> Option<commscraft_ui::text::Lang> {
-    let path = path()?;
-    let ok = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
-    let text = if ok {
-        std::fs::read_to_string(&path).ok()?
-    } else {
-        return None;
-    };
+    let text = read(&path()?)?;
     text.lines()
         .find_map(|l| l.strip_prefix("lang="))
         .map(|v| commscraft_ui::text::Lang::from_locale(v.trim()))
@@ -439,20 +432,25 @@ pub fn load() -> Prefs {
     let Some(path) = path() else {
         return Prefs::default();
     };
-    let ok = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
-    if !ok {
+    let Some(text) = read(&path) else {
         return Prefs::default();
-    }
-    let mut p = std::fs::read_to_string(&path)
-        .map(|t| parse(&t))
-        .unwrap_or_default();
+    };
+    let mut p = parse(&text);
     // Whether the autostart entry is there is the truth, not a copy in this file.
     p.autostart = crate::desktop::autostart_enabled();
     p
 }
 
+/// The file's text: a regular file, never through a symbolic link, checked on the opened file
+/// and read with a limit (issue #388).
+fn read(path: &std::path::Path) -> Option<String> {
+    commscraft_client::setup::read_regular(path).filter(|t| t.len() as u64 <= MAX_FILE)
+}
+
+/// Written to a new private file that is renamed into place, never through a symbolic link
+/// (issue #382).
 pub fn save(p: &Prefs) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let path = path().ok_or("no HOME")?;
     if let Some(dir) = path.parent() {
         std::fs::DirBuilder::new()
@@ -461,22 +459,30 @@ pub fn save(p: &Prefs) -> Result<(), String> {
             .create(dir)
             .map_err(|e| e.to_string())?;
     }
-    let tmp = path.with_extension("conf.new");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    f.write_all(format(p).as_bytes())
-        .map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    commscraft_client::setup::replace_private(&path, format(p).as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_is_read_only_as_a_bounded_regular_file() {
+        // Issue #388: no symbolic link, nothing larger than the limit.
+        let dir = std::env::temp_dir().join(format!("commscraft-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("commscraft.conf");
+        std::fs::write(&file, "lang=de\n").unwrap();
+        assert_eq!(read(&file).as_deref(), Some("lang=de\n"));
+        let link = dir.join("link.conf");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(read(&link), None);
+        let big = dir.join("big.conf");
+        std::fs::write(&big, vec![b'x'; MAX_FILE as usize + 1]).unwrap();
+        assert_eq!(read(&big), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn window_size_round_trip_and_bounds() {

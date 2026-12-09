@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["vendor"]
+exclude = ["vendor", "fuzz"]
 members = [
     "crates/helper-ipc",
     "crates/gpu-select",
@@ -66,7 +66,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.4.1"
+version = "1.4.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"

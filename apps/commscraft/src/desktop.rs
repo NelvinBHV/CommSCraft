@@ -71,7 +71,8 @@ fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), S
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(file, text).map_err(|e| e.to_string())
+    // A new file renamed into place, never written through a symbolic link (issue #387).
+    commscraft_client::setup::replace_private(file, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// The sound devices for the options: PipeWire's devices by the names the desktop shows, each
@@ -417,6 +418,16 @@ mod tests {
         // Off when already off is fine; a path that cannot be quoted is refused.
         set_autostart_at(&file, false, "").unwrap();
         assert!(set_autostart_at(&file, true, "/tmp/%u").is_err());
+        // A symbolic link where the entry goes is replaced, its target untouched (issue #387).
+        let target = dir.join("other-file");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        set_autostart_at(&file, true, "/usr/bin/commscraft").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        assert!(!std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
