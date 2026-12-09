@@ -2,8 +2,8 @@
 //! consent of all participants. Asking is a chat message into the call's conversation; every
 //! other participant answers "ja"/"yes" or "nein"/"no"; the transcript runs only while all
 //! present participants agreed; someone joining later pauses it until they agree; "nein" before
-//! the start ends the request, "stopp"/"stop" from anyone ends the transcript and discards what
-//! was written. The captions of all speakers – the others and the own microphone – go with
+//! the start ends the request, "stopp"/"stop" from any participant ends the transcript and
+//! discards what was written. The captions of all speakers – the others and the own microphone – go with
 //! time and speaker to a text file in `Documents/CommSCraft`.
 //!
 //! [`Consent`] is the state machine (no I/O); [`Writer`] the file.
@@ -20,9 +20,30 @@ pub fn request_text(me: &str) -> String {
 }
 
 /// In a meeting the consent is asked with a poll (owner request of 2026-12-03, I-23): its
-/// question and choices (German and English), and a short note into the chat.
-pub fn poll_question(me: &str) -> String {
-    format!("Mitschrift: Darf {me} dieses Meeting mitschreiben? / Transcript: may {me} keep a transcript of this meeting?")
+/// question and choices (German and English), and a short note into the chat. The question
+/// starts with [`poll_marker`], so only this request's poll is taken for the answer (issue #381).
+pub fn poll_question(me: &str, tag: &str) -> String {
+    format!("{}: Darf {me} dieses Meeting mitschreiben? / Transcript: may {me} keep a transcript of this meeting?", poll_marker(tag))
+}
+
+/// The start of a request's poll question: the word and the request's random tag.
+pub fn poll_marker(tag: &str) -> String {
+    format!("Mitschrift [{tag}]")
+}
+
+/// A new random tag for a request (8 hex digits); `None` when the system has no randomness, then
+/// nothing is asked.
+pub fn poll_tag() -> Option<String> {
+    let mut b = [0u8; 4];
+    getrandom::fill(&mut b).ok()?;
+    Some(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Whether a poll's question (as the server reports it) is the one asked with `tag`: it starts
+/// with the marker, spacing aside.
+pub fn is_our_poll(question: &str, tag: &str) -> bool {
+    let squeeze = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    squeeze(question).starts_with(&poll_marker(tag))
 }
 
 pub fn poll_choices() -> Vec<String> {
@@ -59,14 +80,15 @@ pub enum Answer {
 }
 
 /// The answer in a chat message: the message alone is the word (case and punctuation ignored).
+/// Only the words the request asks for count, no "ok" or single letters (issue #383).
 pub fn answer(text: &str) -> Option<Answer> {
     let w: String = text
         .trim()
         .trim_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase();
     match w.as_str() {
-        "ja" | "yes" | "j" | "y" | "ok" | "einverstanden" | "agree" => Some(Answer::Yes),
-        "nein" | "no" | "n" => Some(Answer::No),
+        "ja" | "yes" => Some(Answer::Yes),
+        "nein" | "no" => Some(Answer::No),
         "stopp" | "stop" => Some(Answer::Stop),
         _ => None,
     }
@@ -97,6 +119,8 @@ pub enum State {
 #[derive(Debug, Clone)]
 pub struct Consent {
     present: BTreeSet<String>,
+    /// Everybody present at some time since the request (they may have voted).
+    ever: BTreeSet<String>,
     agreed: BTreeSet<String>,
     state: State,
 }
@@ -124,6 +148,7 @@ impl Consent {
             missing: present.clone(),
         };
         Consent {
+            ever: present.clone(),
             present,
             agreed: BTreeSet::new(),
             state,
@@ -169,13 +194,18 @@ impl Consent {
         }
     }
 
-    /// A chat message from `from`.
+    /// A chat message from `from`. Declining and stopping count from everybody who took part
+    /// since the request, agreeing from those present (issue #386).
     pub fn on_message(&mut self, from: &str, text: &str) -> Option<Change> {
         if self.over() {
             return None;
         }
         let from = norm(from);
-        match answer(text)? {
+        let answer = answer(text)?;
+        if answer != Answer::Yes && !self.ever.contains(&from) {
+            return None;
+        }
+        match answer {
             Answer::Stop => {
                 self.state = State::Stopped { by: from };
                 Some(Change::End { discard: true })
@@ -197,9 +227,13 @@ impl Consent {
         }
     }
 
-    /// The poll's counts (I-23): any "no" ends it; it runs once at least as many voted "yes" as
-    /// others are present (each person has one vote; a later joiner's vote raises the count).
-    pub fn on_poll(&mut self, yes: usize, no: usize) -> Option<Change> {
+    /// The poll's counts (I-23): any "no" ends it. A poll counts votes, not people (issue #380):
+    /// it runs only once there are at least as many "yes" votes – our own not counted, `own_yes`
+    /// – as people were present at any time since the request. Someone who voted and left still
+    /// counts, so a present person who has not voted is never covered by their vote; a later
+    /// joiner needs one more "yes". Someone who left without voting keeps it from starting: then
+    /// the request has to be asked again.
+    pub fn on_poll(&mut self, yes: usize, no: usize, own_yes: bool) -> Option<Change> {
         if self.over() {
             return None;
         }
@@ -211,7 +245,8 @@ impl Consent {
             };
             return Some(Change::End { discard: true });
         }
-        if yes >= self.present.len() {
+        let yes = yes.saturating_sub(usize::from(own_yes));
+        if yes >= self.ever.len() {
             self.agreed.extend(self.present.iter().cloned());
         }
         self.settle()
@@ -223,6 +258,7 @@ impl Consent {
         others: impl IntoIterator<Item = &'a str>,
     ) -> Option<Change> {
         self.present = others.into_iter().map(norm).collect();
+        self.ever.extend(self.present.iter().cloned());
         self.settle()
     }
 
@@ -382,6 +418,43 @@ mod tests {
             "only the word alone counts"
         );
         assert_eq!(answer("Hallo"), None);
+        // Ordinary replies are no consent (issue #383).
+        for w in ["ok", "OK!", "j", "y", "n", "einverstanden"] {
+            assert_eq!(answer(w), None, "{w}");
+        }
+    }
+
+    /// Only someone who took part may decline or stop (issue #386).
+    #[test]
+    fn only_participants_stop() {
+        let mut c = Consent::new(["sip:anna@b.invalid"]);
+        assert_eq!(c.on_message("sip:eve@b.invalid", "stopp"), None);
+        assert_eq!(c.on_message("sip:eve@b.invalid", "nein"), None);
+        assert!(!c.over());
+        assert_eq!(
+            c.on_message("sip:anna@b.invalid", "ja"),
+            Some(Change::Start)
+        );
+        // Lena joins and leaves again: she may still withdraw.
+        c.on_participants(["sip:anna@b.invalid", "sip:lena@b.invalid"]);
+        c.on_message("sip:lena@b.invalid", "ja");
+        c.on_participants(["sip:anna@b.invalid"]);
+        assert_eq!(
+            c.on_message("sip:lena@b.invalid", "stop"),
+            Some(Change::End { discard: true })
+        );
+    }
+
+    /// Only the poll of this request is ours (issue #381).
+    #[test]
+    fn the_poll_is_found_by_its_tag() {
+        let tag = poll_tag().unwrap();
+        assert_eq!(tag.len(), 8);
+        let q = poll_question("Anna", &tag);
+        assert!(is_our_poll(&q, &tag));
+        assert!(is_our_poll(&q.replace(' ', "  "), &tag));
+        assert!(!is_our_poll("Mitschrift: wer schreibt?", &tag));
+        assert!(!is_our_poll(&poll_question("Anna", "00000000"), &tag));
     }
 
     /// All must agree; a later joiner pauses; "stopp" ends and discards.
@@ -476,21 +549,36 @@ mod poll_tests {
     #[test]
     fn the_poll_decides_the_consent() {
         let mut c = Consent::new(["sip:a@x", "sip:b@x"]);
-        assert_eq!(c.on_poll(1, 0), None);
+        assert_eq!(c.on_poll(1, 0, false), None);
         assert!(matches!(c.state(), State::Asking { .. }));
-        assert_eq!(c.on_poll(2, 0), Some(Change::Start));
+        assert_eq!(c.on_poll(2, 0, false), Some(Change::Start));
         assert!(c.recording());
         assert_eq!(
             c.on_participants(["sip:a@x", "sip:b@x", "sip:c@x"]),
             Some(Change::Pause)
         );
-        assert_eq!(c.on_poll(3, 0), Some(Change::Start));
-        assert_eq!(c.on_poll(3, 1), Some(Change::End { discard: true }));
+        assert_eq!(c.on_poll(3, 0, false), Some(Change::Start));
+        assert_eq!(c.on_poll(3, 1, false), Some(Change::End { discard: true }));
         assert_eq!(c.state(), &State::Stopped { by: BY_POLL.into() });
         // A no before the start declines.
         let mut d = Consent::new(["sip:a@x"]);
-        assert_eq!(d.on_poll(0, 1), Some(Change::End { discard: true }));
+        assert_eq!(d.on_poll(0, 1, false), Some(Change::End { discard: true }));
         assert!(matches!(d.state(), State::Declined { .. }));
-        assert_eq!(d.on_poll(5, 0), None);
+        assert_eq!(d.on_poll(5, 0, false), None);
+    }
+
+    /// Issue #380: a vote of someone who left does not stand for someone who has not voted, and
+    /// our own vote does not count.
+    #[test]
+    fn votes_are_not_people() {
+        let mut c = Consent::new(["sip:a@x", "sip:b@x"]);
+        // a votes yes, then leaves; b has not voted.
+        assert_eq!(c.on_poll(1, 0, false), None);
+        assert_eq!(c.on_participants(["sip:b@x"]), None);
+        assert_eq!(c.on_poll(1, 0, false), None);
+        assert!(!c.recording());
+        // Our own yes is no one else's.
+        assert_eq!(c.on_poll(2, 0, true), None);
+        assert_eq!(c.on_poll(2, 0, false), Some(Change::Start));
     }
 }

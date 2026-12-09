@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (eframe carried with a change in vendor/eframe)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (transcript consent: issues #380, #381, #383, #386)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -145,6 +145,14 @@ This page lists the rules every crate follows and how each is enforced. The gene
   0600 file that is renamed into place, never through a symbolic link, and read only as regular
   files – opened with `O_NOFOLLOW`, checked on the opened file and bounded (256 KiB; issue #355);
   their directory is a real directory set to 0700 (issue #320).
+- **Transcript consent:** a transcript runs only while every present participant agreed. In the
+  chat only the words the request asks for count ("ja"/"yes", "nein"/"no", "stopp"/"stop"; no
+  "ok" or single letters, issue #383); agreeing counts from present participants, declining and
+  stopping from everybody who took part since the request, nobody else (issue #386). In a
+  meeting the poll is found by a random tag at the start of its question, never by its wording
+  (issue #381), and since a poll counts votes, not people, it starts only once the "yes" votes –
+  the requester's own not counted – reach the number of everybody present at any time since the
+  request (issue #380).
 - **Credentials in HTTP requests:** the `Authorization` value is moved, not copied, into a buffer
   wiped when dropped, and so is the request head that carries it (sized up front so it never
   moves; issue #354).
