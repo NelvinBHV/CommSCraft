@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (transcript consent: issues #380, #381, #383, #386)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (transcript file: issues #379, #384, #385)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -153,6 +153,10 @@ This page lists the rules every crate follows and how each is enforced. The gene
   (issue #381), and since a poll counts votes, not people, it starts only once the "yes" votes –
   the requester's own not counted – reach the number of everybody present at any time since the
   request (issue #380).
+- **Transcript file:** created new as a private file (0600, `O_NOFOLLOW`), in a folder made
+  private (0700) when CommSCraft creates it (issue #379); it ends at 64 MiB, and a write that
+  fails ends the transcript, said in the chat and the call window (issue #385). The chat hears
+  "discarded" only once the file is deleted, else that it could not be (issue #384).
 - **Credentials in HTTP requests:** the `Authorization` value is moved, not copied, into a buffer
   wiped when dropped, and so is the request head that carries it (sized up front so it never
   moves; issue #354).

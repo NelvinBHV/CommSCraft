@@ -2073,14 +2073,15 @@ impl DesktopApp {
                     commscraft_client::captions::set_enabled(false);
                 }
                 let saved = writer.map(|w| w.finish(discard));
+                // "Discarded" only once the file is gone (issue #384).
+                let text = match (&saved, discard) {
+                    (Some(Err(_)), true) => tr::discard_failed_text(),
+                    (_, true) => tr::discarded_text(),
+                    (_, false) => tr::ended_text(),
+                };
                 self.handle(UiIntent::SendMessage {
                     key,
-                    text: if discard {
-                        tr::discarded_text()
-                    } else {
-                        tr::ended_text()
-                    }
-                    .to_string(),
+                    text: text.to_string(),
                 });
                 match saved {
                     Some(Ok(Some(path))) => self.ui.apply(AppEvent::Transcript {
@@ -2105,6 +2106,7 @@ impl DesktopApp {
             return;
         }
         let mut changes = Vec::new();
+        let mut failed: Vec<(u32, std::io::Error)> = Vec::new();
         match e {
             AppEvent::Text {
                 session,
@@ -2220,8 +2222,12 @@ impl DesktopApp {
                         if let Some(w) = t.writer.as_mut() {
                             // The caption without its translation line.
                             let line = text.split("\n» ").next().unwrap_or(text);
+                            // A write that fails (or the size limit) ends the transcript, said
+                            // in the chat and the window (issue #385).
                             if let Err(err) = w.line(now, off, &speaker, line) {
-                                eprintln!("transcript: {err}");
+                                if t.consent.end().is_some() {
+                                    failed.push((*id, err));
+                                }
                             }
                         }
                     }
@@ -2237,8 +2243,39 @@ impl DesktopApp {
         for (call, c) in changes {
             self.transcript_change(call, c);
         }
+        for (call, err) in failed {
+            self.transcript_failed(call, &err);
+        }
         self.transcripts
             .retain(|_, t| !t.consent.over() || t.writer.is_some());
+    }
+
+    /// Writing failed: the transcript ends, what was written stays; the chat and the window say
+    /// so (issue #385).
+    fn transcript_failed(&mut self, call: u32, err: &std::io::Error) {
+        use commscraft_client::transcript as tr;
+        let Some(t) = self.transcripts.get_mut(&call) else {
+            return;
+        };
+        let key = t.key;
+        commscraft_client::captions::set_own(false);
+        let writer = t.writer.take();
+        if t.captions_were_off && !self.ui.prefs.captions {
+            commscraft_client::captions::set_enabled(false);
+        }
+        let kept = writer.and_then(|w| w.finish(false).ok().flatten());
+        self.handle(UiIntent::SendMessage {
+            key,
+            text: tr::failed_text().to_string(),
+        });
+        let why = match kept {
+            Some(path) => format!("{err} ({})", path.display()),
+            None => err.to_string(),
+        };
+        self.ui.apply(AppEvent::Transcript {
+            id: call,
+            status: commscraft_ui::model::TranscriptStatus::Failed(why),
+        });
     }
 }
 
