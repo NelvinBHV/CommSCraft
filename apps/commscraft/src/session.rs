@@ -587,6 +587,8 @@ pub fn online_capabilities(rooms: bool) -> Capabilities {
         },
         history_search: none.clone(),
         read_receipts: none,
+        // Set from the policy once it is known (`Session::capabilities`).
+        offline_im: Gate::Unavailable(Reason::ServerDisabled),
     }
 }
 
@@ -767,6 +769,69 @@ fn is_conference_uri(uri: &str) -> bool {
     uri.contains("opaque=app:conf")
 }
 
+/// Offline IM goes only to a contact of the user's own SIP domain who is signed out (480,
+/// [RFC 3261] §21.4.18: temporarily unavailable). Other domains are left out on purpose – there
+/// the mail would be a plain one (documented) and leave the organisation.
+fn offline_im_peer(own_aor: &str, peer: &str, status: u16) -> bool {
+    let domain = |a: &str| a.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase());
+    status == 480
+        && peer.starts_with("sip:")
+        && !is_conference_uri(peer)
+        && domain(own_aor).is_some()
+        && domain(own_aor) == domain(peer)
+}
+
+/// Offline IM: the messages waiting per contact (lower-case SIP URI), each list with the time of
+/// its first message. Bounded: at most [`OFFLINE_PEERS`] contacts and
+/// [`commscraft_ews::offline_im::MAX_MESSAGES`] messages each.
+#[derive(Debug, Default)]
+struct OfflineQueue(BTreeMap<String, (u64, Vec<commscraft_ews::offline_im::Message>)>);
+
+/// At most this many signed-out contacts wait at once (design).
+const OFFLINE_PEERS: usize = 32;
+
+impl OfflineQueue {
+    /// Adds a message; false when it was dropped (too many contacts or messages).
+    fn push(&mut self, peer: &str, t: u64, text: String) -> bool {
+        use commscraft_ews::offline_im::{Message, MAX_MESSAGES};
+        let peer = peer.to_ascii_lowercase();
+        if !self.0.contains_key(&peer) && self.0.len() >= OFFLINE_PEERS {
+            return false;
+        }
+        let waiting = self.0.entry(peer).or_insert_with(|| (t, Vec::new()));
+        if waiting.1.len() >= MAX_MESSAGES {
+            return false;
+        }
+        waiting.1.push(Message { time: t, text });
+        true
+    }
+
+    /// The mails that are due: two minutes after the first message (documented), at once when
+    /// a mail is full.
+    fn due(&mut self, now: u64) -> Vec<(String, Vec<commscraft_ews::offline_im::Message>)> {
+        use commscraft_ews::offline_im::{DELAY_SECS, MAX_MESSAGES};
+        let ready: Vec<String> = self
+            .0
+            .iter()
+            .filter(|(_, (first, m))| {
+                now >= first.saturating_add(DELAY_SECS) || m.len() >= MAX_MESSAGES
+            })
+            .map(|(p, _)| p.clone())
+            .collect();
+        ready
+            .into_iter()
+            .filter_map(|p| self.0.remove(&p).map(|(_, m)| (p, m)))
+            .collect()
+    }
+
+    /// Everything is due now (signing out).
+    fn hurry(&mut self) {
+        for w in self.0.values_mut() {
+            w.0 = 0;
+        }
+    }
+}
+
 struct Session {
     engine: Engine<OsRandom>,
     conn: SipConnection,
@@ -836,6 +901,13 @@ struct Session {
     history_ids: BTreeMap<String, commscraft_ews::ucs::ItemId>,
     /// Conversations opened in the interface whose first message has not been written yet.
     unstarted: BTreeMap<ConvKey, String>,
+    /// Offline IM: the 1:1 conversations this side opened, with the contact (a refusal with
+    /// 480 turns their messages into a missed-conversation mail).
+    started_with: BTreeMap<u32, String>,
+    /// Offline IM: interface conversations whose contact is signed out.
+    offline_keys: BTreeMap<ConvKey, String>,
+    /// Offline IM: the messages waiting per contact (lower-case SIP URI) and when the first came.
+    offline: OfflineQueue,
     /// Conversations whose messages go with high priority (the composer's "!").
     urgent_keys: BTreeSet<ConvKey>,
     quiet_busy: bool,
@@ -1593,6 +1665,9 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         transcripts: BTreeMap::new(),
         history_ids: BTreeMap::new(),
         unstarted: BTreeMap::new(),
+        started_with: BTreeMap::new(),
+        offline_keys: BTreeMap::new(),
+        offline: OfflineQueue::default(),
         urgent_keys: BTreeSet::new(),
         quiet_busy: false,
         content_tx,
@@ -1816,6 +1891,19 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
                 crate::photos::Done::HistoryBody(id, text) => {
                     out.event(AppEvent::HistoryText { id, text })
                 }
+                crate::photos::Done::OfflineIm(peer, Ok(())) => {
+                    trace_line(
+                        "messages for a signed-out contact sent as a missed-conversation mail",
+                    );
+                    out.event(AppEvent::OfflineSent { peer, ok: true })
+                }
+                crate::photos::Done::OfflineIm(peer, Err(e)) => {
+                    out.notice(
+                        NoticeKind::Warning,
+                        format!("messages for a signed-out contact not sent: {e}"),
+                    );
+                    out.event(AppEvent::OfflineSent { peer, ok: false })
+                }
                 crate::photos::Done::HistorySaved(Ok(())) => {
                     trace_line("conversation saved in the Conversation History folder")
                 }
@@ -1909,6 +1997,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         if last_tick.elapsed() >= Duration::from_millis(250) {
             last_tick = Instant::now();
             outputs.extend(s.engine.on_tick(now()));
+            s.offline_tick(now(), out);
         }
         // As the Windows client notices a network change at once: every few seconds, does the
         // way to the server still leave from the connection's own address? If not (a VPN went
@@ -3104,6 +3193,83 @@ impl Session {
         out.event(AppEvent::Content { session, change });
     }
 
+    /// Offline IM is offered: the server's policy asks for it (`EvaluateOfflineIM`, observed),
+    /// automatic archiving is not turned off (documented condition) and Exchange is in reach.
+    fn offline_im_allowed(&self) -> bool {
+        let c = self.services.as_deref();
+        c.and_then(|c| c.evaluate_offline_im) == Some(true)
+            && c.and_then(|c| c.im_auto_archiving) != Some(false)
+            && self.photos.is_some()
+    }
+
+    /// The capabilities once signed in, with offline IM as the policy says.
+    fn capabilities(&self) -> Capabilities {
+        let mut c = online_capabilities(self.engine.has_persistent_chat());
+        c.offline_im = if self.offline_im_allowed() {
+            Gate::Available
+        } else {
+            Gate::Unavailable(Reason::ServerDisabled)
+        };
+        c
+    }
+
+    /// A conversation this side opened with one contact of the user's own SIP domain was
+    /// refused with 480 (the contact is signed out): its messages wait for the
+    /// missed-conversation mail. Contacts of other domains are left out on purpose – there the
+    /// mail would be a plain one (documented) and leave the organisation.
+    fn queue_for_mail(&mut self, conversation: u32, status: u16) -> Option<ConvKey> {
+        let peer = self.started_with.remove(&conversation)?;
+        if !self.offline_im_allowed() || !offline_im_peer(self.engine.aor(), &peer, status) {
+            return None;
+        }
+        let key = self.opened.get(&conversation).copied().or_else(|| {
+            self.keys
+                .iter()
+                .find(|(_, v)| **v == conversation)
+                .map(|(k, _)| *k)
+        })?;
+        self.opened.remove(&conversation);
+        self.keys.remove(&key);
+        let lines = self
+            .transcripts
+            .remove(&conversation)
+            .map(|t| t.lines)
+            .unwrap_or_default();
+        for l in lines {
+            self.offline.push(&peer, l.time, l.text);
+        }
+        self.offline_keys.insert(key, peer);
+        Some(key)
+    }
+
+    /// Sends the missed-conversation mails that are due.
+    fn offline_tick(&mut self, now: u64, out: &Out) {
+        use commscraft_ews::offline_im::Missed;
+        for (peer, messages) in self.offline.due(now) {
+            let from_name = if self.profile.name.is_empty() {
+                self.profile.uri.trim_start_matches("sip:").to_string()
+            } else {
+                self.profile.name.clone()
+            };
+            let mail = Missed {
+                from_uri: self.profile.uri.clone(),
+                from_name,
+                to_uri: peer.clone(),
+                to_name: self.contact_name(&peer).unwrap_or_default(),
+                to_address: String::new(),
+                messages,
+            };
+            let handed = self.photos.as_ref().is_some_and(|p| p.offline_im(mail));
+            if !handed {
+                out.event(AppEvent::OfflineSent { peer, ok: false });
+                out.notice(
+                    NoticeKind::Warning,
+                    "messages for a signed-out contact not sent: Exchange is not reachable",
+                );
+            }
+        }
+    }
+
     fn session_of(&self, key: ConvKey, session: Option<u32>) -> Option<u32> {
         session.or_else(|| self.keys.get(&key).copied())
     }
@@ -3432,6 +3598,18 @@ impl Session {
                 self.unstarted.insert(key, peer);
                 Vec::new()
             }
+            // Offline IM: the contact is signed out – the message joins the waiting ones.
+            ToWorker::SendText {
+                key,
+                session: None,
+                text,
+            } if self.offline_keys.contains_key(&key) => {
+                if let Some(peer) = self.offline_keys.get(&key).cloned() {
+                    self.offline.push(&peer, t, text);
+                    out.event(AppEvent::OfflineQueued { key });
+                }
+                Vec::new()
+            }
             ToWorker::SendText { key, session, text }
                 if session.is_none()
                     && !self.keys.contains_key(&key)
@@ -3443,6 +3621,9 @@ impl Session {
                 let id = self.engine.next_conversation_id();
                 self.opened.insert(id, key);
                 self.keys.insert(key, id);
+                if !is_conference_uri(&peer) {
+                    self.started_with.insert(id, peer.clone());
+                }
                 let me = if self.profile.name.is_empty() {
                     self.profile.uri.trim_start_matches("sip:").to_string()
                 } else {
@@ -3534,6 +3715,11 @@ impl Session {
                 ),
                 None => Vec::new(),
             },
+            // Closing a conversation with a signed-out contact: its waiting messages still go.
+            ToWorker::EndConversation { key, .. } if self.offline_keys.contains_key(&key) => {
+                self.offline_keys.remove(&key);
+                Vec::new()
+            }
             ToWorker::EndConversation { key, session } => match self.session_of(key, session) {
                 Some(conversation) => self.engine.command(C::EndConversation { conversation }, t),
                 None => Vec::new(),
@@ -4152,6 +4338,9 @@ impl Session {
                 self.engine.command(C::SendToRoom { room, text }, t)
             }
             ToWorker::SignOut => {
+                // Messages for signed-out contacts go now rather than being lost.
+                self.offline.hurry();
+                self.offline_tick(t, out);
                 self.signing_out = Some(Instant::now());
                 self.stop_media();
                 let mut o = self.engine.command(C::LeaveRooms, t);
@@ -4615,9 +4804,7 @@ impl Session {
                         self.photo_done.clone(),
                     ));
                     self.want_photos();
-                    out.event(AppEvent::Capabilities(online_capabilities(
-                        self.engine.has_persistent_chat(),
-                    )));
+                    out.event(AppEvent::Capabilities(self.capabilities()));
                     out.event(AppEvent::Connection(Connection::Connected));
                 }
             }
@@ -4704,9 +4891,7 @@ impl Session {
                 self.services = Some(c);
                 self.want_photos();
                 if self.signed_in {
-                    out.event(AppEvent::Capabilities(online_capabilities(
-                        self.engine.has_persistent_chat(),
-                    )));
+                    out.event(AppEvent::Capabilities(self.capabilities()));
                 }
             }
             E::ChatRooms(x) => more.extend(self.rooms_event(x, out)),
@@ -4961,13 +5146,19 @@ impl Session {
             E::ConversationFailed {
                 conversation,
                 status,
-            } => match self.opened.remove(&conversation) {
-                Some(key) => out.event(AppEvent::OpeningFailed { key, status }),
-                None => out.event(AppEvent::ConversationFailed {
-                    session: conversation,
-                    status,
-                }),
-            },
+            } => {
+                if let Some(key) = self.queue_for_mail(conversation, status) {
+                    out.event(AppEvent::OfflineQueued { key });
+                    return None;
+                }
+                match self.opened.remove(&conversation) {
+                    Some(key) => out.event(AppEvent::OpeningFailed { key, status }),
+                    None => out.event(AppEvent::ConversationFailed {
+                        session: conversation,
+                        status,
+                    }),
+                }
+            }
             E::Text {
                 conversation,
                 sender,
@@ -5054,6 +5245,7 @@ impl Session {
                 self.content.insert(conversation, (h, BTreeMap::new()));
             }
             E::ConversationEnded { conversation } => {
+                self.started_with.remove(&conversation);
                 // Function 49: the finished conversation into the Conversation History folder,
                 // as the server's policy says, else as the user chose.
                 if let Some(tr) = self.transcripts.remove(&conversation) {
@@ -6225,6 +6417,47 @@ mod tests {
         history_participant(&mut t, "tel:+49", None);
         assert_eq!(t.participants.len(), 1);
         assert_eq!(t.participants[0].name, "Bob");
+    }
+
+    #[test]
+    fn messages_to_a_signed_out_colleague_wait_two_minutes_for_one_mail() {
+        let me = "alice@beispiel.invalid";
+        assert!(offline_im_peer(me, "sip:bob@Beispiel.invalid", 480));
+        assert!(!offline_im_peer(me, "sip:bob@beispiel.invalid", 486));
+        assert!(!offline_im_peer(me, "sip:bob@anders.invalid", 480));
+        assert!(!offline_im_peer(me, "bob@beispiel.invalid", 480));
+        assert!(!offline_im_peer(
+            "ohne-domain",
+            "sip:bob@beispiel.invalid",
+            480
+        ));
+        assert!(!offline_im_peer(
+            me,
+            "sip:alice@beispiel.invalid;gruu;opaque=app:conf:focus:id:X",
+            480
+        ));
+        let mut q = OfflineQueue::default();
+        assert!(q.push("sip:Bob@beispiel.invalid", 1000, "eins".into()));
+        assert!(q.push("sip:bob@beispiel.invalid", 1030, "zwei".into()));
+        assert!(q.due(1119).is_empty());
+        let due = q.due(1120);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, "sip:bob@beispiel.invalid");
+        assert_eq!(due[0].1.len(), 2);
+        assert!(q.due(5000).is_empty());
+        // Bounded: messages per contact (then due at once) and contacts.
+        for i in 0..commscraft_ews::offline_im::MAX_MESSAGES {
+            assert!(q.push("sip:bob@beispiel.invalid", 2000, i.to_string()));
+        }
+        assert!(!q.push("sip:bob@beispiel.invalid", 2000, "zu viel".into()));
+        assert_eq!(q.due(2000).len(), 1);
+        for i in 0..OFFLINE_PEERS {
+            assert!(q.push(&format!("sip:p{i}@beispiel.invalid"), 3000, "x".into()));
+        }
+        assert!(!q.push("sip:noch@beispiel.invalid", 3000, "x".into()));
+        // Signing out: everything goes now.
+        q.hurry();
+        assert_eq!(q.due(3000).len(), OFFLINE_PEERS);
     }
 
     #[test]

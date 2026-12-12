@@ -321,6 +321,11 @@ pub struct ServerConfiguration {
     pub server_conversation_history: Option<bool>,
     pub im_auto_archiving: Option<bool>,
     pub disable_saving_im: Option<bool>,
+    /// Messages to a signed-out contact go as a missed-conversation mail through Exchange
+    /// (`EvaluateOfflineIM` in endpointConfiguration: not in [MS-SIPREGE], observed in the
+    /// lab; the feature itself is documented by Microsoft Learn, "Enable or Disable Offline
+    /// Instant Messaging (IM) in Skype for Business Server").
+    pub evaluate_offline_im: Option<bool>,
     pub rejected: Vec<String>,
 }
 
@@ -400,7 +405,7 @@ impl ServerConfiguration {
                 }
             }
         };
-        let mut f = [None; 7];
+        let mut f = [None; 8];
         for (name, slot) in [
             "DisableCalendarPresence",
             "DisableFreeBusyInfo",
@@ -409,13 +414,15 @@ impl ServerConfiguration {
             "EnableServerConversationHistory",
             "EnableIMAutoArchiving",
             "DisableSavingIM",
+            "EvaluateOfflineIM",
         ]
         .iter()
         .zip(f.iter_mut())
         {
             flag(name, slot);
         }
-        let [cal, fb, note, details, server_history, archiving, saving] = f;
+        let [cal, fb, note, details, server_history, archiving, saving, offline_im] = f;
+        self.evaluate_offline_im = offline_im.or(self.evaluate_offline_im);
         self.calendar.disable_calendar = cal.unwrap_or(self.calendar.disable_calendar);
         self.calendar.disable_free_busy = fb.unwrap_or(self.calendar.disable_free_busy);
         self.calendar.disable_oof_note = note.unwrap_or(self.calendar.disable_oof_note);

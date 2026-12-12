@@ -146,6 +146,9 @@ fn delivery_text(app: &CommsUi, d: &Delivery) -> (String, bool) {
         Delivery::Sending => (t.sending.to_string(), false),
         Delivery::Delivered => (t.delivered.to_string(), false),
         Delivery::Failed(code) => (format!("{} ({code})", t.not_delivered), true),
+        Delivery::Queued => (t.offline_queued.to_string(), false),
+        Delivery::Emailed => (t.offline_emailed.to_string(), false),
+        Delivery::EmailFailed => (t.offline_failed.to_string(), true),
         Delivery::PartlyFailed(list) => {
             let names: Vec<String> = list
                 .iter()
@@ -706,11 +709,24 @@ fn composer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
         return;
     };
     let room = c.room.as_ref().map(|r| r.uri.clone());
-    // A room takes messages once joined; a conversation already while it opens.
+    // A room takes messages once joined; a conversation already while it opens, and one with a
+    // signed-out contact while its messages go as a missed-conversation mail.
     let open = match room {
         Some(_) => c.state == ConvState::Open,
-        None => matches!(c.state, ConvState::Open | ConvState::Opening),
+        None => matches!(c.state, ConvState::Open | ConvState::Opening) || c.offline,
     };
+    // As in the Windows client: above the typing area, that a signed-out contact still gets the
+    // messages (as missed messages) – once the session said so, or beforehand from the status.
+    let offline_hint = c.room.is_none()
+        && c.peer.as_ref().is_some_and(|p| {
+            c.offline
+                || (app.state.capabilities.offline_im.usable()
+                    && app
+                        .state
+                        .contacts
+                        .get(p)
+                        .is_some_and(|k| k.presence == crate::model::Presence::Offline))
+        });
     let title = c.title.clone();
     let chat_gate = if room.is_some() {
         app.state.capabilities.persistent_chat.clone()
@@ -917,6 +933,21 @@ fn composer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                     });
                 });
         });
+    if offline_hint {
+        egui::Panel::bottom(("offline-hint", key.0))
+            .frame(
+                Frame::new()
+                    .fill(pal.surface_subtle)
+                    .inner_margin(Margin::symmetric(24, 6)),
+            )
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("{} {}", title, t.offline_hint))
+                        .size(theme::text::SMALL)
+                        .color(pal.ink),
+                );
+            });
+    }
 }
 
 /// The dialog for a new conversation (one address) or a group (several), also used to invite

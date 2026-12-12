@@ -3676,3 +3676,59 @@ fn a_meeting_with_a_running_call_is_not_deleted() {
     assert!(ui.state.delete_conversation(key));
     assert!(ui.state.conversation(key).is_none());
 }
+
+#[test]
+fn a_signed_out_contact_still_gets_the_messages_as_missed_messages() {
+    use commscraft_ui::model::{Contact, Presence, Source};
+    let mut ui = online();
+    let mut caps = Capabilities::demo();
+    caps.offline_im = Gate::Available;
+    ui.state.apply(AppEvent::Capabilities(caps));
+    let mut c = Contact::new("sip:bob@beispiel.invalid", "Bob", Source::ContactList);
+    c.presence = Presence::Offline;
+    ui.state.apply(AppEvent::Contacts(vec![c]));
+    ui.chat_with("sip:bob@beispiel.invalid");
+    let key = ui.selected_conversation().unwrap();
+    ui.open_window(Win::Conv(key));
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    // As in the Windows client: the notice above the typing area.
+    assert!(h
+        .query_by_label_contains(
+            "ist offline, erhält Ihre Chatnachrichten aber als verpasste Nachrichten"
+        )
+        .is_some());
+    // Refused as signed out: the conversation still takes messages, they wait for the mail.
+    h.state_mut().ui.state.apply(AppEvent::OwnText {
+        key,
+        text: "hallo".into(),
+        at: 1,
+    });
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::OfflineQueued { key });
+    h.run();
+    assert!(h
+        .query_by_label_contains("Wird als verpasste Nachricht zugestellt")
+        .is_some());
+    let composer = h.get_by_label("composer");
+    composer.focus();
+    composer.type_text("noch was");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(h.state().intents.contains(&UiIntent::SendMessage {
+        key,
+        text: "noch was".into()
+    }));
+    h.state_mut().ui.state.apply(AppEvent::OfflineSent {
+        peer: "sip:bob@beispiel.invalid".into(),
+        ok: false,
+    });
+    h.run();
+    assert!(h
+        .query_by_label_contains("Nicht als verpasste Nachricht zugestellt")
+        .is_some());
+}

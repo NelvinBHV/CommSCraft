@@ -411,6 +411,58 @@ pub fn save_conversation(
     history::parse_save_answer(&answer).map_err(|e| format!("{e:?}"))
 }
 
+/// Messages to a signed-out contact (offline IM): finds the contact's mailbox in the directory
+/// (ResolveNames, only one mailbox counts) and sends the messages as one missed-conversation mail
+/// from the user's mailbox (CreateItem, `SendOnly`).
+#[allow(clippy::too_many_arguments)]
+pub fn send_offline_im(
+    tls: &TlsClient,
+    trust: &Trust,
+    aor: &str,
+    settings: &commscraft_ews::UserSettings,
+    m: &commscraft_ews::offline_im::Missed,
+    user_agent: &str,
+    ntlm: &mut HttpNtlm<'_>,
+    log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    use commscraft_ews::offline_im;
+    let body = offline_im::resolve_request(&m.to_uri).map_err(|e| format!("{e:?}"))?;
+    let answer = ews_call(
+        tls,
+        trust,
+        aor,
+        settings,
+        ("ResolveNames", offline_im::RESOLVE_NAMES_ACTION),
+        &body,
+        user_agent,
+        ntlm,
+        log,
+    )?;
+    let (name, address) = offline_im::parse_resolve(&answer).map_err(|e| format!("{e:?}"))?;
+    let mail = offline_im::Missed {
+        to_name: if m.to_name.trim().is_empty() {
+            name
+        } else {
+            m.to_name.clone()
+        },
+        to_address: address,
+        ..m.clone()
+    };
+    let body = offline_im::send_request(&mail).map_err(|e| format!("{e:?}"))?;
+    let answer = ews_call(
+        tls,
+        trust,
+        aor,
+        settings,
+        ("CreateItem", offline_im::CREATE_ITEM_ACTION),
+        &body,
+        user_agent,
+        ntlm,
+        log,
+    )?;
+    offline_im::parse_send_answer(&answer).map_err(|e| format!("{e:?}"))
+}
+
 /// Function 49: the newest entries of the Conversation History folder (FindItem).
 pub fn history_list(
     tls: &TlsClient,

@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (deleting a conversation)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (messages to signed-out contacts)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -159,6 +159,16 @@ This page lists the rules every crate follows and how each is enforced. The gene
   private (0700) when CommSCraft creates it (issue #379); it ends at 64 MiB, and a write that
   fails ends the transcript, said in the chat and the call window (issue #385). The chat hears
   "discarded" only once the file is deleted, else that it could not be (issue #384).
+- **Messages to signed-out contacts (offline IM):** only after the server refused a 1:1
+  conversation with 480, only to a contact of the user's own SIP domain (to other domains the
+  mail would leave the organisation), and only when the server's policy asks for it with
+  automatic archiving on. The mail address is never taken from presence or the contact list:
+  the directory is asked (ResolveNames, `ActiveDirectory`), and exactly one plain mailbox with
+  SMTP routing and a checked address counts – several candidates, contacts, one-off addresses
+  and lists are refused. The mail goes from the user's own mailbox with `SendOnly` (no copy
+  kept); messages are bounded (50 per mail, 4096 characters each, 32 contacts waiting),
+  control and invisible formatting characters removed, everything escaped for HTML, RTF and
+  the nested conversation XML. A mail that is not sent is shown at each message.
 - **Deleting a conversation:** only an ended conversation with no call running in it can be
   deleted, so no live session or meeting loses its window; it leaves only the client's list and
   nothing goes to the server – a history kept in Exchange stays.

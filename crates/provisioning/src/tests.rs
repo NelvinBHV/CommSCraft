@@ -457,6 +457,7 @@ fn calendar_and_history_policy() {
         ("EnableServerConversationHistory", "true"),
         ("EnableIMAutoArchiving", "false"),
         ("DisableSavingIM", "false"),
+        ("EvaluateOfflineIM", "true"),
     ]));
     assert_eq!(
         c.calendar,
@@ -471,6 +472,7 @@ fn calendar_and_history_policy() {
     assert_eq!(c.server_conversation_history, Some(true));
     assert_eq!(c.im_auto_archiving, Some(false));
     assert_eq!(c.disable_saving_im, Some(false));
+    assert_eq!(c.evaluate_offline_im, Some(true));
     assert!(c.rejected.is_empty());
     let mut c = ServerConfiguration::default();
     c.apply_endpoint_configuration(&group(&[

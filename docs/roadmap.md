@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (drawing on slides is no goal)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (messages to signed-out contacts)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -25,7 +25,7 @@ Problems found in use are reported by the owner as issues.
 
 | GUI | phases 1–4 done, window structure of the Windows client with an own look; the Modern layout switchable in the options | the desktop client `commscraft` with the interface crate `ui` (egui): main window with tabs, conversation and call windows, notifications, menus, options; earlier: shell, chats, contacts, calls, meetings, settings with capability gates; the session adapter (sign-in, contacts, presence, chat 1:1 and group, persistent chat rooms, audio and video calls, viewing shared screens, meetings with their content); local preferences, the address book search; QA report ([`ui/README.md`](ui/README.md)) | the screen reader bridge (waits for AccessKit on zbus 6) |
 
-Next steps in order: M1 to M7 are closed (M2 and M3 on 2026-12-08); the graphical interface (egui) has its four phases done; file transfer 1:1 is done in the CLI and in the desktop client (both ways); the functions still missing in it are listed in gaps row 9; the visual parity of the desktop client with the Windows client has the meeting stage, the participants pane, the lobby and the meeting content (Present menu, content pane, whiteboard and poll on the stage); the windows keep drawing while the main window is minimized; the contact views (groups, status, relationships, *New*), the search, the distribution groups and the conversation history match it (the chat rooms wait for a server with persistent chat to compare with); drawing on slides is no goal, like the slides themselves.
+Next steps in order: M1 to M7 are closed (M2 and M3 on 2026-12-08); the graphical interface (egui) has its four phases done; file transfer 1:1 is done in the CLI and in the desktop client (both ways); the functions still missing in it are listed in gaps row 9; the visual parity of the desktop client with the Windows client has the meeting stage, the participants pane, the lobby and the meeting content (Present menu, content pane, whiteboard and poll on the stage); the windows keep drawing while the main window is minimized; the contact views (groups, status, relationships, *New*), the search, the distribution groups and the conversation history match it (the chat rooms wait for a server with persistent chat to compare with); drawing on slides is no goal, like the slides themselves; messages to signed-out colleagues go as missed messages through Exchange.
 
 **Beyond Windows parity (Modern Client Extensions):** a separate track of local-only features
 that are not counted in the parity figures. Done: the connection quality of a running audio call
