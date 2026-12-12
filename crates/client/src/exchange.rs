@@ -176,8 +176,10 @@ pub fn contact_list_of(l: &commscraft_ews::ucs::ImList) -> (ContactList, UcsIds)
     for (n, g) in (1u32..).zip(&l.groups) {
         // The kinds as the server's own contact list marks them ([MS-OXWSCOS] §2.2.4.2,
         // pp. 14–15): the other contacts are the default group, the favourites pinned; the
-        // tagged contacts and distribution groups (no mail address here) are not shown as groups.
+        // tagged contacts are not shown as a group; a distribution group is one with its mail
+        // address (SmtpAddress, §2.2.4.2 – checked as a plain mailbox when read), else not shown.
         use commscraft_ews::ucs::GroupKind as K;
+        let dg;
         let (name, external) = match g.kind {
             K::OtherContacts => ("~".to_string(), ""),
             K::Favorites => (
@@ -185,7 +187,16 @@ pub fn contact_list_of(l: &commscraft_ews::ucs::ImList) -> (ContactList, UcsIds)
                 "<groupExtension groupType=\"pinnedGroup\"/>",
             ),
             K::Tagged => (g.name.clone(), "<groupExtension groupType=\"tagged\"/>"),
-            K::DistributionGroup => (g.name.clone(), "<groupExtension groupType=\"exchangeDG\"/>"),
+            K::DistributionGroup => {
+                match &g.smtp {
+                    Some(mail) => {
+                        // The mailbox check leaves no character that needs escaping in XML.
+                        dg = format!("<groupExtension groupType=\"dg\"><email>{mail}</email></groupExtension>");
+                        (g.name.clone(), dg.as_str())
+                    }
+                    None => (g.name.clone(), "<groupExtension groupType=\"exchangeDG\"/>"),
+                }
+            }
             K::UserGroup | K::Other => (g.name.clone(), ""),
         };
         list.groups.push(commscraft_presence::Group {
@@ -279,7 +290,23 @@ pub fn ucs_ops(
             group: group(*id)?,
             name: name.clone(),
         }],
-        ContactEdit::DeleteGroup { id } => vec![UcsOp::RemoveGroup { group: group(*id)? }],
+        // A distribution group leaves the list by its own operation (§3.1.4.9), a group of the
+        // user's by RemoveImGroup (§3.1.4.11).
+        ContactEdit::DeleteGroup { id } => {
+            let dg = list.groups.iter().any(|g| {
+                g.id == *id
+                    && matches!(
+                        commscraft_presence::group_extension(&g.external),
+                        commscraft_presence::GroupExtension::Distribution { .. }
+                    )
+            });
+            let group = group(*id)?;
+            vec![if dg {
+                UcsOp::RemoveDistributionGroup { group }
+            } else {
+                UcsOp::RemoveGroup { group }
+            }]
+        }
     })
 }
 
@@ -505,6 +532,10 @@ mod tests {
    <ExchangeStoreId Id="AAMkG3="/></ImGroup>
   <ImGroup><DisplayName>Team</DisplayName><GroupType>IPM.DistList.MOC.UserGroup</GroupType>
    <ExchangeStoreId Id="AAMkG4="/></ImGroup>
+  <ImGroup><DisplayName>Arbeitskreis Süd</DisplayName><GroupType>IPM.DistList.MOC.DG</GroupType>
+   <ExchangeStoreId Id="AAMkG5="/><SmtpAddress>team@beispiel.invalid</SmtpAddress></ImGroup>
+  <ImGroup><DisplayName>Falsch</DisplayName><GroupType>IPM.DistList.MOC.DG</GroupType>
+   <ExchangeStoreId Id="AAMkG6="/><SmtpAddress>x@y.invalid&lt;/email&gt;&lt;email&gt;z@w.invalid</SmtpAddress></ImGroup>
  </Groups>
  <Personas xmlns="http://schemas.microsoft.com/exchange/services/2006/types">
   <Persona><PersonaId Id="AAMkX1="/><DisplayName>Bob</DisplayName><ImAddress>sip:bob@beispiel.invalid</ImAddress>
@@ -525,9 +556,27 @@ mod tests {
                 ("Favorites".to_string(), X::Pinned),
                 ("Tagged".to_string(), X::Other),
                 ("Team".to_string(), X::Plain),
+                // A distribution group with its address; one whose address carries XML is not
+                // taken as one (no markup gets into the group's extension).
+                (
+                    "Arbeitskreis Süd".to_string(),
+                    X::Distribution {
+                        email: "team@beispiel.invalid".into()
+                    }
+                ),
+                ("Falsch".to_string(), X::Other),
             ]
         );
         assert_eq!(list.contacts[0].groups, vec![1, 2]);
-        assert_eq!(ids.groups.len(), 4);
+        assert_eq!(ids.groups.len(), 6);
+        // Removing the distribution group uses its own operation, a plain group RemoveImGroup.
+        use commscraft_ews::ucs::UcsOp;
+        let del = |id| ucs_ops(&ContactEdit::DeleteGroup { id }, &list, &ids).unwrap();
+        assert!(
+            matches!(&del(5)[..], [UcsOp::RemoveDistributionGroup { group }] if group.id == "AAMkG5=")
+        );
+        assert!(matches!(&del(4)[..], [UcsOp::RemoveGroup { .. }]));
+        let body = commscraft_ews::ucs::ucs_request(&del(5)[0]).unwrap();
+        assert!(body.contains("<m:RemoveDistributionGroupFromImList><m:GroupId Id=\"AAMkG5=\"/></m:RemoveDistributionGroupFromImList>"));
     }
 }

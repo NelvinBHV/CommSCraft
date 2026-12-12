@@ -1047,7 +1047,8 @@ fn a_distribution_group_lists_its_members_when_open() {
     assert!(h.state().intents.iter().any(
         |i| matches!(i, UiIntent::ExpandGroup { email } if email.starts_with("projekt-nord@"))
     ));
-    assert!(h.query_by_label_contains("PROJEKTTEAM NORD (3)").is_some());
+    // As in the Windows client: the name without a count.
+    assert!(h.query_by_label("PROJEKTTEAM NORD").is_some());
     assert_eq!(
         h.state()
             .intents
@@ -1056,6 +1057,65 @@ fn a_distribution_group_lists_its_members_when_open() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_distribution_group_has_its_menu() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    h.run();
+    // A group conversation with all its members.
+    h.get_by_label("PROJEKTTEAM NORD").click_secondary();
+    h.run();
+    h.get_by_label("Chatnachricht senden").click();
+    h.run();
+    assert!(h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::StartGroup { invite } if invite.len() == 3)));
+    // Taken off the contact list by its address, not its name.
+    h.get_by_label("PROJEKTTEAM NORD").click_secondary();
+    h.run();
+    h.get_by_label("Gruppe löschen").click();
+    h.run();
+    assert!(h.state().intents.iter().any(|i| matches!(
+        i,
+        UiIntent::RemoveDistributionGroup { email } if email.starts_with("projekt-nord@")
+    )));
+}
+
+#[test]
+fn a_group_conversation_takes_everyone_or_no_one() {
+    use commscraft_ui::model::{AppEvent, Contact, Source};
+    // Too many members to invite at once, or only part of them listed: not offered, since the
+    // rest would be left out without a word.
+    for (count, partial) in [(40usize, false), (3, true)] {
+        let mut h = harness(demo_quiet(), (420.0, 760.0));
+        h.run();
+        h.run();
+        let members: Vec<Contact> = (0..count)
+            .map(|i| {
+                Contact::new(
+                    &format!("sip:m{i}@beispiel.invalid"),
+                    &format!("Mitglied {i}"),
+                    Source::Directory,
+                )
+            })
+            .collect();
+        h.state_mut().ui.state.apply(AppEvent::DistributionMembers {
+            email: "projekt-nord@beispiel.invalid".into(),
+            members: Ok(members),
+            partial,
+        });
+        h.run();
+        h.get_by_label("PROJEKTTEAM NORD").click_secondary();
+        h.run();
+        assert!(h
+            .get_by_label("Chatnachricht senden")
+            .accesskit_node()
+            .is_disabled());
+    }
 }
 
 #[test]

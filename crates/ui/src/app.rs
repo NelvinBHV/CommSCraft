@@ -275,6 +275,11 @@ pub enum UiIntent {
     DeleteGroup {
         name: String,
     },
+    /// Take a distribution group off the contact list, found by its e-mail address – never by
+    /// its name, which a plain group may share.
+    RemoveDistributionGroup {
+        email: String,
+    },
     /// Change a person's privacy relationship (`None`: back to the server's default).
     SetRelation {
         uri: String,

@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.4.4** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.4.5** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (the search as in the Windows client, version 1.4.4)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (distribution groups as in the Windows client and from Exchange, version 1.4.5)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1001 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1003 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-09 | Distribution groups (version 1.4.5): a contact list kept in Exchange now shows its distribution groups – known by their SmtpAddress ([MS-OXWSCOS] §2.2.4.2), removed by RemoveDistributionGroupFromImList (§3.1.4.9); before, they were left out. As in the Windows client a distribution group shows no count and has its menu: a group conversation with its members (only when all are listed and at most 32), e-mail, copy, earlier conversations, delete (by its address, never by its name) and a new group. |
 | 2026-12-09 | Search as in the Windows client (version 1.4.4): in the classic layout the search lists the matching people of the contact list and the address book under one tab *My contacts* as contact rows, or says that nothing matched; the search across conversations, messages and the loaded history stays in the modern layout. *Find previous conversations* in the contact menu now limits the conversations tab to the person, with a way back to all. |
 | 2026-12-09 | Contact views as in the Windows client (version 1.4.3): the *New* view lists the people who added the user under a short note as contact rows with their status (watched while the request is listed), with the contact menu plus clearing the request and blocking, and their number on the contacts tab; a name on a request from another domain is shown with its address, since the other side chooses it. The status and relationship sections and the favourites carry no count; a right-click or double-click on a contact's name now reaches the row. |
 | 2026-12-09 | Local files and fuzzing (version 1.4.2; issues #382, #387, #388, #389): the desktop client's preferences and autostart entry are written like the other state files – a new private file renamed into place, never through a symbolic link – and the preferences are read only as a bounded regular file checked on the opened file; coverage-guided fuzz targets for SIP, SDP, XML, STUN/MS-TURN, RTP/RTCP and MS-PSOM in `fuzz/`, run weekly (ten minutes each) and on changes by the new `fuzz` workflow on free runners. |

@@ -1382,6 +1382,10 @@ pub struct Subscriber {
 /// Members of a distribution group kept at most.
 pub const MAX_DG_MEMBERS: usize = 1000;
 
+/// Most people invited into one group conversation – the engine's bound
+/// (`session::group::MAX_INVITEES`); more would be cut off without a word.
+pub const MAX_GROUP_INVITE: usize = 32;
+
 /// Most members of the team call group shown or edited (the engine's routing list bound).
 pub const MAX_ROUTING_LIST: usize = 16;
 

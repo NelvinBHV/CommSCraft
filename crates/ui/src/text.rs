@@ -171,6 +171,9 @@ texts! {
     clear_request: "Anfrage löschen", "Clear request";
     block_contact: "Kontakt blockieren", "Block contact";
     distribution_group: "Verteilerliste", "Distribution list";
+    dg_im_too_many: "Nur für Verteilerlisten bis 32 Mitglieder", "Only for distribution lists of up to 32 members";
+    dg_im_not_loaded: "Die Mitgliederliste ist noch nicht vollständig geladen.", "The member list is not fully loaded yet.";
+    dg_remove: "Gruppe löschen", "Delete group";
     dg_loading: "Mitglieder werden aus dem Adressbuch geholt …", "Getting the members from the address book …";
     dg_failed: "Mitglieder nicht verfügbar", "Members not available";
     dg_empty: "Keine Mitglieder.", "No members.";

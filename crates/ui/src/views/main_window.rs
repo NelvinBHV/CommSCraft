@@ -1412,29 +1412,28 @@ fn dist_group(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, g: &crate::model::D
         ui.add_space(2.0);
         let key = format!("dg:{}", g.email);
         let open = !app.prefs.collapsed.contains(&key);
-        let count = g
-            .members
-            .as_ref()
-            .map_or(String::new(), |m| format!(" ({})", m.len()));
-        let clicked = ui
+        // As in the Windows client: the name and the group mark, no count, and its own menu.
+        let header = ui
             .horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                 group_triangle(ui, rect, open, pal);
                 let r = ui
                     .add(
                         egui::Button::new(
-                            RichText::new(format!("{}{count}", g.name.to_uppercase()))
+                            RichText::new(g.name.to_uppercase())
                                 .size(theme::text::SMALL)
-                                .color(pal.muted),
+                                .color(pal.ink),
                         )
                         .frame(false),
                     )
                     .on_hover_text(format!("{} · {}", t.distribution_group, g.email));
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                 icons::draw(ui.painter(), rect, Icon::People, pal.muted);
-                r.clicked()
+                r
             })
             .inner;
+        header.context_menu(|ui| dist_group_menu(app, ui, g));
+        let clicked = header.clicked();
         if clicked {
             if open {
                 app.prefs.collapsed.insert(key.clone());
@@ -1506,6 +1505,92 @@ fn dist_group(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, g: &crate::model::D
             }
         }
         ui.add_space(4.0);
+    }
+}
+
+/// The menu of a distribution group, as in the Windows client: a group conversation with its
+/// members, an e-mail to its address, copying it, its earlier conversations, taking it off the
+/// contact list and a new group.
+fn dist_group_menu(app: &mut CommsUi, ui: &mut Ui, g: &crate::model::DistGroup) {
+    let t = app.t;
+    // Everyone or no one: only a fully listed group small enough to invite at once (the engine
+    // would cut off the rest without a word).
+    let invite: Option<Vec<String>> = g.members.as_ref().filter(|_| !g.partial).map(|m| {
+        m.iter()
+            .map(|c| c.uri.clone())
+            .filter(|u| !u.eq_ignore_ascii_case(&app.state.me.uri))
+            .collect()
+    });
+    let fits = invite
+        .as_ref()
+        .is_some_and(|i| !i.is_empty() && i.len() <= crate::model::MAX_GROUP_INVITE);
+    let why = if invite.is_none() {
+        t.dg_im_not_loaded
+    } else {
+        t.dg_im_too_many
+    };
+    if ui
+        .add_enabled(
+            fits && app.state.capabilities.chat.usable(),
+            egui::Button::new(t.send_im),
+        )
+        .on_disabled_hover_text(why)
+        .clicked()
+    {
+        if let Some(invite) = invite {
+            app.emit(UiIntent::StartGroup { invite });
+        }
+        ui.close();
+    }
+    if ui.button(t.send_email).clicked() {
+        app.emit(UiIntent::SendEmail {
+            address: g.email.clone(),
+        });
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(t.copy).clicked() {
+        ui.ctx().copy_text(format!("{} <{}>", g.name, g.email));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(t.find_previous).clicked() {
+        find_previous(app, &g.name);
+        ui.close();
+    }
+    ui.separator();
+    if ui
+        .add_enabled(
+            app.state.capabilities.presence.usable(),
+            egui::Button::new(t.dg_remove),
+        )
+        .clicked()
+    {
+        app.emit(UiIntent::RemoveDistributionGroup {
+            email: g.email.clone(),
+        });
+        ui.close();
+    }
+    if ui.button(t.new_group).clicked() {
+        app.group_dialog = Some((None, String::new()));
+        ui.close();
+    }
+}
+
+/// "Find previous conversations": the modern layout's search covers the conversations; the
+/// classic layout limits its conversations tab to the person or group, as it has no search
+/// there (as in the Windows client).
+fn find_previous(app: &mut CommsUi, name: &str) {
+    if app.prefs.modern_layout {
+        app.search = name.chars().take(128).collect();
+    } else {
+        app.search.clear();
+        app.previous_with = name.chars().take(128).collect();
+    }
+    app.tab = crate::app::MainTab::Conversations;
+    app.conv_filter = crate::app::ConvFilter::All;
+    if app.state.history.is_none() && app.state.connection.is_online() {
+        app.emit(UiIntent::LoadHistory);
     }
 }
 
@@ -1824,19 +1909,7 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
         ui.close();
     }
     if ui.button(t.find_previous).clicked() {
-        // The modern layout's search covers the conversations; the classic layout limits its
-        // conversations tab to the person, as it has no search there (as in the Windows client).
-        if app.prefs.modern_layout {
-            app.search = name.clone();
-        } else {
-            app.search.clear();
-            app.previous_with = name.chars().take(128).collect();
-        }
-        app.tab = crate::app::MainTab::Conversations;
-        app.conv_filter = crate::app::ConvFilter::All;
-        if app.state.history.is_none() && app.state.connection.is_online() {
-            app.emit(UiIntent::LoadHistory);
-        }
+        find_previous(app, &name);
         ui.close();
     }
     let tagged = app.prefs.status_alerts.contains(uri);

@@ -84,6 +84,9 @@ pub struct ImGroup {
     pub id: Option<ItemId>,
     /// The identifiers of the member contacts (MemberCorrelationKey).
     pub members: Vec<String>,
+    /// The group's mail address (SmtpAddress, §2.2.4.2, pp. 14–15) – a distribution group's –
+    /// only if it is a plain mailbox (bounded, printable, no XML characters); else none.
+    pub smtp: Option<String>,
 }
 
 /// A contact of the list (PersonaType, [MS-OXWSPERS] §2.2.4.19).
@@ -132,6 +135,9 @@ pub enum UcsOp {
     RenameGroup { group: ItemId, name: String },
     /// RemoveImGroup (§3.1.4.11, p. 61).
     RemoveGroup { group: ItemId },
+    /// RemoveDistributionGroupFromImList (§3.1.4.9, pp. 52–56): a distribution group off the
+    /// list, by its group identifier.
+    RemoveDistributionGroup { group: ItemId },
     /// AddNewImContactToGroup (§3.1.4.4, p. 31): a new contact by IM address.
     AddNewContact {
         im_address: String,
@@ -154,6 +160,7 @@ impl UcsOp {
             UcsOp::AddGroup { .. } => "AddImGroup",
             UcsOp::RenameGroup { .. } => "SetImGroup",
             UcsOp::RemoveGroup { .. } => "RemoveImGroup",
+            UcsOp::RemoveDistributionGroup { .. } => "RemoveDistributionGroupFromImList",
             UcsOp::AddNewContact { .. } => "AddNewImContactToGroup",
             UcsOp::AddContactToGroup { .. } => "AddImContactToGroup",
             UcsOp::RemoveContactFromGroup { .. } => "RemoveImContactFromGroup",
@@ -194,7 +201,9 @@ pub fn ucs_request(op: &UcsOp) -> Result<String, Error> {
             group.xml("GroupId"),
             name(n)?
         ),
-        UcsOp::RemoveGroup { group } => group.xml("GroupId"),
+        UcsOp::RemoveGroup { group } | UcsOp::RemoveDistributionGroup { group } => {
+            group.xml("GroupId")
+        }
         UcsOp::AddNewContact {
             im_address: a,
             name: n,
@@ -243,6 +252,9 @@ fn group_of(e: &Element) -> Option<ImGroup> {
                     .collect()
             })
             .unwrap_or_default(),
+        smtp: e
+            .child("SmtpAddress")
+            .and_then(|m| super::mailbox(&m.text()).ok().map(str::to_string)),
     })
 }
 
