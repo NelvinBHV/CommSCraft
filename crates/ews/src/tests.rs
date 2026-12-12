@@ -747,3 +747,136 @@ mod history_reading {
         const { assert!(MAX_BODY >= 64 * 1024) };
     }
 }
+
+mod offline_im {
+    use crate::offline_im::*;
+    use crate::Error;
+
+    /// The answer of [MS-OXWSRSLNM] §4 (pp. 20–21), the mailbox renamed.
+    fn answer(resolutions: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8" ?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>
+<ResolveNamesResponse xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types" xmlns="http://schemas.microsoft.com/exchange/services/2006/messages">
+<m:ResponseMessages><m:ResolveNamesResponseMessage ResponseClass="Success"><m:ResponseCode>NoError</m:ResponseCode>
+<m:ResolutionSet TotalItemsInView="1" IncludesLastItemInRange="true">{resolutions}</m:ResolutionSet>
+</m:ResolveNamesResponseMessage></m:ResponseMessages></ResolveNamesResponse></soap:Body></soap:Envelope>"#
+        )
+    }
+    fn resolution(name: &str, address: &str, kind: &str, routing: &str) -> String {
+        format!("<t:Resolution><t:Mailbox><t:Name>{name}</t:Name><t:EmailAddress>{address}</t:EmailAddress><t:RoutingType>{routing}</t:RoutingType><t:MailboxType>{kind}</t:MailboxType></t:Mailbox></t:Resolution>")
+    }
+
+    #[test]
+    fn the_recipient_is_one_mailbox_of_the_directory() {
+        let r = resolve_request("sip:bob@beispiel.invalid").unwrap();
+        assert!(r.contains(r#"<m:ResolveNames ReturnFullContactData="false" SearchScope="ActiveDirectory"><m:UnresolvedEntry>sip:bob@beispiel.invalid</m:UnresolvedEntry>"#));
+        assert!(resolve_request("bob@beispiel.invalid").is_err());
+        assert!(resolve_request("sip:bob@beispiel.invalid<x/>").is_err());
+        let one = resolution("Bob", "bob@beispiel.invalid", "Mailbox", "SMTP");
+        assert_eq!(
+            parse_resolve(&answer(&one)),
+            Ok(("Bob".to_string(), "bob@beispiel.invalid".to_string()))
+        );
+        // Two candidates, a contact, a one-off address, a list or another routing: refused.
+        let two = format!(
+            "{one}{}",
+            resolution("Bob B", "bobb@beispiel.invalid", "Mailbox", "SMTP")
+        );
+        assert!(parse_resolve(&answer(&two)).is_err());
+        for (kind, routing) in [
+            ("Contact", "SMTP"),
+            ("OneOff", "SMTP"),
+            ("PublicDL", "SMTP"),
+            ("Mailbox", "EX"),
+        ] {
+            let r = resolution("Bob", "bob@beispiel.invalid", kind, routing);
+            assert!(parse_resolve(&answer(&r)).is_err(), "{kind} {routing}");
+        }
+        let bad = resolution("Bob", "bob@x.invalid&gt;evil", "Mailbox", "SMTP");
+        assert_eq!(parse_resolve(&answer(&bad)), Err(Error::BadMailbox));
+        assert!(parse_resolve(&answer("")).is_err());
+    }
+
+    fn missed() -> Missed {
+        Missed {
+            from_uri: "sip:alice@beispiel.invalid".into(),
+            from_name: "Alice\u{202e} A".into(),
+            to_uri: "sip:bob@beispiel.invalid".into(),
+            to_name: "Bob".into(),
+            to_address: "bob@beispiel.invalid".into(),
+            messages: vec![
+                Message {
+                    time: 1_765_534_403,
+                    text: "Hallo <b>Bob</b> & {du}".into(),
+                },
+                Message {
+                    time: 1_765_534_410,
+                    text: "Zweite\nZeile ä😀".into(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_mail_is_marked_as_a_missed_conversation_as_the_windows_client_marks_it() {
+        let r = send_request(&missed()).unwrap();
+        assert!(r.contains(r#"<m:CreateItem MessageDisposition="SendOnly">"#));
+        assert!(r.contains("<t:ItemClass>IPM.Note.Microsoft.Missed</t:ItemClass>"));
+        assert!(r.contains(
+            "sent you a message in Skype for Business while you were offline</t:Subject>"
+        ));
+        assert!(r.contains(r#"PropertyName="IsOfflineIm.{035D50E3-E0C8-4302-BC64-11B4917118C8}" PropertyType="Boolean"/><t:Value>true</t:Value>"#));
+        assert!(r.contains(r#"PropertyName="RemoteParty.{664AD731-19D0-4344-93FD-682FE0440D95}" PropertyType="String"/><t:Value>sip:bob@beispiel.invalid</t:Value>"#));
+        assert!(r.contains(r#"PropertyName="HistoryInfo.{553F3F08-FC28-41db-859E-63457407F806}" PropertyType="String"/><t:Value>sip:alice@beispiel.invalid</t:Value>"#));
+        assert!(r.contains(r#"PropertyName="ImCount.{34081874-6021-4A91-AE84-7CD74D4B681B}" PropertyType="Integer"/><t:Value>2</t:Value>"#));
+        assert!(r.contains(r#"PropertyName="Direction.{2DA4DF04-920D-4b0b-A1D7-5FC9D21857FE}" PropertyType="Integer"/><t:Value>2</t:Value>"#));
+        assert!(r.contains("<t:EmailAddress>bob@beispiel.invalid</t:EmailAddress>"));
+        // No markup from the messages gets through: escaped once in the body, twice in the
+        // conversation XML (a string inside the request).
+        assert!(!r.contains("<b>Bob"));
+        assert!(r.contains("&amp;lt;b&amp;gt;Bob"));
+        assert!(r.contains("&amp;amp;lt;b&amp;amp;gt;Bob") || r.contains("&amp;lt;b&amp;gt;Bob"));
+        // Every request is well-formed XML.
+        commscraft_xml::parse(
+            &r,
+            &commscraft_xml::Limits {
+                max_input: 1 << 20,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Bad addresses and empty mails are refused.
+        let mut m = missed();
+        m.to_address = "bob@beispiel.invalid\"/>".into();
+        assert_eq!(send_request(&m), Err(Error::BadMailbox));
+        let mut m = missed();
+        m.messages.clear();
+        assert!(send_request(&m).is_err());
+    }
+
+    #[test]
+    fn the_messages_are_rich_text_with_the_specials_escaped() {
+        assert_eq!(rtf("a{b}\\c"), "{\\rtf1\\ansi\\uc1 a\\{b\\}\\\\c}");
+        assert_eq!(rtf("x\ny"), "{\\rtf1\\ansi\\uc1 x\\par y}");
+        assert_eq!(rtf("ä"), "{\\rtf1\\ansi\\uc1 \\u228?}");
+        // Beyond the BMP: a surrogate pair, each as a signed 16-bit number.
+        assert_eq!(rtf("😀"), "{\\rtf1\\ansi\\uc1 \\u-10179?\\u-8704?}");
+        assert_eq!(rtf("a\u{7}b"), "{\\rtf1\\ansi\\uc1 ab}");
+        let x = conversation_xml(&missed());
+        assert_eq!(x.matches("<imReceived ").count(), 2);
+        assert_eq!(x.matches("firstMessage=\"true\"").count(), 1);
+        // The bidi override is gone from the display name.
+        assert!(!x.contains('\u{202e}'));
+        let long = Missed {
+            messages: (0..80)
+                .map(|i| Message {
+                    time: i,
+                    text: "x".repeat(MAX_TEXT * 2),
+                })
+                .collect(),
+            ..missed()
+        };
+        let x = conversation_xml(&long);
+        assert_eq!(x.matches("<imReceived ").count(), MAX_MESSAGES);
+    }
+}

@@ -159,6 +159,8 @@ pub struct Capabilities {
     pub meeting_content: Gate,
     pub history_search: Gate,
     pub read_receipts: Gate,
+    /// Messages to a signed-out contact go as a missed-conversation mail through Exchange.
+    pub offline_im: Gate,
 }
 
 impl Capabilities {
@@ -219,7 +221,8 @@ impl Capabilities {
             persistent_chat: none.clone(),
             meeting_content: none.clone(),
             history_search: none.clone(),
-            read_receipts: none,
+            read_receipts: none.clone(),
+            offline_im: none,
         }
     }
 }
@@ -319,6 +322,12 @@ pub enum Delivery {
     Delivered,
     /// Refused with this status.
     Failed(u16),
+    /// The contact is signed out: it waits to go as a missed-conversation mail.
+    Queued,
+    /// Sent as a missed-conversation mail through Exchange.
+    Emailed,
+    /// The missed-conversation mail could not be sent.
+    EmailFailed,
     /// In a group: these recipients did not get it (IMDN).
     PartlyFailed(Vec<(String, u16)>),
     /// Demo data or no answer expected.
@@ -513,6 +522,8 @@ pub struct Conversation {
     pub room: Option<RoomInfo>,
     /// The content of the meeting this conversation belongs to, once asked for.
     pub content: Option<crate::content::MeetingContent>,
+    /// The contact is signed out: messages go as a missed-conversation mail.
+    pub offline: bool,
 }
 
 /// A persistent chat room (function 20): a room of the chat server, not an ad-hoc group.
@@ -1017,6 +1028,16 @@ pub enum AppEvent {
     ConversationFailed {
         session: u32,
         status: u16,
+    },
+    /// The contact is signed out: the conversation's messages wait for the
+    /// missed-conversation mail, and further ones join them.
+    OfflineQueued {
+        key: ConvKey,
+    },
+    /// The missed-conversation mail to this contact was sent (or not).
+    OfflineSent {
+        peer: String,
+        ok: bool,
     },
     /// An opening conversation failed before the session named it.
     OpeningFailed {
@@ -1761,6 +1782,7 @@ impl AppState {
             demo: false,
             room: None,
             content: None,
+            offline: false,
         });
         key
     }
@@ -2118,6 +2140,7 @@ impl AppState {
                         }
                         c.session = Some(session);
                         c.state = ConvState::Open;
+                        c.offline = false;
                         return;
                     }
                 }
@@ -2212,6 +2235,36 @@ impl AppState {
                     for m in c.messages.iter_mut() {
                         if m.delivery == Delivery::Sending {
                             m.delivery = Delivery::Failed(status);
+                        }
+                    }
+                }
+            }
+            AppEvent::OfflineQueued { key } => {
+                if let Some(c) = self.conversation_mut(key) {
+                    c.offline = true;
+                    c.state = ConvState::Ended;
+                    c.session = None;
+                    c.typing = false;
+                    for m in c.messages.iter_mut() {
+                        if m.delivery == Delivery::Sending {
+                            m.delivery = Delivery::Queued;
+                        }
+                    }
+                }
+            }
+            AppEvent::OfflineSent { peer, ok } => {
+                for c in self.conversations.iter_mut().filter(|c| {
+                    c.peer
+                        .as_deref()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(&peer))
+                }) {
+                    for m in c.messages.iter_mut() {
+                        if m.delivery == Delivery::Queued {
+                            m.delivery = if ok {
+                                Delivery::Emailed
+                            } else {
+                                Delivery::EmailFailed
+                            };
                         }
                     }
                 }

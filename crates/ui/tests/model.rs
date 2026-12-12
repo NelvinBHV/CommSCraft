@@ -883,3 +883,71 @@ fn the_call_forwarding_follows_the_server() {
     assert_eq!(f.ring_seconds, Some(1200));
     assert!(f.work_hours && !f.immediate);
 }
+
+#[test]
+fn messages_to_a_signed_out_contact_wait_for_the_mail_and_say_how_they_went() {
+    let mut s = online();
+    let key = s.new_key();
+    s.apply(AppEvent::ConversationOpening {
+        key,
+        peer: "sip:bob@beispiel.invalid".into(),
+    });
+    s.apply(AppEvent::OwnText {
+        key,
+        text: "hallo".into(),
+        at: 10,
+    });
+    s.apply(AppEvent::OfflineQueued { key });
+    let c = s.conversation(key).unwrap();
+    assert!(c.offline);
+    assert_eq!(c.session, None);
+    assert_eq!(c.messages.back().unwrap().delivery, Delivery::Queued);
+    // A further message joins the waiting ones.
+    s.apply(AppEvent::OwnText {
+        key,
+        text: "noch was".into(),
+        at: 20,
+    });
+    s.apply(AppEvent::OfflineQueued { key });
+    s.apply(AppEvent::OfflineSent {
+        peer: "sip:Bob@beispiel.invalid".into(),
+        ok: true,
+    });
+    let d: Vec<Delivery> = s
+        .conversation(key)
+        .unwrap()
+        .messages
+        .iter()
+        .map(|m| m.delivery.clone())
+        .collect();
+    assert_eq!(d, vec![Delivery::Emailed, Delivery::Emailed]);
+    // A failed mail is shown as such.
+    s.apply(AppEvent::OwnText {
+        key,
+        text: "dritte".into(),
+        at: 30,
+    });
+    s.apply(AppEvent::OfflineQueued { key });
+    s.apply(AppEvent::OfflineSent {
+        peer: "sip:bob@beispiel.invalid".into(),
+        ok: false,
+    });
+    assert_eq!(
+        s.conversation(key)
+            .unwrap()
+            .messages
+            .back()
+            .unwrap()
+            .delivery,
+        Delivery::EmailFailed
+    );
+    // The contact is back and writes: the same window, no longer offline.
+    s.apply(AppEvent::ConversationStarted {
+        session: 7,
+        peer: "sip:bob@beispiel.invalid".into(),
+        incoming: true,
+    });
+    let c = s.conversation(key).unwrap();
+    assert!(!c.offline);
+    assert_eq!(c.session, Some(7));
+}

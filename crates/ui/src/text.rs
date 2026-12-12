@@ -508,6 +508,10 @@ texts! {
     not_delivered: "Nicht zugestellt", "Not delivered";
     not_delivered_to: "Nicht zugestellt an", "Not delivered to";
     delivery_unknown: "Zustellung unbekannt", "Delivery unknown";
+    offline_queued: "Wird als verpasste Nachricht zugestellt", "Will be delivered as a missed message";
+    offline_emailed: "Als verpasste Nachricht zugestellt (Exchange)", "Delivered as a missed message (Exchange)";
+    offline_failed: "Nicht als verpasste Nachricht zugestellt", "Not delivered as a missed message";
+    offline_hint: "ist offline, erhält Ihre Chatnachrichten aber als verpasste Nachrichten.", "is offline, but will still get your IMs as missed messages.";
     demo_content_title: "Demo-Inhalt", "Demo content";
     demo_content: "Diese Nachrichten sind erfundene Beispieldaten. Nichts wird gesendet oder empfangen.", "These messages are made-up sample data. Nothing is sent or received.";
     no_messages: "Noch keine Nachrichten.", "No messages yet.";

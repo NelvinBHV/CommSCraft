@@ -147,6 +147,7 @@ pub fn populate(state: &mut AppState, now: u64, lang: Lang) {
             demo: true,
             room: None,
             content: None,
+            offline: false,
         });
         key
     };

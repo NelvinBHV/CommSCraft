@@ -112,6 +112,8 @@ enum Job {
     MeetingLink(String),
     /// A finished conversation for the Conversation History folder.
     SaveHistory(Box<commscraft_ews::history::Conversation>),
+    /// Messages to a signed-out contact, as one missed-conversation mail.
+    OfflineIm(Box<commscraft_ews::offline_im::Missed>),
     /// The entries of the Conversation History folder.
     HistoryList,
     /// One entry's text.
@@ -138,6 +140,8 @@ pub enum Done {
     MeetingFocus(Result<String, String>),
     /// A conversation saved in the Conversation History folder, or why not.
     HistorySaved(Result<(), String>),
+    /// The missed-conversation mail to this SIP address was sent, or why not.
+    OfflineIm(String, Result<(), String>),
     HistoryList(Result<Vec<commscraft_ews::history::Entry>, String>),
     /// The offline address book and how it was obtained, or why not.
     AddressBook(Result<(Box<commscraft_abs::book::AddressBook>, String), String>),
@@ -225,6 +229,11 @@ impl Photos {
     /// Saves a finished conversation in the Conversation History folder.
     pub fn save_history(&self, t: commscraft_ews::history::Conversation) {
         let _ = self.tx.try_send(Job::SaveHistory(Box::new(t)));
+    }
+
+    /// Sends messages to a signed-out contact as one missed-conversation mail.
+    pub fn offline_im(&self, m: commscraft_ews::offline_im::Missed) -> bool {
+        self.tx.try_send(Job::OfflineIm(Box::new(m))).is_ok()
     }
 
     /// Asks the join manager for the focus of a meeting link.
@@ -558,6 +567,26 @@ fn run(
                     _ => Err("Exchange is not reachable".into()),
                 };
                 if done.send(Done::HistorySaved(saved)).is_err() {
+                    return;
+                }
+                continue;
+            }
+            Job::OfflineIm(m) => {
+                if settings.is_none() {
+                    settings = Some(
+                        commscraft_client::photos::ews_settings(
+                            tls, trust, aor, &ua, &mut ntlm, &mut log,
+                        )
+                        .ok(),
+                    );
+                }
+                let sent = match settings.as_ref() {
+                    Some(Some(s)) => commscraft_client::exchange::send_offline_im(
+                        tls, trust, aor, s, &m, &ua, &mut ntlm, &mut log,
+                    ),
+                    _ => Err("Exchange is not reachable".into()),
+                };
+                if done.send(Done::OfflineIm(m.to_uri.clone(), sent)).is_err() {
                     return;
                 }
                 continue;
