@@ -1048,6 +1048,11 @@ impl DesktopApp {
             UiIntent::DeleteGroup { name } => {
                 Some(ToWorker::Contacts(ContactChange::DeleteGroup { name }))
             }
+            UiIntent::RemoveDistributionGroup { email } => {
+                Some(ToWorker::Contacts(ContactChange::RemoveDistribution {
+                    email,
+                }))
+            }
             UiIntent::SetRelation { uri, relation } => {
                 Some(ToWorker::Contacts(ContactChange::Relation {
                     uri,

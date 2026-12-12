@@ -919,6 +919,9 @@ pub enum ContactChange {
     DeleteGroup {
         name: String,
     },
+    RemoveDistribution {
+        email: String,
+    },
     Relation {
         uri: String,
         relation: Option<commscraft_ui::model::Relation>,
@@ -1014,6 +1017,23 @@ pub fn contact_command(l: Option<&pres::ContactList>, c: ContactChange) -> Resul
         ContactChange::DeleteGroup { name } => C::EditContacts(pres::ContactEdit::DeleteGroup {
             id: plain(&name).ok_or("no such group")?,
         }),
+        // Only the group that is this distribution group: matched by its address, so a plain
+        // group of the same name is never touched.
+        ContactChange::RemoveDistribution { email } => {
+            let id = l
+                .and_then(|l| {
+                    l.groups
+                        .iter()
+                        .find(|g| {
+                            matches!(pres::group_extension(&g.external),
+                                pres::GroupExtension::Distribution { email: e }
+                                if e.eq_ignore_ascii_case(&email))
+                        })
+                        .map(|g| g.id)
+                })
+                .ok_or("no such distribution group")?;
+            C::EditContacts(pres::ContactEdit::DeleteGroup { id })
+        }
         ContactChange::Relation { uri, relation } => C::SetRelationship {
             uri,
             relationship: relation.map(|r| match r {
@@ -6062,6 +6082,12 @@ mod tests {
                     "<groupExtension groupType=\"pinnedGroup\"/>",
                 ),
                 g(3, "Team", ""),
+                // A distribution group sharing a plain group's name.
+                g(
+                    4,
+                    "Team",
+                    "<groupExtension groupType=\"dg\"><email>team@beispiel.invalid</email></groupExtension>",
+                ),
             ],
             contacts: vec![pres::Contact {
                 uri: "sip:bob@beispiel.invalid".into(),
@@ -6133,6 +6159,35 @@ mod tests {
             }
         )
         .is_err());
+        // The distribution group is removed by its address only, the plain "Team" never; a
+        // name or an unknown address does not match.
+        assert!(matches!(
+            contact_command(
+                Some(&l),
+                ContactChange::RemoveDistribution {
+                    email: "TEAM@beispiel.invalid".into()
+                }
+            ),
+            Ok(C::EditContacts(pres::ContactEdit::DeleteGroup { id: 4 }))
+        ));
+        assert!(matches!(
+            contact_command(
+                Some(&l),
+                ContactChange::DeleteGroup {
+                    name: "Team".into()
+                }
+            ),
+            Ok(C::EditContacts(pres::ContactEdit::DeleteGroup { id: 3 }))
+        ));
+        for email in ["Team", "andere@beispiel.invalid"] {
+            assert!(contact_command(
+                Some(&l),
+                ContactChange::RemoveDistribution {
+                    email: email.into()
+                }
+            )
+            .is_err());
+        }
         assert!(matches!(
             contact_command(
                 Some(&l),

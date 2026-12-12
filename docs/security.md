@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (contact requests: the address beside a name from another domain)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (distribution groups: group conversations, removal, mail addresses from Exchange)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -159,6 +159,13 @@ This page lists the rules every crate follows and how each is enforced. The gene
   private (0700) when CommSCraft creates it (issue #379); it ends at 64 MiB, and a write that
   fails ends the transcript, said in the chat and the call window (issue #385). The chat hears
   "discarded" only once the file is deleted, else that it could not be (issue #384).
+- **Distribution groups:** a group conversation with a distribution group's members is offered
+  only when the whole member list is loaded and small enough to invite at once (32, the
+  engine's bound), so nobody is left out without a word. A distribution group is taken off the
+  contact list by its mail address, never by its name, which a plain group may share. A mail
+  address from Exchange (`SmtpAddress`) counts only as a plain mailbox – printable, bounded, no
+  XML characters – before it goes into the group's extension; otherwise the group is not shown
+  as a distribution group.
 - **Contact requests:** the name on a request from someone who added the user comes from the
   request and, for an address outside the own domain, is chosen by the other side (inference).
   The *New* view therefore shows the address next to such a name and always on hover, prefers
