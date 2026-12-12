@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.4.6** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.4.7** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (the conversation history as in the Windows client, version 1.4.6)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (drawing on slides is no goal, version 1.4.7)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-12 | Drawing on slides is no goal (version 1.4.7, owner): like the slides' pictures it would need PowerPoint through the Office Online Server, whose support ends on 2026-12-31; slide annotations stay counted. The visual parity work on the lists and views is complete. |
 | 2026-12-12 | Conversation history (version 1.4.6): as in the Windows client the conversations tab lists conversations and calls together, newest first – *missed* holds unread conversations and missed calls –, each row with the date (the time for today) and a red unread count; its menu finds earlier conversations, continues, deletes (only an ended conversation without a running call, only from the client's list), and for one person adds a favourite, a contact or opens the card. Chat rooms keep their view: no server at hand offers persistent chat to compare with. |
 | 2026-12-09 | Distribution groups (version 1.4.5): a contact list kept in Exchange now shows its distribution groups – known by their SmtpAddress ([MS-OXWSCOS] §2.2.4.2), removed by RemoveDistributionGroupFromImList (§3.1.4.9); before, they were left out. As in the Windows client a distribution group shows no count and has its menu: a group conversation with its members (only when all are listed and at most 32), e-mail, copy, earlier conversations, delete (by its address, never by its name) and a new group. |
 | 2026-12-09 | Search as in the Windows client (version 1.4.4): in the classic layout the search lists the matching people of the contact list and the address book under one tab *My contacts* as contact rows, or says that nothing matched; the search across conversations, messages and the loaded history stays in the modern layout. *Find previous conversations* in the contact menu now limits the conversations tab to the person, with a way back to all. |
