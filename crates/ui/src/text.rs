@@ -774,6 +774,10 @@ texts! {
     search_no_match: "Keine genaue Übereinstimmung gefunden. Versuchen Sie, die Suche einzugrenzen.", "No exact match found. Try narrowing the search.";
     previous_with: "Frühere Unterhaltungen mit", "Earlier conversations with";
     previous_all: "Alle anzeigen", "Show all";
+    continue_conversation: "Unterhaltung fortsetzen", "Continue conversation";
+    delete_conversation: "Unterhaltung löschen", "Delete conversation";
+    delete_conversation_tip: "Nur aus dieser Liste; ein Verlauf in Exchange bleibt erhalten.", "Only from this list; a history kept in Exchange stays.";
+    delete_conversation_busy: "Erst wenn die Unterhaltung beendet ist und kein Anruf darin läuft", "Only once the conversation has ended and no call runs in it";
     search_scope: "Durchsucht Kontakte, Unterhaltungen dieser Sitzung (Titel und Nachrichten), den geladenen Exchange-Verlauf und – wenn verfügbar – das Adressbuch des Servers.", "Searches contacts, this session's conversations (titles and messages), the loaded Exchange history and – when available – the server's address book.";
     search_messages: "Nachrichten", "Messages";
     search_history: "Verlauf (Exchange)", "History (Exchange)";

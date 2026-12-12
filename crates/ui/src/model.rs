@@ -1684,6 +1684,29 @@ impl AppState {
             .find(|c| !matches!(c.state, CallState::Ended { .. }))
     }
 
+    /// Whether a conversation may leave the list: it has ended, no call runs in it and it is
+    /// no chat room – so no live session or call loses its window.
+    pub fn deletable(&self, key: ConvKey) -> bool {
+        let Some(c) = self.conversation(key) else {
+            return false;
+        };
+        matches!(c.state, ConvState::Ended | ConvState::Failed(_))
+            && c.room.is_none()
+            && !self.calls.iter().any(|call| {
+                !matches!(call.state, CallState::Ended { .. })
+                    && self.conversation_of_call(call) == Some(key)
+            })
+    }
+
+    /// Takes a conversation off the list (only from this client; see `deletable`).
+    pub fn delete_conversation(&mut self, key: ConvKey) -> bool {
+        if !self.deletable(key) {
+            return false;
+        }
+        self.conversations.retain(|c| c.key != key);
+        true
+    }
+
     pub fn unread_total(&self) -> usize {
         self.conversations.iter().map(|c| c.unread).sum()
     }

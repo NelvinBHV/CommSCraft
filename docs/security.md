@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-09 · **Change:** minor (distribution groups: group conversations, removal, mail addresses from Exchange)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (deleting a conversation)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -159,6 +159,9 @@ This page lists the rules every crate follows and how each is enforced. The gene
   private (0700) when CommSCraft creates it (issue #379); it ends at 64 MiB, and a write that
   fails ends the transcript, said in the chat and the call window (issue #385). The chat hears
   "discarded" only once the file is deleted, else that it could not be (issue #384).
+- **Deleting a conversation:** only an ended conversation with no call running in it can be
+  deleted, so no live session or meeting loses its window; it leaves only the client's list and
+  nothing goes to the server – a history kept in Exchange stays.
 - **Distribution groups:** a group conversation with a distribution group's members is offered
   only when the whole member list is loaded and small enough to invite at once (32, the
   engine's bound), so nobody is left out without a word. A distribution group is taken off the

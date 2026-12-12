@@ -1230,6 +1230,22 @@ impl CommsUi {
         }
     }
 
+    /// Takes an ended conversation off the list and drops its window; nothing goes to the
+    /// session (there is no live session or call left in it, see `State::deletable`).
+    pub fn delete_conversation(&mut self, key: ConvKey) {
+        if !self.state.delete_conversation(key) {
+            return;
+        }
+        self.windows.retain(|w| *w != Win::Conv(key));
+        if self.focus_window == Some(Win::Conv(key)) {
+            self.focus_window = None;
+        }
+        if self.selected_conv == Some(key) {
+            self.selected_conv = None;
+        }
+        self.participants_open.remove(&key);
+    }
+
     pub fn open_options(&mut self, page: usize) {
         self.options_page = page.min(13);
         self.open_window(Win::Options);

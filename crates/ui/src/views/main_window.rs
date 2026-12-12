@@ -1778,6 +1778,35 @@ pub fn group_dialog(app: &mut CommsUi, ctx: &egui::Context) {
 }
 
 /// What can be done with a contact (also from search results).
+/// "Add to contacts" with the groups to choose from (when the contact list can be changed).
+fn add_contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
+    let t = app.t;
+    let groups = app.state.groups.clone();
+    ui.add_enabled_ui(app.state.capabilities.presence.usable(), |ui| {
+        ui.menu_button(t.add_to_contacts, |ui| {
+            let name = app.state.known_name(uri);
+            if ui.button(t.other_contacts).clicked() {
+                app.emit(UiIntent::AddContact {
+                    uri: uri.to_string(),
+                    name: name.clone(),
+                    group: None,
+                });
+                ui.close();
+            }
+            for g in &groups {
+                if ui.button(g).clicked() {
+                    app.emit(UiIntent::AddContact {
+                        uri: uri.to_string(),
+                        name: name.clone(),
+                        group: Some(g.clone()),
+                    });
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
 pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
     let t = app.t;
     let caps = app.state.capabilities.clone();
@@ -1870,29 +1899,7 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
             }
         });
     } else {
-        ui.add_enabled_ui(can_edit, |ui| {
-            ui.menu_button(t.add_to_contacts, |ui| {
-                let name = app.state.known_name(uri);
-                if ui.button(t.other_contacts).clicked() {
-                    app.emit(UiIntent::AddContact {
-                        uri: uri.to_string(),
-                        name: name.clone(),
-                        group: None,
-                    });
-                    ui.close();
-                }
-                for g in &groups {
-                    if ui.button(g).clicked() {
-                        app.emit(UiIntent::AddContact {
-                            uri: uri.to_string(),
-                            name: name.clone(),
-                            group: Some(g.clone()),
-                        });
-                        ui.close();
-                    }
-                }
-            });
-        });
+        add_contact_menu(app, ui, uri);
     }
     ui.separator();
     // As in the Windows client: e-mail, copy, earlier conversations, status alerts.
@@ -1998,41 +2005,58 @@ pub(crate) fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .id_salt("conversations")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let mut any = false;
-            if app.conv_filter != ConvFilter::Calls {
-                let mut keys: Vec<((bool, u64), ConvKey)> = app
-                    .state
-                    .conversations
-                    .iter()
-                    .filter(|c| app.conv_filter == ConvFilter::All || c.unread > 0)
-                    .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle))
-                    .map(|c| {
-                        // Pinned conversations first (MCE-06), each part newest first.
-                        let pinned = c
-                            .pin_id()
-                            .is_some_and(|p| app.prefs.pinned_chats.contains(&p));
-                        ((pinned, c.last_activity), c.key)
-                    })
-                    .collect();
-                keys.sort_by(|a, b| b.cmp(a));
-                for (_, k) in keys {
-                    any = true;
-                    conversation_row(app, ui, pal, k);
-                }
+            // As in the Windows client: conversations and calls in one list, newest first
+            // (pinned conversations before them, MCE-06); "missed" holds unread conversations
+            // and missed calls, "calls" the calls. The alternative layout's chat list shows
+            // calls only in those two views (or while there is no conversation).
+            enum Row {
+                Conv(ConvKey),
+                Call(usize),
             }
-            if app.conv_filter != ConvFilter::All || app.state.conversations.is_empty() {
-                for r in app.state.call_history.clone() {
-                    if app.conv_filter == ConvFilter::Missed && r.direction != CallDirection::Missed
-                    {
-                        continue;
+            let filter = app.conv_filter;
+            let mut rows: Vec<((bool, u64), Row)> = Vec::new();
+            if filter != ConvFilter::Calls {
+                rows.extend(
+                    app.state
+                        .conversations
+                        .iter()
+                        .filter(|c| filter == ConvFilter::All || c.unread > 0)
+                        .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle))
+                        .map(|c| {
+                            let pinned = c
+                                .pin_id()
+                                .is_some_and(|p| app.prefs.pinned_chats.contains(&p));
+                            ((pinned, c.last_activity), Row::Conv(c.key))
+                        }),
+                );
+            }
+            let calls = !app.prefs.modern_layout
+                || filter != ConvFilter::All
+                || app.state.conversations.is_empty();
+            for (i, r) in app.state.call_history.iter().enumerate() {
+                if !calls {
+                    break;
+                }
+                if filter == ConvFilter::Missed && r.direction != CallDirection::Missed {
+                    continue;
+                }
+                if !needle.is_empty()
+                    && !app.state.name_of(&r.peer).to_lowercase().contains(&needle)
+                {
+                    continue;
+                }
+                rows.push(((false, r.at), Row::Call(i)));
+            }
+            rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+            let any = !rows.is_empty();
+            for (_, row) in rows {
+                match row {
+                    Row::Conv(k) => conversation_row(app, ui, pal, k),
+                    Row::Call(i) => {
+                        if let Some(r) = app.state.call_history.get(i).cloned() {
+                            call_row(app, ui, pal, &r);
+                        }
                     }
-                    if !needle.is_empty()
-                        && !app.state.name_of(&r.peer).to_lowercase().contains(&needle)
-                    {
-                        continue;
-                    }
-                    any = true;
-                    call_row(app, ui, pal, &r);
                 }
             }
             if !any {
@@ -2158,7 +2182,7 @@ pub(crate) fn call_row(
     );
     child.add_space(6.0);
     let missed = r.direction == CallDirection::Missed;
-    let time = crate::format::clock(r.at, app.utc_offset);
+    let time = when(app, r.at);
     child.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.label(
             RichText::new(&time)
@@ -2196,6 +2220,109 @@ pub(crate) fn call_row(
     resp.context_menu(|ui| contact_menu(app, ui, &r.peer));
 }
 
+/// The time of an entry as the lists show it: the time of day today, the date before.
+fn when(app: &CommsUi, at: u64) -> String {
+    if crate::format::day(at, app.utc_offset) == crate::format::day(app.now, app.utc_offset) {
+        crate::format::clock(at, app.utc_offset)
+    } else {
+        crate::format::date(at, app.utc_offset)
+    }
+}
+
+/// A small red count, as the Windows client marks unread messages in its lists.
+fn count_badge(ui: &mut Ui, pal: &Palette, n: usize) {
+    let text = if n > 99 {
+        "99+".to_string()
+    } else {
+        n.to_string()
+    };
+    let galley = ui.painter().layout_no_wrap(
+        text,
+        egui::FontId::proportional(theme::text::SMALL),
+        pal.on_primary,
+    );
+    let size = Vec2::new((galley.size().x + 8.0).max(16.0), 16.0);
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(r, 8.0, pal.error);
+    ui.painter()
+        .galley(r.center() - galley.size() / 2.0, galley, pal.on_primary);
+}
+
+/// The menu of a conversation as in the Windows client: earlier conversations, continue,
+/// delete; favourites, contact list and card for a conversation with one person; pinning.
+fn conversation_menu(
+    app: &mut CommsUi,
+    ui: &mut Ui,
+    key: ConvKey,
+    pin: Option<&String>,
+    pinned: bool,
+) {
+    let t = app.t;
+    let Some((title, peer, room)) = app
+        .state
+        .conversation(key)
+        .map(|c| (c.title.clone(), c.peer.clone(), c.room.is_some()))
+    else {
+        return;
+    };
+    if !room {
+        if ui.button(t.find_previous).clicked() {
+            find_previous(app, &title);
+            ui.close();
+        }
+        ui.separator();
+    }
+    if ui.button(t.continue_conversation).clicked() {
+        app.select_conversation(key);
+        ui.close();
+    }
+    if !room {
+        let r = ui
+            .add_enabled(
+                app.state.deletable(key),
+                egui::Button::new(t.delete_conversation),
+            )
+            .on_hover_text(t.delete_conversation_tip)
+            .on_disabled_hover_text(t.delete_conversation_busy);
+        if r.clicked() {
+            app.delete_conversation(key);
+            ui.close();
+        }
+    }
+    if let Some(pin) = pin {
+        let label = if pinned { t.unpin_chat } else { t.pin_chat };
+        if ui.button(label).clicked() {
+            if pinned {
+                app.prefs.pinned_chats.remove(pin);
+            } else if app.prefs.pinned_chats.len() < MAX_PINNED {
+                app.prefs.pinned_chats.insert(pin.clone());
+            }
+            app.emit(UiIntent::PrefsChanged);
+            ui.close();
+        }
+    }
+    let Some(uri) = peer else {
+        return;
+    };
+    ui.separator();
+    let fav = app.prefs.favorites.contains(&uri);
+    if ui
+        .button(if fav { t.unfavorite } else { t.favorite })
+        .clicked()
+    {
+        app.toggle_favorite(uri.clone());
+        ui.close();
+    }
+    if !app.state.contacts.contains_key(&uri) {
+        add_contact_menu(app, ui, &uri);
+    }
+    ui.separator();
+    if ui.button(t.contact_card).clicked() {
+        app.open_card(&uri);
+        ui.close();
+    }
+}
+
 fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
     let Some(c) = app.state.conversation(key).cloned() else {
         return;
@@ -2216,29 +2343,46 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
         .and_then(|p| app.state.contacts.get(p))
         .map(|k| k.presence);
     app.avatar(&mut child, c.peer.as_deref(), &c.title, 34.0, presence, pal);
-    child.vertical(|ui| {
-        let title = if c.unread > 0 {
-            RichText::new(&c.title).family(theme::bold()).color(pal.ink)
-        } else {
-            RichText::new(&c.title).color(pal.ink)
-        };
-        widgets::ellipsis(ui, title);
-        let last = c.last_text().map(|m| m.text.clone()).unwrap_or_default();
-        crate::views::chats::emoticon_line(app, ui, &last, theme::text::SMALL, pal.muted);
-    });
+    child.add_space(4.0);
     let pin = c.pin_id();
     let pinned = pin
         .as_ref()
         .is_some_and(|p| app.prefs.pinned_chats.contains(p));
-    if pinned {
-        // A small pin at the right: head and needle.
-        let at = egui::pos2(rect.right() - 14.0, rect.top() + 12.0);
-        ui.painter().circle_filled(at, 4.0, pal.primary);
-        ui.painter().line_segment(
-            [at + Vec2::new(0.0, 3.0), at + Vec2::new(0.0, 10.0)],
-            Stroke::new(1.6, pal.primary),
-        );
-    }
+    // At the right as in the Windows client: the date (the time today), the unread count.
+    let stamp = (c.last_activity > 0).then(|| when(app, c.last_activity));
+    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if let Some(stamp) = &stamp {
+            ui.label(
+                RichText::new(stamp)
+                    .size(theme::text::SMALL)
+                    .color(pal.muted),
+            );
+        }
+        if c.unread > 0 {
+            count_badge(ui, pal, c.unread);
+        }
+        if pinned {
+            // A small pin: head and needle.
+            let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+            let at = egui::pos2(r.center().x, r.top() + 4.0);
+            ui.painter().circle_filled(at, 4.0, pal.primary);
+            ui.painter().line_segment(
+                [at + Vec2::new(0.0, 3.0), at + Vec2::new(0.0, 10.0)],
+                Stroke::new(1.6, pal.primary),
+            );
+        }
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            ui.add_space(4.0);
+            let title = if c.unread > 0 {
+                RichText::new(&c.title).family(theme::bold()).color(pal.ink)
+            } else {
+                RichText::new(&c.title).color(pal.ink)
+            };
+            widgets::ellipsis(ui, title);
+            let last = c.last_text().map(|m| m.text.clone()).unwrap_or_default();
+            crate::views::chats::emoticon_line(app, ui, &last, theme::text::SMALL, pal.muted);
+        });
+    });
     let info = if pinned {
         format!(
             "{}, {}, {}",
@@ -2250,24 +2394,7 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
         format!("{}, {}", c.title, app.t.unread_count(c.unread))
     };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &info));
-    if let Some(pin) = pin {
-        resp.context_menu(|ui| {
-            let label = if pinned {
-                app.t.unpin_chat
-            } else {
-                app.t.pin_chat
-            };
-            if ui.button(label).clicked() {
-                if pinned {
-                    app.prefs.pinned_chats.remove(&pin);
-                } else if app.prefs.pinned_chats.len() < MAX_PINNED {
-                    app.prefs.pinned_chats.insert(pin.clone());
-                }
-                app.emit(UiIntent::PrefsChanged);
-                ui.close();
-            }
-        });
-    }
+    resp.context_menu(|ui| conversation_menu(app, ui, key, pin.as_ref(), pinned));
     if resp.clicked() || resp.double_clicked() {
         app.select_conversation(key);
     }
