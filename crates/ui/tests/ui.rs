@@ -3575,3 +3575,104 @@ fn a_presented_poll_is_on_the_stage() {
         choice: 1
     }));
 }
+
+#[test]
+fn the_conversation_history_mixes_conversations_and_calls_as_in_the_windows_client() {
+    let mut ui = demo_quiet();
+    if let Some(c) = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == "Projekt Nord")
+    {
+        c.unread = 2;
+    }
+    let mut h = harness(ui, (420.0, 760.0));
+    h.run();
+    button(&h, "Unterhaltungen").click();
+    h.run();
+    // "All": conversations and calls in one list.
+    assert!(h.query_by_label_contains("Max Richter, ").is_some());
+    assert!(h.query_by_label_contains("Sarah Weber, Verpasst").is_some());
+    assert!(h.query_by_label_contains("IT-Support, Ausgehend").is_some());
+    // "Missed": the unread conversation and the missed call, nothing else.
+    h.get_by_label("VERPASST").click();
+    h.run();
+    assert!(h.query_by_label_contains("Projekt Nord, ").is_some());
+    assert!(h.query_by_label_contains("Sarah Weber, Verpasst").is_some());
+    assert!(h.query_by_label_contains("Max Richter, ").is_none());
+    assert!(h.query_by_label_contains("IT-Support, Ausgehend").is_none());
+}
+
+#[test]
+fn a_conversation_is_deleted_only_once_it_has_ended() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    button(&h, "Unterhaltungen").click();
+    h.run();
+    let open_menu = |h: &mut Harness<'static, State>| {
+        h.query_all_by_label_contains("Max Richter, ")
+            .next()
+            .expect("Max's row")
+            .click_secondary();
+        h.run();
+    };
+    // Still open: deleting is offered but not possible.
+    open_menu(&mut h);
+    assert!(h.query_by_label("Unterhaltung fortsetzen").is_some());
+    assert!(h
+        .get_by_label("Unterhaltung löschen")
+        .accesskit_node()
+        .is_disabled());
+    // Ended (the menu still open): it leaves the list, only from this client (no intent).
+    for c in &mut h.state_mut().ui.state.conversations {
+        if c.title == "Max Richter" {
+            c.state = commscraft_ui::model::ConvState::Ended;
+        }
+    }
+    h.state_mut().intents.clear();
+    h.run();
+    assert!(!h
+        .get_by_label("Unterhaltung löschen")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Unterhaltung löschen").click();
+    h.run();
+    assert!(!h
+        .state()
+        .ui
+        .state
+        .conversations
+        .iter()
+        .any(|c| c.title == "Max Richter"));
+    assert!(h.state().intents.is_empty());
+}
+
+#[test]
+fn a_meeting_with_a_running_call_is_not_deleted() {
+    use commscraft_ui::model::{CallState, ConvState};
+    let mut ui = demo_ui(Lang::De);
+    let key = ui
+        .state
+        .conversations
+        .iter()
+        .find(|c| c.title == "Projekt Nord")
+        .map(|c| c.key)
+        .expect("group");
+    for c in &mut ui.state.conversations {
+        if c.key == key {
+            c.state = ConvState::Ended;
+        }
+    }
+    let call = ui.state.calls.first_mut().expect("a demo call");
+    call.conference = Some(key);
+    call.state = CallState::Connected { since: 0 };
+    assert!(!ui.state.deletable(key));
+    assert!(!ui.state.delete_conversation(key));
+    if let Some(call) = ui.state.calls.first_mut() {
+        call.state = CallState::Ended { status: 0 };
+    }
+    assert!(ui.state.deletable(key));
+    assert!(ui.state.delete_conversation(key));
+    assert!(ui.state.conversation(key).is_none());
+}
